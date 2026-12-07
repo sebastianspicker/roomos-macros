@@ -2,8 +2,8 @@
 
 ## Supported versions
 
-Security fixes go into `main`, that is, into the files in `dist/`. The macros come without warranty, and fixes are best
-effort.
+This repository is archived and provided "as is", without warranty. No version is supported, and no further security
+fixes will be made. Fork the repository if you want to adapt it.
 
 ## Reporting a vulnerability
 

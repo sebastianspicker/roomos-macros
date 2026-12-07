@@ -1,5 +1,8 @@
 # Contributing
 
+> This repository is archived. Issues and pull requests are no longer accepted. Fork it if you want to adapt the
+> macros; the rest of this guide describes how the code is laid out and checked.
+
 Thanks for helping. This guide covers how the repository is laid out, the rules the code follows and what a change
 needs before it can be merged.
 

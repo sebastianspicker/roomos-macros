@@ -1,6 +1,8 @@
 # Roadmap
 
-What comes next, roughly in this order. Known problems are listed in [known-issues.md](known-issues.md).
+> Historical. The repository is archived, and none of these steps will be carried out.
+
+What would have come next, roughly in this order. Known problems are listed in [known-issues.md](known-issues.md).
 
 ## 1. Verify everything on a real Room 55
 

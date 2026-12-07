@@ -1,5 +1,7 @@
 # RoomOS macros
 
+> **Archived proof of concept.** This repository is no longer maintained and is provided "as is", without warranty or support. This project shows that the Cisco RoomOS device already in a lecture room can serve hybrid teaching with open-source macros: USB mode for the lecturer's laptop, Zoom and SIP join, call restrictions, room reset and monitoring, instead of a commercial media-control system. **Alternatives:** [Cisco RoomOS macro gallery](https://roomos.cisco.com/macros), [Zoom on Cisco Board, Desk and Room Series](https://help.webex.com/en-us/article/zai3j4), [CiscoDevNet/roomdevices-macros-samples](https://github.com/CiscoDevNet/roomdevices-macros-samples). See [Alternatives](#alternatives).
+
 Macros for Cisco RoomOS video devices, written for hybrid teaching in university lecture rooms.
 
 > _Claude was used to polish and proof-read the code and documentation of this repository._
@@ -7,10 +9,14 @@ Macros for Cisco RoomOS video devices, written for hybrid teaching in university
 <details>
 <summary>Status and limitations</summary>
 
-These RoomOS macros are an independent experimental project for university teaching rooms.
-Developed independently alongside my main professional work. They are alpha templates to
-configure and validate against a specific room. Every macro has offline simulator coverage
-(about 3,000 tests in all), but none has run on a real device yet.
+**Project status: archived proof of concept.** This project shows that the Cisco RoomOS device already
+in a lecture room can serve hybrid teaching with open-source macros, instead of a commercial media-control system. It
+is no longer maintained and is provided "as is". Review and test it before reuse; you are responsible for adapting it
+to your room. Developed independently alongside my main professional work. Every macro has offline simulator coverage
+(about 3,000 tests in all), but none has run on a real device: the Room 55 device tests in
+[docs/usb-mode-device-test.md](docs/usb-mode-device-test.md) and [docs/collection-probe.md](docs/collection-probe.md)
+were never carried out. The repository started as the QuickJS fix for the Join Zoom 4-1-1 suite; that fix is kept in
+[macros/join-zoom/legacy/](macros/join-zoom/legacy/).
 
 **Disclaimer.** Simulator tests do not establish device compatibility or dependable
 lecture-room operation. Install only the macros you need, retain room-configuration backups
@@ -147,12 +153,19 @@ npm run hooks     # once per clone: run the check before every commit
 `dist/` is built from `macros/` and committed, because it is what goes onto the devices. Don't edit it by hand.
 [docs/architecture.md](docs/architecture.md) shows with diagrams how the parts fit together, from a button press on the
 device to a deploy. [CONTRIBUTING.md](CONTRIBUTING.md) explains the layout, the conventions and how to add a macro, and
-[docs/roadmap.md](docs/roadmap.md) lists what is planned.
+[docs/roadmap.md](docs/roadmap.md) lists what was planned before the project was archived.
 
-General CI runs automatically for Dependabot-authored pull requests and can be dispatched manually.
-Security-only dependency and basic secret-pattern checks also run on main pushes, all pull requests and a weekly
-schedule. These checks do not deploy to devices. The existing private CodeQL integration is opt-in and requires
-available code-scanning coverage; see [CONTRIBUTING.md](CONTRIBUTING.md#automation-and-security-coverage).
+The repository is archived, so its GitHub workflows and Dependabot no longer run. Run `npm run check` locally.
+
+## Alternatives
+
+These cover related ground and are maintained.
+
+| Project | What it is | Type | Link |
+| --- | --- | --- | --- |
+| Cisco RoomOS macro gallery | Cisco's macros and UI extensions for RoomOS devices, including the original USB Mode Version 2, installable from the browser | vendor | [roomos.cisco.com](https://roomos.cisco.com/macros) |
+| Zoom on Cisco devices | Native Zoom join (guest mode, signed-in mode, CRC or SIP) and One Button to Push on Board, Desk and Room Series | vendor feature | [help.webex.com](https://help.webex.com/en-us/article/zai3j4) |
+| CiscoDevNet/roomdevices-macros-samples | Cisco's open-source macro samples that several of these macros were rewritten from | open source (MIT) | [github.com](https://github.com/CiscoDevNet/roomdevices-macros-samples) |
 
 ## Licence
 
