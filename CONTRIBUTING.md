@@ -200,7 +200,7 @@ for moderate-or-higher findings on main pushes, all PRs, weekly and manually. Th
 not a guarantee that the repository contains no secrets. Native Dependabot schedules npm and GitHub Actions weekly.
 Actions are GitHub-owned and pinned to full commit SHAs to match the current repository policy.
 
-The lint engine is ESLint 10, with narrowly scoped minimatch 11.0.1 overrides for its path matching. The existing
+The lint engine is ESLint 10, with narrowly scoped minimatch 11.0.10 overrides for its path matching. The existing
 `@eslint/js` 9 recommended-rule bundle is retained so a security-toolchain update does not silently change the macro
 coding policy. Adopt new recommended rules as a separate reviewed change; the existing import, runtime, network and
 filesystem restrictions remain enforced and have regression checks in `test/scripts/lint-boundaries.test.js`.
