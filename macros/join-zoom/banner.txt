@@ -1,0 +1,54 @@
+/********************************************************
+Join_Zoom 1-0-5
+
+Join Zoom meetings from the touch panel with one macro: a form (meeting ID, passcode, role, host key) or step-by-step prompts,
+the Zoom dial string with the advanced options, an optional personal room (with an optional PIN), the in-call panel "Zoom Tools"
+(DTMF controls of Zoom) and clearing of the call history. English and German texts. It replaces the legacy suite Join Zoom 4-1-1
+(JoinZoom_Main_4-1-1, JoinZoom_Config_4-1-1, JoinZoom_JoinText_4-1-1, Memory_Functions), which is kept in macros/join-zoom/legacy.
+
+Requires RoomOS 11.28+
+
+Based on the Join Zoom macro suite (version 4-1-1) of the Cisco Room Device Macro Projects by Robert McGonigle Jr,
+Harvard University Information Technology, MIT License, Copyright (c) 2018 Cisco Systems
+The QuickJS fix of the legacy suite is by Sebastian J. Spicker.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Rewrite: Sebastian J. Spicker
+
+Changelog:
+   1-0-5  Hangs up only a call that is surely the dialled one; Recents cleanup also after a newer entry
+   1-0-3  A call that could not be set up is logged with its Cause_Type and Cause_Value (no meeting ID, passcode or CauseString)
+   1-0-3  The call the macro dialled itself gets the Zoom Tools and the history clearing whatever domain the device shows (Zoom X by Telekom)
+   1-0-2  The meeting ID and the host key are no longer logged, not even partly; the call history is cleared only for the entry of the call itself; a Dial that
+          times out is followed; the Connecting prompt is taken down;
+          a configuration block that lacks a setting no longer stops the macro (the default is used); the history is read for 3 seconds at most before
+          a dial and, if it cannot be read, the newest matching entry is removed after the call; errors in the join engine are logged redacted
+   1-0-1  Shorter texts for the touch panel; errors of Dial and Call DTMFSend are logged without the dial string, address or digits
+   1-0-0  First version of the rewrite: one macro on the shared platform; fixes the dual stream option for 'Off', the dial string
+          with a host key and no options, domains that ignored sipPattern, the DTMF promise that never settled and fire-and-forget
+          commands; adds the one-time copy of the personal room from the legacy storage
+
+Script Dependencies:
+   Join_Zoom_Storage
+   - Join_Zoom_Storage is created automatically when this script loads
+   - It holds the hash of the saved panels and, with the personal room, the meeting ID, passcode and host key of that room
+   Memory_Storage (optional, only read)
+   - The personal room of the legacy suite is copied from it once
+********************************************************/

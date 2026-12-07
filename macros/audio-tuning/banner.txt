@@ -1,0 +1,45 @@
+/********************************************************
+Audio_Tuning 1-0-3
+
+A panel for the audio settings of the device: default and ring volume, the levels of the microphones, inputs and outputs per
+connector, noise reduction, dereverberation, noise removal, music mode (in a call), the equalizer of a connector and an optional
+equalizer editor (bass, presence, treble), looks of the administrator and of the users, a reset to the values of the first start
+and an optional reset on standby. Every setting is found on the device (xapi.doc). Risky settings (microphones on or off, echo
+control, phantom power, ultrasound, ...) are offered only with a PIN, and every change of them asks for it. English and German texts.
+
+Changelog
+1-0-3  A value whose write and read-back both failed shows as unknown and can be set again
+1-0-2  A failed first panel save is tried again after a minute; after a baseline read error Reset reads it again (or says it failed)
+1-0-1  When xapi.doc does not answer, the panel of an earlier start is kept and the settings are looked up again
+1-0-0  First version
+
+Requires RoomOS 11.28+
+
+MIT License
+
+Copyright (c) 2026 Sebastian J. Spicker
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Script Dependencies:
+   Audio_Tuning_Storage
+   - Audio_Tuning_Storage is created automatically when this script loads
+   - It holds the hash of the saved panel, the baseline (the values of the first start), the values of the equalizer
+     bands, the PIN lockout and the looks the users saved
+********************************************************/

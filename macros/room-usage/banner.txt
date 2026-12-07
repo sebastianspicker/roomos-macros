@@ -1,0 +1,51 @@
+/********************************************************
+Room_Usage 1-0-4
+
+Room utilisation figures (aggregates, no names) for a Cisco RoomOS device, sent as JSON to a webhook (or Webex, Teams): every interval
+(default 15 minutes) the minutes the room was occupied, the number of people (most and average), the ambient noise, the
+minutes in a call and the minutes the room was booked. Optionally a booking that nobody attends gets a "no-show" notice (times only).
+The state "occupied" is also published on the bus of the collection (topic room/occupied). Only counts and aggregates are
+sent: no persons, no booking titles or organizers. The macro does not change any device setting and has no panel.
+
+Changelog
+1-0-4  intervalMinutes must divide 60 (5, 10, 12, 15, 20, 30, 60), so the intervals stay on the clock across a daylight saving change
+1-0-3  The configuration check uses the shared helpers (no change in behaviour)
+1-0-2  A query for a retained state (USB mode, privacy mode) that comes within a second of the last answer is answered once that second is over
+       instead of being dropped, so a macro that starts after another one still learns the state
+       Switching HttpClient Mode to On sends the waiting webhook messages at once instead of after the retry timer
+       The banner no longer calls the figures anonymous: a no-show message or a small people count can be linked to a booking
+       The no-show message is off by default (noShow.enabled: false)
+1-0-1  Storage writes keep a copy of the value; a request is not sent twice after a failed read of the outbox; a content-type
+       header of a webhook is replaced; a failing async handler of the bookings is logged;
+       a configuration block that lacks a setting no longer stops the macro (the default is used)
+1-0-0  First version
+
+Requires RoomOS 11.28+
+
+MIT License
+
+Copyright (c) 2026 Sebastian J. Spicker
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Script Dependencies:
+   Room_Usage_Storage
+   - Room_Usage_Storage is created automatically when this script loads
+   - It holds the figures of the running interval, the messages that wait for delivery and the times of the last presence
+********************************************************/

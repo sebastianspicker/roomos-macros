@@ -1,0 +1,45 @@
+//Default texts; single texts can be overridden in config.texts
+export const texts = {
+  en: {
+    panelName: 'Help',
+    categoryTitle: 'Request help',
+    categoryText: 'What is the problem about?',
+    optionCancel: 'Cancel',
+    descriptionTitle: 'Describe the problem',
+    descriptionText: 'Briefly describe what is wrong. You can leave this empty.',
+    descriptionPlaceholder: 'Description',
+    contactTitle: 'Your contact',
+    contactText: 'Name, phone number or e-mail, so that we can get back to you. You can leave this empty.',
+    contactPlaceholder: 'Name, phone or e-mail',
+    next: 'Next',
+    send: 'Send',
+    alertTitle: 'Help',
+    alertSent: 'Thanks, the request was sent.',
+    alertQueued: 'Thanks, the request is saved. It will be sent as soon as the connection works.',
+    alertFailed: 'The request could not be sent. Please contact the support directly.',
+    alertCooldown: 'A request was just sent, please wait {seconds} seconds.',
+    alertHourly: 'There were too many requests in the last hour, please try again in {minutes} minutes.',
+    messageTitle: 'Help request: {category}'
+  },
+  de: {
+    panelName: 'Hilfe',
+    categoryTitle: 'Hilfe anfordern',
+    categoryText: 'Worum geht es?',
+    optionCancel: 'Abbrechen',
+    descriptionTitle: 'Problem beschreiben',
+    descriptionText: 'Beschreiben Sie kurz, was nicht funktioniert. Das Feld darf leer bleiben.',
+    descriptionPlaceholder: 'Beschreibung',
+    contactTitle: 'Ihr Kontakt',
+    contactText: 'Name, Telefonnummer oder E-Mail, damit wir Sie erreichen können. Das Feld darf leer bleiben.',
+    contactPlaceholder: 'Name, Telefon oder E-Mail',
+    next: 'Weiter',
+    send: 'Senden',
+    alertTitle: 'Hilfe',
+    alertSent: 'Danke, die Anfrage wurde gesendet.',
+    alertQueued: 'Danke, die Anfrage ist gespeichert. Sie wird gesendet, sobald die Verbindung funktioniert.',
+    alertFailed: 'Die Anfrage konnte nicht gesendet werden. Bitte wenden Sie sich direkt an den Support.',
+    alertCooldown: 'Eine Anfrage wurde gerade gesendet, bitte warten Sie {seconds} Sekunden.',
+    alertHourly: 'In der letzten Stunde gab es zu viele Anfragen, bitte versuchen Sie es in {minutes} Minuten erneut.',
+    messageTitle: 'Hilfeanfrage: {category}'
+  }
+};

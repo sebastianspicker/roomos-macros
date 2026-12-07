@@ -1,0 +1,53 @@
+/********************************************************
+Health_Monitor 1-1-3
+
+Watches a Cisco RoomOS device without any screen: new diagnostics warnings and errors, touch panels and Navigators that
+disconnect, video inputs that are not as expected (for example an HDMI to USB bridge), SIP and Webex registration, device
+restarts and, once a day, a short summary. Each problem is sent once as JSON to a webhook (or Webex, or Microsoft Teams)
+after a grace time, and again as "resolved" when it is over. An alert that cannot be delivered is kept and sent again
+later. English and German texts.
+
+Changelog
+1-1-3  An alert is stored as sent only once it is queued, so a restart while alerts wait repeats one instead of losing it;
+       stored issues (of the checks that run) that could not be read at the start are read again before the first write;
+       one warning when more than 20 alerts are held in the startup grace; the time window uses the shared day list
+1-1-2  Switching HttpClient Mode to On sends the waiting webhook messages at once instead of after the retry timer
+1-1-1  An empty list status ("No match on address expression") closes the open issues; an issue that starts in the
+       future (the clock was set back) is still alerted after its grace; a content-type header of a webhook is replaced;
+       a configuration block that lacks a setting no longer stops the macro (the default is used)
+1-1-0  An alert when the macros use too much of the macro storage (storage); the daily summary also lists the versions of the
+       macros and the storage use (heartbeat.versions) and, when the device has the sensors, the room temperature, humidity and
+       air quality (roomFigures).
+1-0-0  First version
+
+Requires RoomOS 11.28+
+
+Original macro.
+
+MIT License
+
+Copyright (c) 2026 Sebastian J. Spicker
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Script Dependencies:
+   Health_Monitor_Storage
+   - Health_Monitor_Storage is created automatically when this script loads
+   - It holds the open issues, the times of the last alerts, the last seen uptime and alerts that wait for delivery
+********************************************************/

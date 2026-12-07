@@ -1,0 +1,56 @@
+/********************************************************
+Collection_Probe 1-2-4
+
+Answers the xAPI shapes that the macros of this collection only assume (docs/collection-probe.md): it reads configuration, status and
+documentation, asks a few read-only commands and listens to events, and logs everything in a form you can copy from the Macro Editor log.
+
+READ-ONLY by default. With config.active = true it also runs a few UI tests (a probe panel, a text input, Message Send); even then it
+never changes a configuration value and never starts a call.
+
+How to run it:
+1. Paste dist/Collection_Probe.js as a new macro named "Collection_Probe", enable it and wait for the log line "[probe] Done".
+2. Open the panels of the other macros and answer one PIN prompt and one text input (details in docs/collection-probe.md).
+3. Copy the whole log of the Macro Editor, wait for "[probe] Events end" and deactivate and delete the macro.
+
+Every log line starts with [probe]. Q<nn> is the id of a question, see the Summary lines at the end.
+Never logged: the content of other macros, IP and MAC addresses, serial numbers, SIP and Webex URIs, booking titles, organizers and
+participants, and the text of a text input (it can be a PIN).
+The event window does log room occupancy (presence, people count), ambient noise and the start and end of calls (CallId and duration as
+numbers, no phone numbers or names), so whoever runs it can tell when people are in the room.
+
+Changelog
+1-2-4  The list of UI extensions also logs Visibility; with active, Message Send also checks a JSON envelope and umlauts arrive unchanged (Q105, Q106)
+1-2-3  Section G also asks the documentation of the Audio_Tuning paths (Q142) and the shape of Audio Equalizer List (Q143)
+1-2-2  Section G also asks the documentation of <setting> DefaultLevel and DefaultMode of the image settings (Image_Tuning)
+1-2-1  A probe panel left by an earlier run is removed at the start; the event window is at most 1440 minutes;
+       a configuration block that lacks a setting no longer stops the macro (the default is used)
+1-2-0  Section G: the assumptions of the macros of round 2 (documentation of VuMeter, Call Reject / Disconnect, Presentation Start and
+       the call events, the microphone connectors, the version in the banner of each macro, the figures of a Room Navigator) and
+       listeners for the call counts, Call, RoomAnalytics, LocalInstance, OutgoingCallIndication and CallDisconnect (CallId, Duration).
+1-1-0  Section F: what the ASSUMPTION comments still assume after sections A to E.
+1-0-0  First version
+
+Requires RoomOS 11.28+
+
+MIT License
+
+Copyright (c) 2026 Sebastian J. Spicker
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+********************************************************/

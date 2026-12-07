@@ -1,0 +1,46 @@
+/********************************************************
+Image_Tuning 1-0-4
+
+A panel for the image settings of the cameras: spinners for saturation, exposure, brightness, white balance and gamma
+with Auto toggles where the camera has an automatic mode, backlight compensation, black and white, looks of the
+administrator and of the users, a reset to the values of the first start and an optional reset on standby.
+Every setting is found on the device (xapi.doc); one or more cameras. English and German texts.
+
+Changelog
+1-0-4  A value whose write and read-back both failed shows as unknown and can be set again
+1-0-3  A failed first panel save is tried again after a minute; after a baseline read error Reset reads it again (or says it failed)
+1-0-2  When xapi.doc does not answer, the panel of an earlier start is kept and the cameras are looked up again
+1-0-1  Internal: tuning engine moved into shared modules (no change in behaviour)
+1-0-0  First version
+
+Requires RoomOS 11.28+
+
+Based on the 'Instacam' sample from CiscoDevNet/roomdevices-macros-samples,
+MIT License, Copyright (c) 2018 Cisco Systems
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Rewrite: Sebastian J. Spicker
+
+Script Dependencies:
+   Image_Tuning_Storage
+   - Image_Tuning_Storage is created automatically when this script loads
+   - It holds the hash of the saved panel, the baseline (the values of the first start), the saturation before
+     black and white and the looks the users saved
+********************************************************/

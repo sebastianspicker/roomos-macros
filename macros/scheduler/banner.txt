@@ -1,0 +1,49 @@
+/********************************************************
+Scheduler 1-0-3
+
+Timed housekeeping for a Cisco RoomOS device, with three jobs that all do nothing until they are configured: a nightly
+reboot inside a time window (only when the room is idle and the device has been up for some hours), standby at fixed
+times (only when the room is idle) and timed configuration profiles (a set of configuration values applied at a time,
+optionally only when the room is idle). The room is idle when there is no call, no presentation, nobody in the room and
+neither USB mode nor privacy mode is active. A reboot is written to the storage before the device is restarted, so it
+cannot repeat.
+
+Changelog
+1-0-3  The unused option language and the stored lastProfile are gone (an old block with language gets an unknown-key warning)
+1-0-2  A query for a retained state (USB mode, privacy mode) that comes within a second of the last answer is answered once that second is over
+       instead of being dropped, so a macro that starts after another one still learns the state;
+       a profile that changes a setting of USB mode (HideAll, Video Monitors, the outputs) waits while USB mode is active,
+       also with onlyWhenIdle: false
+1-0-1  true/false in a profile become 'True'/'False'; entries with a repeated time or name are ignored; a refused Boot is an error and is tried again;
+       a configuration block that lacks a setting no longer stops the macro (the default is used)
+1-0-0  First version
+
+Requires RoomOS 11.28+
+
+MIT License
+
+Copyright (c) 2026 Sebastian J. Spicker
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Script Dependencies:
+   Scheduler_Storage
+   - Scheduler_Storage is created automatically when this script loads
+   - It holds the date of the last reboot, the last profile and the time of the last run of each job
+********************************************************/

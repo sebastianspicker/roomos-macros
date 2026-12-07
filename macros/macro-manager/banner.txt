@@ -1,0 +1,45 @@
+/********************************************************
+Macro_Manager 1-1-3
+
+The PIN-protected admin panel for the macros of a Cisco RoomOS device: the state of the macro runtime, every macro with its size,
+the storage used by all macros (with a warning), and macros on or off (staged, applied with one restart of the macro runtime).
+English and German texts.
+
+Changelog
+1-1-3  The panel is saved again when its stored hash cannot be read; shared helpers for commands and listeners
+1-1-2  The switchable macros are the first rows (storage and protected macros last, so maxRows leaves them out first);
+       USB_Mode_Version_2 is protected by default
+1-1-1  A reading that started before the panel locked is not joined by the next opening (the panel showed "–");
+       a configuration block that lacks a setting no longer stops the macro (the default is used)
+1-1-0  Every row of the Macros page shows the version of the macro (read from its banner) in front of its size.
+1-0-0  First version
+
+Requires RoomOS 11.28+
+
+MIT License
+
+Copyright (c) 2026 Sebastian J. Spicker
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Script Dependencies:
+   Macro_Manager_Storage
+   - Macro_Manager_Storage is created automatically when this script loads (only with a valid PIN)
+   - It holds the hash of the saved panel, the PIN lockout state and the names of the rows of the panel
+********************************************************/

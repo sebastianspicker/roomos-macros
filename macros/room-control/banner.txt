@@ -1,0 +1,49 @@
+/********************************************************
+Room_Control 1-1-3
+
+A room control panel for the touch panel: volume slider, selfview (off, small, fullscreen), standby (awake,
+halfwake, standby), SpeakerTrack, and scenes (several settings applied with one tap, optionally behind a PIN).
+Every widget shows the live state of the device. English and German texts.
+
+Changelog
+1-1-3  A volumeRange outside the device range falls back to the device range; a failed first panel save is tried again after
+       a minute; the panel is saved again when its stored hash cannot be read
+1-1-2  A query for a retained state (USB mode, privacy mode) that comes within a second of the last answer is answered once that second is over
+       instead of being dropped, so a macro that starts after another one still learns the state
+1-1-1  scenesPin fails closed (a number is read as text, an invalid PIN keeps the scenes locked); the End button
+       reports a failed step and can be pressed again; the panel is not saved while one of its pages is open;
+       a configuration block that lacks a setting no longer stops the macro (the default is used)
+1-1-0  Lecture scenes: a scene can start a presentation (presentation), remind to share after some minutes
+       (shareReminderMinutes) and show an End button (endButton) that asks Room_Reset for a reset.
+1-0-0  First version
+
+Requires RoomOS 11.28+
+
+Based on the 'Custom Config Panel' sample from CiscoDevNet/roomdevices-macros-samples,
+MIT License, Copyright (c) 2018 Cisco Systems
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Rewrite: Sebastian J. Spicker
+
+Script Dependencies:
+   Room_Control_Storage
+   - Room_Control_Storage is created automatically when this script loads
+   - It holds the hash of the saved panel and the PIN lockout state
+********************************************************/

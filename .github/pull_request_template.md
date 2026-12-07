@@ -1,14 +1,11 @@
-> **Note:** This repository is archived. PRs are unlikely to be merged. Consider maintaining a fork instead.
+## What changes
+What does this change, and which macros does it affect?
 
-## Summary
-What does this change do?
+## Checklist
+- [ ] `npm run build`, and the new files in `dist/` are part of this change
+- [ ] `npm run check` passes
+- [ ] Every macro whose file in `dist/` changed has a new version and changelog line in its banner
+- [ ] README and device test table updated if the behaviour changed
 
-## Testing
-- [ ] `npm run lint`
-- [ ] `npm run smoke`
-
-## Risk / Rollback
-Describe any risks and how to roll back.
-
-## Notes
-
+## Risk
+What could go wrong on a device, and how to roll it back.

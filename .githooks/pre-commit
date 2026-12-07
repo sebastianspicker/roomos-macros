@@ -1,0 +1,29 @@
+#!/bin/sh
+# Runs lint, the built-file check and the tests before every commit.
+# Enable once per clone with: git config core.hooksPath .githooks
+# Skip in an emergency with: git commit --no-verify
+# It checks the working tree, not only the staged files: unstaged changes are linted and tested as well.
+set -e
+# Git often starts hooks with a short PATH (e.g. from a GUI client) that does not contain npm.
+# The extra directories are appended so they can never shadow a tool that is already on PATH.
+PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+export PATH
+cd "$(git rev-parse --show-toplevel)"
+# Backups, room and host files, keys, certificates and environment files hold PINs, passwords, webhook URLs and keys.
+# The names are NUL separated (-z) so that a name with a space or a newline cannot get around the check; grep -z works with
+# BSD grep (macOS) and GNU grep. The patterns are not anchored to the repository root: a nested directory counts too.
+blocked=$(git diff --cached --name-only -z --diff-filter=ACMR | grep -zE '(^|/)deploy-(backups|rooms)/|(^|/)\.env($|\.)|(^|/)[^/]*\.(pem|key|p12)$|(^|/)rooms[^/]*\.json$|(^|/)deploy-hosts[^/]*\.json$' | grep -zvE '(^|/)\.env\.example$' | tr '\0' '\n' || true)
+if [ -n "$blocked" ]; then
+  echo "pre-commit: refusing to commit files that may hold secrets (deploy backups, room and host files, keys, .env files):" >&2
+  echo "$blocked" | sed 's/^/  /' >&2
+  echo "pre-commit: unstage them with: git restore --staged <path>" >&2
+  exit 1
+fi
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+if ! npm run --silent check > "$log" 2>&1; then
+  tail -n 40 "$log"
+  echo "pre-commit: npm run check failed" >&2
+  exit 1
+fi
+echo "pre-commit: npm run check passed"

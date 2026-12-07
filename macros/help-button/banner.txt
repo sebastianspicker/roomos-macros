@@ -1,0 +1,50 @@
+/********************************************************
+Help_Button 1-0-4
+
+A "Help" button on the home screen of a Cisco RoomOS device. A tap asks for a category, optionally a description of the
+problem and a contact, and sends the request as JSON to a webhook (or Webex, or Microsoft Teams) together with the device
+name, software, active calls, diagnostics warnings and the state of USB mode. A request that cannot be delivered is kept
+and sent again later. A pause between requests and a limit per hour keep the button from being flooded. English and
+German texts.
+
+Changelog
+1-0-4  A late failure to show an earlier prompt no longer ends the request that is on the screen
+1-0-3  The panel is saved again when its stored hash cannot be read; shared helpers for the alert, the checks and the steps
+1-0-2  A query for a retained state (USB mode, privacy mode) that comes within a second of the last answer is answered once that second is over
+       instead of being dropped, so a macro that starts after another one still learns the state
+       Switching HttpClient Mode to On sends the waiting webhook messages at once instead of after the retry timer
+1-0-1  An answer that arrives while a new request is started is no longer lost;
+       a configuration block that lacks a setting no longer stops the macro (the default is used)
+1-0-0  First version
+
+Requires RoomOS 11.28+
+
+Original macro.
+
+MIT License
+
+Copyright (c) 2026 Sebastian J. Spicker
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Script Dependencies:
+   Help_Button_Storage
+   - Help_Button_Storage is created automatically when this script loads
+   - It holds the hash of the saved button, the times of the last requests (rate limit) and requests that wait for delivery
+********************************************************/

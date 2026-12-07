@@ -1,77 +1,29 @@
-# Node and build output
 node_modules/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-.npm/
-.pnpm-store/
-.eslintcache
-*.log
-coverage/
-.nyc_output/
-dist/
-build/
-out/
-.cache/
-.parcel-cache/
-artifacts/
-test-results/
-junit.xml
-junit-*.xml
+.DS_Store
+deploy-backups/
+deploy-rooms/
 .env
 .env.*
-!.env.example
+deploy-hosts*.json
+rooms*.json
+*.pem
+*.key
+*.p12
+.npmrc
+*.log
+artifacts/
 
-# OS and editor files
-.DS_Store
-Thumbs.db
-.idea/
-.vscode/
-.history/
-
-# AI tool and agent state
-.agents/
-.aider*
-.claude/
-.codacy/
-.codegraph/
-.codex/
-.continue/
-.cursor/
-.impeccable/
-.mcp.json
-.repowise/
-.serena/
-.windsurf/
-
-# Agent instructions
-AGENTS.md
-CLAUDE.md
-CODEX.md
-GEMINI.md
-.cursorrules
-.github/copilot-instructions.md
-
-# Worktree directories
-.worktrees/
-worktrees/
-
-# Tests (kept out of this repository)
-test/
-tests/
-tools/
-
-# Work-in-progress documents and agent logs
-ARCHIVE.md
-IMPROVEMENT_*.md
-rewritten/
-
-# Local maintenance records and assistant scratch.
-/.ai/
-/scratchpad/
-/*_LEDGER.md
-/*_ledger.md
-/ALPHA_AUDIT*.md
-/ALPHA_IMPLEMENTATION_LEDGER.md
-/ALPHA_PR_DESCRIPTION.md
+# Local agent state, private reference documents and maintenance records.
+/.agents/
+/.claude/
+/.codex/
+/.cc-writes/
+/AGENTS.md
+/CLAUDE.md
+/CODEX.md
+/GEMINI.md
+/Documentation/
+/ALPHA_*.md
+/THINGS_TO_DO_LEDGER.md
+/.private/
+/scratch/

@@ -1,30 +1,32 @@
 ---
 name: Bug report
-about: Report a problem with the macros (note: this project is archived, fixes are best-effort)
+about: Something in one of the macros doesn't work as described
 labels: bug
 ---
 
-> **Note:** This repository is archived. Bug fixes are best-effort and not guaranteed. For new deployments, consider [Cisco's native Zoom integration](https://support.zoom.us/hc/en-us/articles/360023724531).
+## What happened
+What did you do, what happened, and what did you expect instead? When did it happen (to the minute)?
 
-## Summary
-Describe the issue and impact.
-
-## Environment
+## Device and macro
+- Device model (for example Room 55):
 - RoomOS version:
-- Device model:
-- Macro engine: QuickJS (>= 11.28) or Duktape (<= 11.27)
+- Macro and version (second line of the macro in the Macro Editor, for example `Join_Zoom 1-0-3`):
 
-## Steps to Reproduce
+## Steps to reproduce
 1.
 2.
 3.
 
-## Expected Behavior
+## Log
+The lines from the log in the Macro Editor around that time. The macros don't log PINs, passcodes or phone numbers,
+but check before you post.
 
-## Actual Behavior
+```
+```
 
-## Logs / Screenshots
-Redact any sensitive data (meeting IDs, host keys, phone numbers).
+## Settings
+If you changed the settings block at the top of the macro, paste it here with PINs, passwords, tokens and webhook
+addresses removed.
 
-## Additional Context
-
+## Anything else
+For USB Mode, attach the device test sheet with your notes and the USB_Mode_Diagnostics log if you ran it.

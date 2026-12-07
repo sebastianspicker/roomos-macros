@@ -1,21 +1,44 @@
 {
-  "name": "cisco-roomos-join-zoom-macro-quickjs-migration-fix",
+  "name": "roomos-macros",
+  "description": "Cisco RoomOS macros for hybrid teaching rooms",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sebastianspicker/roomos-macros.git"
+  },
+  "bugs": {
+    "url": "https://github.com/sebastianspicker/roomos-macros/issues"
+  },
+  "homepage": "https://github.com/sebastianspicker/roomos-macros#readme",
   "type": "module",
-  "license": "SEE LICENSE IN LICENSE",
   "engines": {
     "node": ">=22.15"
   },
   "scripts": {
-    "lint": "eslint .",
-    "smoke": "npm run lint"
+    "lint": "eslint . --max-warnings 0",
+    "pretest": "npm run build:check",
+    "test": "node --test \"test/**/*.test.js\"",
+    "build": "node scripts/build.js",
+    "build:check": "node scripts/build.js --check",
+    "deploy": "node scripts/deploy.js",
+    "deploy:room55": "bash scripts/deploy-room55.sh",
+    "size": "node scripts/size.js",
+    "assumptions": "node scripts/assumptions.js",
+    "check": "npm run lint && npm test",
+    "hooks": "git config core.hooksPath .githooks"
   },
   "devDependencies": {
-    "@eslint/js": "^10.0.1",
-    "eslint": "^10.12.0",
-    "globals": "^17.13.0"
+    "@eslint/js": "9.39.5",
+    "eslint": "10.13.0",
+    "globals": "17.13.0",
+    "rollup": "4.65.1"
   },
   "overrides": {
-    "minimatch@>=10.0.0 <11.0.1": "11.0.1"
+    "eslint@10.13.0": {
+      "minimatch": "11.0.1",
+      "@eslint/config-array": {
+        "minimatch": "11.0.1"
+      }
+    }
   }
 }

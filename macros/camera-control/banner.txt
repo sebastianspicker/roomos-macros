@@ -1,0 +1,45 @@
+/********************************************************
+Camera_Control 1-0-3
+
+A camera panel for the touch panel: camera presets, pan/tilt (D-pad) and zoom with a speed slider, a camera
+selector for devices with two cameras, an optional composite of both cameras, and pausing of automatic tracking
+(SpeakerTrack) while the camera is moved by hand. English and German texts.
+
+Changelog
+1-0-3  A move while SpeakerTrack is being switched on again pauses it again
+1-0-2  A failed SpeakerTrack resume is tried again (3 times, 30 s apart); a failed first panel save is tried again after a minute;
+       the panel is saved again when its stored hash cannot be read
+1-0-1  Cameras that could not be read at the start are read again when a page of the panel opens;
+       a configuration block that lacks a setting no longer stops the macro (the default is used)
+1-0-0  First version
+
+Requires RoomOS 11.28+
+
+Based on the 'Camera control with wide angle view' sample from CiscoDevNet/roomdevices-macros-samples,
+MIT License, Copyright (c) 2018 Cisco Systems
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Rewrite: Sebastian J. Spicker
+
+Script Dependencies:
+   Camera_Control_Storage
+   - Camera_Control_Storage is created automatically when this script loads
+   - It holds the hash of the saved panel, the speed and a tracking pause that is still open
+********************************************************/

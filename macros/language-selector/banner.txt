@@ -1,0 +1,45 @@
+/********************************************************
+Language_Selector 1-0-3
+
+Adds a button to the home screen that lists the languages of the device in their own language and switches the
+UI language (Config UserInterface Language) with one tap. Optional: a confirmation, closing the panel after the
+selection, and a revert to a default language on standby, halfwake, at the end of a call or some minutes after
+the last selection. English and German texts.
+
+Changelog
+1-0-3  A due afterMinutes revert is tried again when the language cannot be read
+1-0-2  The panel is saved again when its stored hash cannot be read
+1-0-1  A stored revert deadline is cleared while afterMinutes is 0, so switching it on later does not revert at once;
+       a configuration block that lacks a setting no longer stops the macro (the default is used)
+1-0-0  First version
+
+Requires RoomOS 11.28+
+
+Based on the 'Language Selector' sample from CiscoDevNet/roomdevices-macros-samples,
+MIT License, Copyright (c) 2018 Cisco Systems
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Rewrite: Sebastian J. Spicker
+
+Script Dependencies:
+   Language_Selector_Storage
+   - Language_Selector_Storage is created automatically when this script loads
+   - It holds the default language and the hash of the saved panel
+********************************************************/

@@ -1,0 +1,43 @@
+name: Security checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 4 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Install without package lifecycle scripts
+        run: npm ci --include=dev --ignore-scripts
+      - name: Secret scan (basic)
+        run: |
+          set -euo pipefail
+          status=0
+          git grep -IlE -e 'BEGIN (ENCRYPTED |RSA |EC |DSA |OPENSSH )?PRIVATE KEY' -e 'AKIA[0-9A-Z]{16}' -e 'xox[baprs]-' -e 'ghp_[A-Za-z0-9]{20,}' -e 'github_pat_[A-Za-z0-9_]{20,}' -e 'glpat-[A-Za-z0-9_-]{20,}' -e 'Authorization: Basic' -- . ':!.github/workflows/ci.yml' ':!.github/workflows/security.yml' || status=$?
+          if [ "$status" -eq 0 ]; then
+            echo "Potential secret patterns detected. Remove and rotate any exposed keys."
+            exit 1
+          fi
+          if [ "$status" -gt 1 ]; then
+            echo "The secret scan failed (git grep exit code $status)."
+            exit 1
+          fi
+      - name: Audit dependencies
+        run: npm audit --audit-level=moderate

@@ -1,11 +1,18 @@
 ---
-name: Feature request (archived)
-about: This project is archived. Feature requests are not accepted.
-labels: enhancement, wontfix
+name: Feature request
+about: Suggest an improvement or a new macro
+labels: enhancement
 ---
 
-**This repository is archived and no longer maintained.** Feature requests will not be implemented.
+## What you want to do
+What are you trying to do in the room, and what is missing today?
 
-If you need additional functionality, consider:
-- Forking this repository and maintaining your own copy.
-- Using [Cisco's native Zoom integration](https://support.zoom.us/hc/en-us/articles/360023724531) instead.
+## Your idea
+Which macro should change, or should it be a new one? What should happen?
+
+## Devices
+- Device model(s):
+- RoomOS version:
+
+## Alternatives
+Anything you tried instead, including RoomOS settings or other macros.

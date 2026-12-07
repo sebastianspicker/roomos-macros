@@ -1,0 +1,45 @@
+/********************************************************
+USB_Mode_Diagnostics 1-1-2
+
+Read-only checks for the device test of USB Mode (Room 55 with an INOGENI 4KX-PLUS, see docs/usb-mode-device-test.md).
+
+Paste dist/USB_Mode_Diagnostics.js as a new macro named "USB_Mode_Diagnostics", enable it and read the Macro Editor log.
+It only READS configuration and status and logs events; it never changes anything on the device. Every read has a timeout, so a
+call that hangs is given up (5 s, 15 s for the content of a storage macro) and the run goes on. Events are logged for config.eventMinutes minutes, at most
+config.maxEventsPerKind lines per kind; then the line "Events end" follows and the macro logs nothing more. Deactivate the macro
+again when the test is finished.
+
+Every log line starts with [diag]. The checks end with one "Summary: n PASS, m WARN" line.
+Never logged: the content of macros (only the size and the top-level keys of the storage macros), IP and MAC addresses, serial
+numbers and SIP or Webex addresses.
+
+Changelog
+1-1-2  The list of UI extensions also logs Visibility
+1-1-1  The list of UI extensions logs only PanelId, Name, Location and Type;
+       a configuration block that lacks a setting no longer stops the macro (the default is used)
+1-1-0  Timeouts on every read and a summary line
+
+Requires RoomOS 11.28+
+
+MIT License
+
+Copyright (c) 2026 Sebastian J. Spicker
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+********************************************************/

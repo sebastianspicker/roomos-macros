@@ -1,0 +1,39 @@
+/********************************************************
+Meeting_End_Warning 1-0-2
+
+Warns the people in a Cisco RoomOS room before the current booking ends: an alert on the screen ("This meeting ends in 5
+minutes (at 14:00).") at the configured times, optionally with a sound and a note that the room is booked again right after.
+Optionally asks at the end time whether a call should be ended when the next booking starts within 15 minutes. Only warns
+when the room is in use (a call, a presentation or people present), as configured. Never ends a call without a tap.
+English and German texts.
+
+Changelog
+1-0-2  The configuration check and the alert use the shared helpers (no change in behaviour)
+1-0-1  A failing async handler of the bookings is logged;
+       a configuration block that lacks a setting no longer stops the macro (the default is used)
+1-0-0  First version
+
+Requires RoomOS 11.28+
+
+MIT License
+
+Copyright (c) 2026 Sebastian J. Spicker
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+********************************************************/

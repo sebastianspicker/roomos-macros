@@ -1,0 +1,46 @@
+/********************************************************
+Settings_Pro 1-0-3
+
+The PIN-protected admin panel of the room: ultrasound, hide all UI, halfwake, SpeakerTrack diagnostics, USB-C input level,
+audio sharing, immersive share (foreground position, size and opacity), a web view with history, web data handling and
+remote debugging (switches itself off). Every change asks for the PIN first. English and German texts.
+
+Changelog
+1-0-3  The panel is saved again when its stored hash cannot be read; shared helpers for commands and listeners
+1-0-2  A panel of an earlier start is removed when the panel cannot be set up; a failed switch-off of Hide all UI
+       for a call is tried again;
+       a configuration block that lacks a setting no longer stops the macro (the default is used)
+1-0-1  Shorter texts for the touch panel; the Hide all UI alert says the setting will be switched on
+1-0-0  First version
+
+Requires RoomOS 11.28+
+
+Based on the 'Settings Pro' sample from CiscoDevNet/roomdevices-macros-samples,
+MIT License, Copyright (c) 2018 Cisco Systems
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Rewrite: Sebastian J. Spicker
+
+Script Dependencies:
+   Settings_Pro_Storage
+   - Settings_Pro_Storage is created automatically when this script loads
+   - It holds the hash of the saved panel, the PIN lockout state, the remembered ultrasound level, the immersive share values,
+     the web history and the end of remote debugging
+********************************************************/
