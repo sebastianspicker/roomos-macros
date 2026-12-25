@@ -148,6 +148,12 @@ function openNewStylePanel(personal) {
     });
 }
 
+/* What the host key field shows while there is none, as in the panel XML */
+const NO_HOST_KEY = '- - - - - - - - - - - - - -';
+
+/* The passcode and the host key are not shown: other people in the room can read the panel */
+const maskSecret = (value) => '\u2022'.repeat(String(value ?? '').length);
+
 function emptyMeetingInfo() {
     return {
         meetingid: '',
@@ -289,9 +295,10 @@ xapi.event.on('CallDisconnect', () => {
             entries.forEach((entry) => {
                 const callback = entry.CallbackNumber;
                 if (typeof callback !== 'string') return;
-                /* Same Zoom matcher as detectCall, so every Zoom SIP domain is purged.
-                   search() ignores a g flag and leaves lastIndex alone, unlike test(). */
-                if (callback.split('@')[1] === ZOOM_CALLBACK_DOMAIN_ALLOWLIST || (anyZoom && callback.search(anyZoom) !== -1)) {
+                /* The configured address, the one that the device shows for it, and the matcher of detectCall, so every Zoom SIP domain is
+                   purged. search() ignores a g flag and leaves lastIndex alone, unlike test(). */
+                const domain = (callback.split('@')[1] || '').split(/[;:?>]/)[0].toLowerCase();
+                if (domain === ZOOM_CALLBACK_DOMAIN_ALLOWLIST || domain === String(config.sipPattern).toLowerCase() || domain === 'zoomcrc.com' || (anyZoom && callback.search(anyZoom) !== -1)) {
                     xapi.command('CallHistory DeleteEntry', {
                         CallHistoryId: entry.CallHistoryId,
                         DeleteConsecutiveDuplicates: 'True'
@@ -308,9 +315,10 @@ xapi.event.on('UserInterface Extensions Panel Clicked', (event) => {
     switch (event.PanelId) {
         case prefixJoinZoom():
             handleDualScreen();
+            /* Nothing of the user before may be dialled, in either style */
+            meetingInfo = emptyMeetingInfo();
             switch (config.ui.settings.style) {
                 case 'new':
-                    meetingInfo = emptyMeetingInfo();
                     if (config.ui.settings.personalMode) {
                         localMem.read(PMI_KEYS.info).then((response) => {
                             const pmiInfo = {
@@ -397,14 +405,14 @@ xapi.event.on('UserInterface Message TextInput Response', (event) => {
                             case 'err':
                                 if (config.ui.settings.style === 'new') {
                                     xapi.command('UserInterface Extensions Widget SetValue', {
-                                        Value: text,
+                                        Value: maskSecret(text),
                                         WidgetId: widgetIdJoinZoom(styleBase(config.ui.settings.personalMode) + '~Passcode~Text')
                                     });
                                 } else {
                                     if (meetingInfo.role === 'participant') {
-                                        page.confirmation(safeB64Decode(meetingInfo.meetingid), meetingInfo.role, safeB64Decode(meetingInfo.passcode), safeB64Decode(meetingInfo.hostkey));
+                                        page.confirmation(safeB64Decode(meetingInfo.meetingid), meetingInfo.role, maskSecret(safeB64Decode(meetingInfo.passcode)), maskSecret(safeB64Decode(meetingInfo.hostkey)));
                                     } else {
-                                        page.hostKey(text);
+                                        page.hostKey(safeB64Decode(meetingInfo.meetingid));
                                     }
                                 }
                                 break;
@@ -427,11 +435,11 @@ xapi.event.on('UserInterface Message TextInput Response', (event) => {
                                 if (config.ui.settings.style === 'new') {
                                     meetingInfo.role = 'host';
                                     xapi.command('UserInterface Extensions Widget SetValue', {
-                                        Value: `Host Key: ${text}`,
+                                        Value: `Host Key: ${maskSecret(text)}`,
                                         WidgetId: widgetIdJoinZoom(styleBase(config.ui.settings.personalMode) + '~HostKey~Text')
                                     });
                                 } else {
-                                    page.confirmation(safeB64Decode(meetingInfo.meetingid), meetingInfo.role, safeB64Decode(meetingInfo.passcode), safeB64Decode(meetingInfo.hostkey));
+                                    page.confirmation(safeB64Decode(meetingInfo.meetingid), meetingInfo.role, maskSecret(safeB64Decode(meetingInfo.passcode)), maskSecret(safeB64Decode(meetingInfo.hostkey)));
                                 }
                                 break;
                             default:
@@ -511,6 +519,7 @@ xapi.event.on('UserInterface Message Prompt Response', (event) => {
                         switch (event.OptionId) {
                             case '1':
                                 meetingInfo.role = 'participant';
+                                meetingInfo.hostkey = '';
                                 page.passcode(safeB64Decode(meetingInfo.meetingid));
                                 break;
                             case '2':
@@ -526,13 +535,24 @@ xapi.event.on('UserInterface Message Prompt Response', (event) => {
                 }
                 break;
             case '05':
-            case '1':
-                dialZoom(meetingInfo.meetingid, meetingInfo.passcode, meetingInfo.hostkey);
-                showConnectingPrompt(meetingInfo.meetingid, meetingInfo.role === 'host');
-                break;
-            case '2':
-                break;
-            case '3':
+                /* Only the first button dials; the others change an entry, the last one dismisses the prompt */
+                switch (String(event.OptionId)) {
+                    case '1':
+                        dialZoom(meetingInfo.meetingid, meetingInfo.passcode, meetingInfo.hostkey);
+                        showConnectingPrompt(meetingInfo.meetingid, meetingInfo.role === 'host');
+                        break;
+                    case '2':
+                        page.meetingID(config.additionalFlavorText);
+                        break;
+                    case '3':
+                        page.passcode(safeB64Decode(meetingInfo.meetingid));
+                        break;
+                    case '4':
+                        if (meetingInfo.role === 'host') page.hostKey(safeB64Decode(meetingInfo.meetingid));
+                        break;
+                    default:
+                        break;
+                }
                 break;
             default:
                 break;
@@ -575,6 +595,11 @@ xapi.event.on('UserInterface Extensions Widget Action', (event) => {
                     case widgetIdJoinZoom(styleBase(false) + '~Role~Participant'):
                     case widgetIdJoinZoom(styleBase(true) + '~Role~Participant'):
                         meetingInfo.role = 'participant';
+                        meetingInfo.hostkey = '';
+                        xapi.command('UserInterface Extensions Widget SetValue', {
+                            Value: NO_HOST_KEY,
+                            WidgetId: widgetIdJoinZoom(styleBase(config.ui.settings.personalMode) + '~HostKey~Text')
+                        });
                         break;
                     case widgetIdJoinZoom(styleBase(false) + '~Role~Host'):
                     case widgetIdJoinZoom(styleBase(true) + '~Role~Host'):

@@ -4,6 +4,8 @@ import { configNode, withTimeout } from './xapi.js';
 import { isMissing } from './common.js';
 
 const PROBE_TIMEOUT_MS = 5000;
+//How many paths of one instance are asked a second time (a bound for a device that does not answer at all)
+const MAX_SECOND_TRIES = 5;
 
 //ASSUMPTION, to verify on a device: xapi.doc(path) resolves with the documentation of the node as an object whose
 //ValueSpace has type 'Literal' (Value: [...]) or 'Integer' (Min, Max as strings), and rejects when the path does not exist
@@ -30,6 +32,26 @@ export async function docUsable() {
 //The definitive results are cached per instance, so each path is asked once; a timeout or another error is not cached
 export function createCapabilities() {
   const cache = new Map();
+  let secondTries = MAX_SECOND_TRIES;
+
+  //One slow answer must not hide a setting until the next start: a path without a clear answer is asked once more
+  async function docTwice(path) {
+    try {
+      return await doc(path);
+    } catch (e) {
+      if (typeof xapi.doc !== 'function' || isMissing(e) || secondTries <= 0) {
+        throw e;
+      }
+      secondTries--;
+      try {
+        return await doc(path);
+      } catch (again) {
+        //Slow twice: the device does not answer, so no other path is asked twice either
+        secondTries = isMissing(again) ? secondTries : 0;
+        throw again;
+      }
+    }
+  }
 
   //load resolves { value, definitive }; only a definitive result is kept (also while it is still being loaded).
   //detailed() resolves the whole result, cached() only its value
@@ -89,7 +111,7 @@ export function createCapabilities() {
         return { value: fallback, definitive: true };
       }
       try {
-        await doc(`Command ${path}`);
+        await docTwice(`Command ${path}`);
         return { value: true, definitive: true };
       } catch (e) {
         return { value: false, definitive: isMissing(e) };
@@ -101,7 +123,7 @@ export function createCapabilities() {
   function valueSpace(path) {
     return cached(`valuespace ${path}`, async () => {
       try {
-        const space = (await doc(`Configuration ${path}`)).ValueSpace;
+        const space = (await docTwice(`Configuration ${path}`)).ValueSpace;
         if (space.type === 'Literal') {
           return { value: { type: 'Literal', values: [].concat(space.Value).map(String) }, definitive: true };
         }

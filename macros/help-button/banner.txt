@@ -1,5 +1,5 @@
 /********************************************************
-Help_Button 1-0-4
+Help_Button 1-1-0
 
 A "Help" button on the home screen of a Cisco RoomOS device. A tap asks for a category, optionally a description of the
 problem and a contact, and sends the request as JSON to a webhook (or Webex, or Microsoft Teams) together with the device
@@ -8,6 +8,14 @@ and sent again later. A pause between requests and a limit per hour keep the but
 German texts.
 
 Changelog
+1-1-0  The file holds no comments any more outside this header and the settings (smaller); Every target has its own
+       queue, so one that is down does not hold up the others; a target with an id can move in the list; a redirect is
+       not a delivery; A request during an outage is tried once; Without a target, waiting messages are removed; The
+       log says how to repair a damaged storage macro; A device that does not answer the language read no longer stops
+       the start; the storage is also created when the list of macros failed at the start; a panel is saved again when
+       its hash could not be stored; The button is called "Request help" with the icon Helpdesk; clearer texts; a
+       fixed place among the buttons; A clock that is set back does not hold waiting messages; two targets with the
+       same id each get their message
 1-0-4  A late failure to show an earlier prompt no longer ends the request that is on the screen
 1-0-3  The panel is saved again when its stored hash cannot be read; shared helpers for the alert, the checks and the steps
 1-0-2  A query for a retained state (USB mode, privacy mode) that comes within a second of the last answer is answered once that second is over

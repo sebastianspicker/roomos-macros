@@ -1,11 +1,17 @@
 /********************************************************
-Room_Control 1-1-3
+Room_Control 1-2-0
 
 A room control panel for the touch panel: volume slider, selfview (off, small, fullscreen), standby (awake,
 halfwake, standby), SpeakerTrack, and scenes (several settings applied with one tap, optionally behind a PIN).
 Every widget shows the live state of the device. English and German texts.
 
 Changelog
+1-2-0  The file holds no comments any more outside this header and the settings (smaller); The log says how to repair
+       a damaged storage macro; A device that does not answer the language read no longer stops the start; the storage
+       is also created when the list of macros failed at the start; a panel is saved again when its hash could not be
+       stored; A PIN prompt that is gone is shown again with the next tap; Scenes switch SpeakerTrack off before the
+       camera preset; the reminder looks at what the far end sees; End no longer ends a scene that another one
+       replaced; The button is called "Room settings"; clearer texts; a fixed place among the buttons
 1-1-3  A volumeRange outside the device range falls back to the device range; a failed first panel save is tried again after
        a minute; the panel is saved again when its stored hash cannot be read
 1-1-2  A query for a retained state (USB mode, privacy mode) that comes within a second of the last answer is answered once that second is over

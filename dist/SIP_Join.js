@@ -1,5 +1,5 @@
 /********************************************************
-SIP_Join 1-1-5
+SIP_Join 1-2-0
 
 Join SIP video conferences from the touch panel of a Cisco RoomOS device: DFNconf, Pexip or any bridge that is reached by a
 SIP address. A tap on the button asks for the provider (when there are several), the meeting number and an optional PIN, dials
@@ -33,6 +33,15 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 Changelog:
+   1-2-0  The file holds no comments any more outside this header and the settings (smaller); The history entry of a
+          call shown under another host is removed, also when it is written late; The log says how to repair a damaged
+          storage macro; A device that does not answer the language read no longer stops the start; the storage is
+          also created when the list of macros failed at the start; a panel is saved again when its hash could not be
+          stored; A call that runs already is not taken for the dialled one; The history entry of a call that runs
+          while the macros restart is removed too; The button is called "Other meeting (SIP)" and has a fixed place
+          among the buttons; clearer texts; A call that was still ringing during a restart is cleared from the history
+          too; Clearing the history never takes an older call; a call that was only guessed after a dial without an
+          answer gets no PIN and is not hung up
    1-1-5  A late failure to show an earlier prompt no longer ends the current join; a call without a number is taken as the dialled
           call only when it is the only new call; the entry with the PIN leaves the call history also when another call ended just after
    1-1-3  A call that could not be set up is logged with its Cause_Type and Cause_Value (no number, PIN or CauseString)
@@ -52,7 +61,6 @@ Script Dependencies:
 ********************************************************/
 import xapi from 'xapi';
 
-//Configuration that is edited on the device
 //[SIP_Join Configuration Start]************************/
 const config = {
   // The conference providers (1 to 4 are used). Each one:
@@ -113,16 +121,10 @@ const config = {
 };
 //[SIP_Join Configuration End]************************/
 
-//DO NOT EDIT below this LINE. You do so at your own risk :)
 
-//Tree-shaking would inline unchanged values of the object above, so a value edited on the device would have no effect.
-//Rollup must see config passed to a call that may change it. The object stays extensible (not sealed), so the macro can add
-//a default for a key that an older block lacks
 Object.assign(config, {});
 
-//Generic helpers around the xAPI, shared by the bundled macros: sleep, key paths, safe config access and the transition queue
 
-//*****[Helpers]************************/
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -139,7 +141,8 @@ function hasOwn(obj, key) {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-//The deadline is a chain of short timers rather than one long one, so it also holds when timers fire early
+const GET_TIMEOUT_MS = 15000;
+
 const TIMEOUT_TICK_MS = 500;
 
 function withTimeout(promise, ms, label) {
@@ -166,12 +169,10 @@ function withTimeout(promise, ms, label) {
   });
 }
 
-//'Video Output Connector 2 MonitorRole' -> xapi.Config.Video.Output.Connector[2].MonitorRole
 function configNode(path) {
   return path.split(' ').reduce((node, part) => node[part], xapi.Config);
 }
 
-//Runs one xAPI call; a failure is logged and resolves undefined so the calling sequence carries on
 async function attempt(context, description, task) {
   try {
     return await task();
@@ -182,27 +183,23 @@ async function attempt(context, description, task) {
 }
 
 function getConfig(path, context) {
-  return attempt(context, `Reading "${path}"`, () => configNode(path).get());
+  return attempt(context, `Reading "${path}"`, () => withTimeout(configNode(path).get(), GET_TIMEOUT_MS, `Configuration ${path}`));
 }
 
-//A macro's data in its own storage macro ("var memory = {...}", one entry per macro), and a one-time legacy migration
 
 const STORAGE_MAX_LENGTH = 512 * 1024;
 const STORAGE_TIMEOUT_MS = 15000;
 const STORAGE_WRITE_ATTEMPTS = 3;
 const PARSE_ATTEMPTS = 50;
 const KEY_REGEX = /^[A-Za-z0-9_.$-]{1,128}$/;
-//Object property names that would reach the prototype of the storage object; never used as a macro name
 const RESERVED_NAMES = ['__proto__', 'constructor', 'prototype'];
 
-//code 'NOT_FOUND': the key is not stored; 'STORAGE_ERROR': the storage macro could not be read, parsed or written
 function storageError(message, code = 'STORAGE_ERROR') {
   const error = new Error(message);
   error.code = code;
   return error;
 }
 
-//"var memory = {...}" with or without ";" (Join Zoom writes it); the object ends at one of the last '}' (skips a trailing comment)
 function parseStore(content, name) {
   if (content.length > STORAGE_MAX_LENGTH) {
     throw storageError(`${name} is larger than ${STORAGE_MAX_LENGTH} characters`);
@@ -217,19 +214,16 @@ function parseStore(content, name) {
       }
       break;
     } catch {
-      //Not valid JSON up to this '}', the previous one is tried
     }
     end = content.lastIndexOf('}', end - 1);
   }
   throw storageError(`${name} parse error: no JSON object found`);
 }
 
-//The macro in the answer of a Macros Macro Get; RoomOS may resolve with an empty list for a missing macro
 function hasMacro(answer, name) {
   return Boolean(answer) && [].concat(answer.Macro || []).some(macro => macro && macro.Name === name);
 }
 
-//A key of read and write: a short string of safe characters that is not a reserved name; null when it is fine
 function keyProblem(key) {
   if (typeof key !== 'string' || !KEY_REGEX.test(key) || RESERVED_NAMES.includes(key)) {
     return storageError(`Invalid storage key ${JSON.stringify(String(key)).slice(0, 140)}`, 'STORAGE_ERROR');
@@ -237,8 +231,6 @@ function keyProblem(key) {
   return null;
 }
 
-//storageMacro is created from template when missing; localScript: the key of this macro's entry; legacyStorageMacro: only
-//read, for the migration; logValues: false logs only the key and the length of a written value
 function createStorage({ storageMacro, template, localScript, legacyStorageMacro, logValues = true }) {
   if (RESERVED_NAMES.includes(localScript)) {
     throw new Error(`"${localScript}" cannot be used as a storage key`);
@@ -248,17 +240,17 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     return withTimeout(xapi.Command.Macros.Macro.Get(args), STORAGE_TIMEOUT_MS, `Macros Macro Get ${name}`);
   }
 
-  //Missing only when a listing lacks it and a Get by name fails or lacks it too (a failed listing does not count)
+  let listFailed = false;
+
   async function storageMissing(name = storageMacro) {
     const macros = await getStorageMacro(undefined, name).catch(() => undefined);
+    listFailed = !macros;
     if (!macros || hasMacro(macros, name)) {
       return false;
     }
     return getStorageMacro({ Name: name }, name).then(answer => !hasMacro(answer, name), () => true);
   }
 
-  //Creates the storage macro only when it is missing twice, so existing data is never overwritten; it is read with Macros
-  //Macro Get, so no runtime restart is needed. Then the legacy entry is copied once
   async function memoryInit() {
     await ensureStorage();
     if (legacyStorageMacro) {
@@ -279,7 +271,6 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     await sleep(500);
   }
 
-  //A write replaces the whole storage macro: one read or write at a time, so overlapping writes keep each other's keys
   let memQueue = Promise.resolve();
 
   function memEnqueue(task) {
@@ -300,10 +291,34 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     } catch (e) {
       throw storageError(`${name} could not be read: ${e && e.message}`);
     }
-    return parseStore(content, name);
+    try {
+      return parseStore(content, name);
+    } catch (e) {
+      reportBroken(name, e);
+      throw e;
+    }
   }
 
-  //The entry of this macro, undefined when there is none
+  let brokenReported = false;
+  function reportBroken(name, e) {
+    if (name === storageMacro && !brokenReported) {
+      brokenReported = true;
+      console.error({ 'Error': e, 'Message': `${name} is damaged, so this macro can neither read nor store anything (a PIN stays locked). To repair it, delete ${name} in the Macro Editor and restart the macros; what it stored is lost`, 'Associated_Function': 'memLoadStore()' });
+    }
+  }
+
+  async function loadOwnStore() {
+    if (listFailed) {
+      listFailed = false;
+      await ensureStorage();
+      if (legacyStorageMacro) {
+        await migrateLegacyStorage((task) => task());
+      }
+      listFailed = false;
+    }
+    return memLoadStore();
+  }
+
   function localEntry(store) {
     return hasOwn(store, localScript) ? store[localScript] : undefined;
   }
@@ -314,7 +329,7 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
       return Promise.reject(invalid);
     }
     return memEnqueue(async () => {
-      const store = await memLoadStore();
+      const store = await loadOwnStore();
       const local = localEntry(store);
       if (local !== undefined && !isPlainObject(local)) {
         throw storageError(`The entry of "${localScript}" in '${storageMacro}' is not an object`);
@@ -326,17 +341,15 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     });
   }
 
-  //Read, change(local), save, verify(written) the read-back entry; retried, as a parallel save of another macro can drop it
   async function saveEntry(description, change, verify) {
     let lastError;
     for (let tries = 0; tries < STORAGE_WRITE_ATTEMPTS; tries++) {
       try {
-        const store = await memLoadStore();
+        const store = await loadOwnStore();
         const local = isPlainObject(localEntry(store)) ? localEntry(store) : {};
         change(local);
         store[localScript] = local;
         const content = `var memory = ${JSON.stringify(store, null, 4)}`;
-        //Longer content could be saved but never read again, so nothing is saved and trying again does not help
         if (content.length > STORAGE_MAX_LENGTH) {
           throw Object.assign(storageError(`Writing ${description} to '${storageMacro}' failed: the content (${content.length} characters) exceeds ${STORAGE_MAX_LENGTH}`, 'STORAGE_ERROR'), { final: true });
         }
@@ -361,7 +374,6 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     if (invalid) {
       return Promise.reject(invalid);
     }
-    //The value is copied now: a change by the caller while the write waits or runs must not fail the verification
     const expected = JSON.stringify(value);
     if (expected === undefined) {
       return Promise.reject(storageError(`The value of "${key}" cannot be stored: it has no JSON form`, 'STORAGE_ERROR'));
@@ -377,8 +389,7 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     });
   }
 
-  //Once: without an own entry the legacy entry is copied (an own entry wins, the legacy storage is only read; unreadable: skipped)
-  async function migrateLegacyStorage() {
+  async function migrateLegacyStorage(enqueue = memEnqueue) {
     try {
       const own = await memLoadStore().catch(() => undefined);
       if (!own || localEntry(own) !== undefined) {
@@ -398,8 +409,8 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
         return;
       }
       const expected = JSON.stringify(legacy);
-      await memEnqueue(() => saveEntry('the migrated entry', (local) => {
-        //defineProperty, so a key like "__proto__" becomes a plain property and never reaches the prototype
+      listFailed = false;
+      await enqueue(() => saveEntry('the migrated entry', (local) => {
         for (const name of Object.keys(legacy)) {
           Object.defineProperty(local, name, { value: legacy[name], enumerable: true, writable: true, configurable: true });
         }
@@ -418,10 +429,8 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
   };
 }
 
-//Logger of a macro: every line is an object with the macro name first
 const LEVELS = ['debug', 'info', 'warn', 'error'];
 
-//console[level] is looked up on every call, so a replaced console is honoured
 function createLogger(macro) {
   const logger = {};
   for (const level of LEVELS) {
@@ -433,7 +442,6 @@ function createLogger(macro) {
   return logger;
 }
 
-//Texts of a macro in English and German, with the language following UserInterface Language of the device
 
 const pad = (n) => (n < 10 ? '0' : '') + n;
 
@@ -441,8 +449,6 @@ function pick(table, key) {
   return table && hasOwn(table, key) && typeof table[key] === 'string' ? table[key] : undefined;
 }
 
-//texts: { en: {...}, de: {...} }; overrides (optional, same shape) win over texts;
-//language: 'auto' follows the device, 'en' or 'de' is fixed
 function createI18n({ texts, overrides, language = 'auto' }) {
   const fixed = language === 'en' || language === 'de' ? language : undefined;
   const listeners = [];
@@ -481,7 +487,6 @@ function createI18n({ texts, overrides, language = 'auto' }) {
     return text.replace(/\{(\w+)\}/g, (match, name) => (vars && hasOwn(vars, name) ? String(vars[name]) : match));
   }
 
-  //Reads the language and, for 'auto', follows later changes; resolves the language
   async function init() {
     if (fixed) {
       return current;
@@ -499,13 +504,11 @@ function createI18n({ texts, overrides, language = 'auto' }) {
     return date === undefined ? new Date() : new Date(date);
   }
 
-  //'HH:MM', 24 hours
   function formatTime(date) {
     const d = toDate(date);
     return isNaN(d.getTime()) ? '' : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
-  //de: 'DD.MM.YYYY', en: 'YYYY-MM-DD'
   function formatDate(date) {
     const d = toDate(date);
     if (isNaN(d.getTime())) {
@@ -526,8 +529,6 @@ function createI18n({ texts, overrides, language = 'auto' }) {
   };
 }
 
-//Hash of texts, shared by the panel install and the outbox of notify.js
-//FNV-1a, 32 bit, as 8 hex digits: tells whether a text (e.g. the XML of a panel) changed
 function hashText(text) {
   const str = String(text);
   let hash = 0x811c9dc5;
@@ -538,26 +539,21 @@ function hashText(text) {
   return hash.toString(16).padStart(8, '0');
 }
 
-//Builders for the XML of UI extensions (RoomOS 11, Extensions version 1.11) and the install of a panel
 
 const XML_VERSION = '1.11';
 const LOCATIONS$1 = ['HomeScreen', 'HomeScreenAndCallControls', 'CallControls', 'ControlPanel', 'Hidden'];
 const ID_REGEX = /^[A-Za-z0-9_-]+$/;
-//The values of the Options of a widget (icon, style, align, fontSize, columns, size)
 const OPTION_REGEX = /^[A-Za-z0-9_.#-]+$/;
-//Drops the characters that XML 1.0 does not allow (control characters except tab, newline and carriage return)
 const stripInvalidXml = (value) => Array.from(String(value)).filter((ch) => {
   const code = ch.charCodeAt(0);
   return code >= 0x20 || code === 0x09 || code === 0x0A || code === 0x0D;
 }).join('');
 const COMMAND_TIMEOUT_MS$4 = 15000;
 
-//*****[Builders]***********************/
 const tag = (name, content) => `<${name}>${content}</${name}>`;
 const textTag = (name, value) => tag(name, escapeXml(stripInvalidXml(value)));
 const defined = (value) => value !== undefined && value !== null;
 
-//'size=2;icon=power', keys with an undefined value are left out
 function options(map) {
   return Object.keys(map).filter(key => defined(map[key])).map(key => {
     if (!OPTION_REGEX.test(String(map[key]))) {
@@ -587,7 +583,6 @@ function makeBuilders(checkId) {
   const joined = (items) => (items || []).filter(Boolean).join('');
 
   return {
-    //pages empty: the panel is an action button. icon is a built-in RoomOS icon name (Info, Camera, Help, Language, Microphone, Sliders, ...)
     panel({ id: panelId, name, location = 'HomeScreen', icon = 'Info', color, order, activityType = 'Custom', pages = [] }) {
       if (!LOCATIONS$1.includes(location)) {
         throw new Error(`Invalid panel location "${location}"`);
@@ -615,7 +610,6 @@ function makeBuilders(checkId) {
         hideRowNames ? textTag('Options', 'hideRowNames=1') : ''
       ].join(''));
     },
-    //A row without any widget is left out (an empty row is invalid)
     row({ name, widgets }) {
       const content = joined(widgets);
       return content ? tag('Row', (defined(name) ? textTag('Name', name) : '') + content) : '';
@@ -634,7 +628,6 @@ function makeBuilders(checkId) {
   };
 }
 
-//Builders that also require every id to start with prefix (the prefix of the macro)
 function createPanelKit(prefix) {
   if (!ID_REGEX.test(prefix)) {
     throw new Error(`Invalid prefix "${prefix}"`);
@@ -646,10 +639,8 @@ function createPanelKit(prefix) {
   });
 }
 
-//*****[Install]************************/
 const validId = (value) => ID_REGEX.test(value);
 
-//Every PanelId in an Extensions List answer
 function collectPanelIds(node, ids = []) {
   if (node === null || typeof node !== 'object') {
     return ids;
@@ -668,17 +659,12 @@ function collectPanelIds(node, ids = []) {
   return ids;
 }
 
-//Every PanelId on the device; resolves [] when the list cannot be read
 async function listPanelIds() {
   const ids = await attempt('listPanelIds()', 'Reading the UI extensions', async () => collectPanelIds(
     await withTimeout(xapi.Command.UserInterface.Extensions.List(), COMMAND_TIMEOUT_MS$4, 'UserInterface Extensions List')));
   return ids || [];
 }
 
-//Saves the panel only when it is missing on the device or its XML changed since the last save
-//(the hash is kept in the storage of the macro; without storage only a missing panel is saved).
-//Saving a panel drops its widget values, so callers reset their widget cache after { saved: true }.
-//ok: the panel with this XML is on the device afterwards (saved now, or unchanged); false when it is invalid or the save failed
 async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
   if (!validId(id)) {
     log.error({ 'Message': `Invalid PanelId "${id}", the panel is not saved`, 'Associated_Function': 'installPanel()' });
@@ -697,21 +683,25 @@ async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
 
   let changed = false;
   let unknownHash = false;
+  let replaces = false;
   if (storage) {
     let stored;
     try {
       stored = await storage.read(key);
     } catch (e) {
-      //NOT_FOUND: the panel was never saved with a hash. Another error: the hash is unknown, so the panel is saved again
       if (!e || e.code !== 'NOT_FOUND') {
         unknownHash = true;
         log.warn({ 'Error': e, 'Message': `The hash of the panel "${id}" cannot be read, the panel is saved again`, 'Associated_Function': 'installPanel()' });
       }
     }
     changed = unknownHash || stored !== hash;
+    replaces = Boolean(stored) && stored !== hash;
   }
   if (!missing && !changed) {
     return { saved: false, ok: true };
+  }
+  if (replaces) {
+    await storage.write(key, '').catch((e) => log.warn({ 'Error': e, 'Message': `The old hash of the panel "${id}" cannot be cleared`, 'Associated_Function': 'installPanel()' }));
   }
 
   try {
@@ -730,7 +720,6 @@ async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
   return { saved: true, ok: true };
 }
 
-//Resolves true when the command worked
 function removePanel(id) {
   if (!validId(id)) {
     createLogger('panel').error({ 'Message': `Invalid PanelId "${id}", the panel is not removed`, 'Associated_Function': 'removePanel()' });
@@ -742,12 +731,9 @@ function removePanel(id) {
   }).then(Boolean);
 }
 
-//Widget events and values of UI extensions: dispatch by exact id, cached SetValue and a guard against slider feedback
 
 const COMMAND_TIMEOUT_MS$3 = 5000;
-//After a slider was released the device may still send older status; feedback in that window would snap the slider back
 const RELEASE_WINDOW_MS = 1500;
-//A drag whose 'released' event got lost does not block the widget for good
 const DRAG_STALE_MS = 10000;
 
 function createWidgets({ log = createLogger('widgets') } = {}) {
@@ -768,8 +754,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //'pressed' or a numeric 'changed' (a toggle sends 'on'/'off') starts a drag, 'released' ends it.
-  //Only a widget that sent numeric 'changed' events is a slider and keeps the guard for RELEASE_WINDOW_MS
   function track(event) {
     const id = event.WidgetId;
     const now = Date.now();
@@ -794,7 +778,7 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
       return false;
     }
     const age = Date.now() - state.last;
-    return state.down ? age < DRAG_STALE_MS : state.slider && age < RELEASE_WINDOW_MS;
+    return age >= 0 && (state.down ? age < DRAG_STALE_MS : state.slider && age < RELEASE_WINDOW_MS);
   }
 
   function onAction(event) {
@@ -802,7 +786,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
       return;
     }
     track(event);
-    //The user changed the widget, so the device may no longer show the value that was sent last
     cache.delete(event.WidgetId);
     const handler = handlers.get(event.WidgetId);
     if (handler) {
@@ -817,7 +800,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //One listener per event for all widgets and panels; calling start() again does nothing
   function start() {
     if (started) {
       return;
@@ -831,7 +813,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //Resolves true when the value was sent
   async function set(id, value) {
     const text = String(value);
     if (cache.get(id) === text || dragging(id)) {
@@ -866,15 +847,12 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     onPanel: (panelId, handler) => { panelHandlers.set(panelId, handler); },
     set,
     unset,
-    //After a panel was saved the device has dropped all values
     reset: () => { cache.clear(); },
     start
   };
 }
 
-//Helpers that many macros repeat (not in xapi.js, which USB Mode bundles whole)
 
-//Resolves true when the command worked, false after a logged failure; label is what a timeout says
 function runCommand(description, task, { context = 'runCommand()', timeoutMs = 15000, label = description } = {}) {
   return attempt(context, description, async () => {
     await withTimeout(task(), timeoutMs, label);
@@ -882,43 +860,32 @@ function runCommand(description, task, { context = 'runCommand()', timeoutMs = 1
   }).then(Boolean);
 }
 
-//Resolves true when the alert was shown; description is what the log says when it fails
 function showAlert(title, text, seconds, context, description = 'Showing the alert') {
   return runCommand(description, () => xapi.Command.UserInterface.Message.Alert.Display({
     Title: title, Text: text, Duration: seconds
   }), { context, label: 'Alert Display' });
 }
 
-//Whether an error says that a path does not exist (pattern: how broad)
 function isMissing(e, pattern = /no match|not found|unknown/i) {
   return pattern.test(String(e && e.message !== undefined ? e.message : e));
 }
 
-//A status read without an entry ("No match on address expression"): no call, an empty list
 const isNoEntry = (e) => isMissing(e, /no match/i);
 
-//Status Call as the calls that still exist (a single call may come as an object; an ended one is a ghost)
 function liveCalls(answer) {
   const list = Array.isArray(answer) ? answer : (isPlainObject(answer) ? [answer] : []);
   return list.filter((call) => call && call.id !== undefined && call.ghost !== 'True');
 }
 
-//Generic join engine: dials a number and follows the call it started, sends DTMF one at a time (also after the call connected),
-//and reports calls that were placed elsewhere (the native dialler, a booking). It knows nothing about a conferencing service
 
-//grace: how long a call is looked for after a Dial that timed out (the device may have placed it nevertheless)
 const DEFAULT_TIMEOUTS = { command: 15000, connect: 120000, grace: 5000 };
 const GRACE_STEP_MS = 1000;
-//The message of withTimeout()
+const FIRST_READ_MS = 3000;
 const TIMEOUT_REGEX = /timed out after/;
 
 const text = (value) => (value === undefined || value === null ? '' : String(value));
-//Command.Call.DTMFSend takes the CallId as a number
 const commandId = (id) => (/^\d+$/.test(id) ? Number(id) : id);
 
-//The error of a dial or a DTMF may quote the number, the passcode or the PIN (a PIN may have a single digit): only its code and its message
-//are logged. In the message the secrets of the operation (the dial string and its user part, the DTMF sequence) are replaced by a literal
-//search (no regular expression is built from them), then anything that looks like an address, then every run of digits
 function redactError(e, secrets = []) {
   let message = e && e.message !== undefined ? String(e.message) : String(e);
   const parts = secrets.map(text).filter((secret) => secret !== '').sort((a, b) => b.length - a.length);
@@ -928,7 +895,6 @@ function redactError(e, secrets = []) {
   return { code: e && e.code !== undefined ? e.code : undefined, message: message.replace(/\S+@\S+/g, '<uri>').replace(/\d+/g, '•••') };
 }
 
-//The log fields of a call that could not be set up: only the code of the cause (CauseString may hold the remote address; the error of Dial the dial string)
 function failureFields(reason, cause) {
   const fields = { 'Reason': reason };
   if (cause && cause.CauseType !== undefined) {
@@ -940,12 +906,8 @@ function failureFields(reason, cause) {
   return fields;
 }
 
-//The part in front of the @ of a number, lower case ('' for an empty number)
 const userPart = (number) => text(number).split('@')[0].toLowerCase();
 
-//ASSUMPTION, to verify on a device: Status Call resolves with a list of { id, Status, RemoteNumber, CallType } (one object when
-//there is a single call), a call that ended is reported by the feedback with { id, ghost: 'True' } and by the event
-//CallDisconnect { CallId, CauseType, CauseValue, CauseString }; the answer of Dial has the CallId of the new call
 function normalizeCalls(answer) {
   return liveCalls(answer)
     .map((call) => ({ id: text(call.id), status: text(call.Status), remoteNumber: text(call.RemoteNumber), callType: text(call.CallType) }));
@@ -977,8 +939,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
 
   const snapshot = (entry) => ({ callId: entry.id, remoteNumber: entry.remoteNumber, callType: entry.callType });
 
-  //*****[Calls]**************************/
-  //A match that throws counts as no match
   function matches(watcher, entry) {
     try {
       return Boolean(watcher.match(entry.remoteNumber, entry.id));
@@ -1006,7 +966,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     if (busy === record) {
       busy = undefined;
     }
-    //A call taken without a CallId and without a matching number (see adoptable) is reported with { certain: false }
     if (record.certain === false) {
       run(record.onConnected, 'onConnected', id, { certain: false });
     } else {
@@ -1028,7 +987,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     }
   }
 
-  //The call is gone: cause is the CallDisconnect event, undefined when only the status told
   function finish(id, cause) {
     const entry = calls.get(id);
     const record = dials.get(id);
@@ -1042,12 +1000,10 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
       }
     }
     if (!entry && !record && busy && busy.callId === undefined) {
-      //The event came before the answer of Dial
       busy.early = busy.early || new Map();
       busy.early.set(id, cause);
     }
     if (entry && entry.connected) {
-      //A watch that was stopped meanwhile is not told
       for (const watcher of entry.watchers) {
         if (watchers.includes(watcher)) {
           run(watcher.onDisconnected, 'A call watcher (disconnected)', snapshot(entry));
@@ -1066,15 +1022,12 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
           run(record.onFailed, 'onFailed', 'disconnected', cause);
         }
       }
-      //Finished: the answer of Dial that may still come must not arm the timeout or link the call again
       record.abandoned = true;
     }
   }
 
-  //The new call that a dial without a CallId in its answer takes: the one whose number holds the user part of the dialled number,
-  //else the only new call (as long as just one appeared, it can only be the dialled one); undefined when it is not clear
   function adoptable(list) {
-    if (!busy || busy.callId !== undefined) {
+    if (!busy || !busy.dialled || busy.callId !== undefined) {
       return undefined;
     }
     const fresh = list.filter((call) => !calls.has(call.id) && !busy.known.has(call.id) && !gone.has(call.id));
@@ -1082,7 +1035,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     if (named) {
       return { id: named.id, certain: true };
     }
-    //A call that has no number yet is taken (a dialled call often shows its number only later); certain only when it is the only new call
     const blank = fresh.find((call) => call.remoteNumber === '');
     if (blank) {
       return { id: blank.id, certain: fresh.length === 1 };
@@ -1104,7 +1056,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
       }
       let entry = calls.get(call.id);
       if (!entry) {
-        //A dial whose answer had no CallId takes the new call chosen before the loop (see adoptable)
         if (busy && busy.callId === undefined && adopt && call.id === adopt.id) {
           busy.callId = call.id;
           busy.certain = adopt.certain;
@@ -1132,7 +1083,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     try {
       return normalizeCalls(await withTimeout(xapi.Status.Call.get(), limits.command, 'Status Call'));
     } catch (e) {
-      //An answer of Status Call without a call means that there is no call
       if (isNoEntry(e)) {
         return [];
       }
@@ -1141,7 +1091,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     }
   }
 
-  //Reads Status Call and compares it with the calls that are known; reads are queued and requests that arrive meanwhile share one read
   function refresh() {
     if (refreshQueued) {
       return refreshing;
@@ -1183,9 +1132,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     }
   }
 
-  //*****[Dial]***************************/
-  //After a Dial that timed out: reads Status Call until the new call is linked to the dial (see adoptable) or the grace period is over.
-  //Resolves true when the dial has a call now
   async function adoptLate(record) {
     for (let waited = 0; ; waited += GRACE_STEP_MS) {
       await refresh();
@@ -1199,29 +1145,31 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     }
   }
 
-  //Dials number and follows the call. Resolves { ok, callId } when the device took the dial (ok false: it refused it, onFailed
-  //was called). A call that ends before it connected calls onFailed, one that ends after connecting calls onDisconnected.
-  //Rejects with code 'DIAL_BUSY' while an earlier dial is not connected, failed or timed out
   async function dial({ number, callType, onConnected, onFailed, onDisconnected }) {
     if (busy) {
       throw Object.assign(new Error('Another call is being dialled, wait until it is connected'), { code: 'DIAL_BUSY' });
     }
     const record = {
-      callId: undefined, certain: undefined, user: userPart(number), connected: false, abandoned: false, timer: undefined, known: new Set(calls.keys()), early: undefined,
+      callId: undefined, certain: undefined, user: userPart(number), connected: false, abandoned: false, timer: undefined, dialled: false, known: undefined, early: undefined,
       onConnected: onConnected || (() => { }), onFailed: onFailed || (() => { }), onDisconnected: onDisconnected || (() => { })
     };
     busy = record;
-    startListening();
+    if (!listening) {
+      startListening();
+      await withTimeout(refresh(), FIRST_READ_MS, 'Status Call').catch(() => { });
+    }
+    record.known = new Set(calls.keys());
+    record.dialled = true;
     let answer;
+    let named = true;
     try {
       const args = callType ? { Number: number, CallType: callType } : { Number: number };
       answer = await withTimeout(xapi.Command.Dial(args), limits.command, 'Dial');
     } catch (e) {
       const timedOut = TIMEOUT_REGEX.test(String(e && e.message));
-      //A Dial that timed out may still have placed the call: the engine stays busy (a second tap must not dial twice) and
-      //looks for the new call for a while; the call is followed (DTMF, PIN) when it shows up
       if (timedOut && await adoptLate(record)) {
         answer = { CallId: record.callId };
+        named = false;
       } else {
         busy = undefined;
         record.abandoned = true;
@@ -1232,20 +1180,28 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     }
     const callId = answer && answer.CallId !== undefined ? text(answer.CallId) : undefined;
     if (record.abandoned) {
-      //The call was linked through Status Call and has ended before the answer came: onFailed was called already
       return { ok: true, callId, ended: true };
     }
-    record.callId = callId;
     if (callId !== undefined) {
+      if (record.callId !== undefined && record.callId !== callId) {
+        dials.delete(record.callId);
+        if (record.connected) {
+          record.connected = false;
+          busy = busy || record;
+        }
+      }
       dials.set(callId, record);
+      if (named) {
+        record.certain = true;
+      }
     }
+    record.callId = callId;
     record.timer = setTimeout(() => {
       if (busy === record) {
         busy = undefined;
       }
       if (!record.connected && !record.abandoned) {
         record.abandoned = true;
-        //The user was told it failed: a late connect would get no PIN and no history clean-up; an uncertain call may be somebody else's
         if (record.callId !== undefined && record.certain !== false) {
           withTimeout(xapi.Command.Call.Disconnect({ CallId: commandId(record.callId) }), limits.command, 'Call Disconnect').catch((e) => log.warn({
             'Error': redactError(e, []), 'Message': 'The call that did not connect in time cannot be hung up', 'Associated_Function': 'dial()'
@@ -1254,7 +1210,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
         run(record.onFailed, 'onFailed', 'timeout');
       }
     }, limits.connect);
-    //Connected before the Dial answer came
     const entry = callId !== undefined ? calls.get(callId) : undefined;
     if (entry && entry.connected && !record.connected) {
       linkConnected(record, callId);
@@ -1268,7 +1223,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     return { ok: true, callId };
   }
 
-  //*****[DTMF]***************************/
   async function sendNow(callId, sequence, { feedback, before, after } = {}) {
     let context;
     try {
@@ -1286,11 +1240,9 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
       try {
         await withTimeout(xapi.Command.Call.DTMFSend(args), limits.command, 'Call DTMFSend');
       } catch (e) {
-        //A timeout may have sent the DTMF already, so it is not sent twice
         if (feedback !== 'Silent' || TIMEOUT_REGEX.test(String(e && e.message))) {
           throw e;
         }
-        //An older device does not know the argument Feedback
         log.debug({ 'Error': redactError(e, [sequence]), 'Message': 'Call DTMFSend with Feedback Silent was refused, it is sent again without Feedback', 'Associated_Function': 'sendDtmf()' });
         delete args.Feedback;
         await withTimeout(xapi.Command.Call.DTMFSend(args), limits.command, 'Call DTMFSend');
@@ -1310,9 +1262,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     }
   }
 
-  //Sends the DTMF to the call one at a time. Resolves true when it was sent, false when it failed (logged, never rejects).
-  //The sequence is never logged. options: feedback 'Silent' (sent again without it when refused), before() runs just before
-  //the send and its result is given to after(result), which runs afterwards even when the send failed
   function sendDtmf(callId, sequence, options = {}) {
     const result = dtmfQueue.then(() => sendNow(callId, sequence, options));
     dtmfQueue = result.catch(() => { });
@@ -1331,8 +1280,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     }, job.delayMs);
   }
 
-  //Sends the sequence delayMs after the call connected (at once counted from now when it is connected already). Resolves true
-  //when it was sent, false when the call ended first or the send failed
   function afterConnect(callId, sequence, delayMs, options = {}) {
     startListening();
     return new Promise((resolve) => {
@@ -1342,7 +1289,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
       if (entry && entry.connected) {
         start(job);
       } else {
-        //A call that neither exists nor is being dialled cannot connect
         refresh().then(() => {
           if (afters.has(job) && !job.started && !calls.has(job.id) && !dials.has(job.id)) {
             afters.delete(job);
@@ -1353,8 +1299,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     });
   }
 
-  //match(remoteNumber, callId) -> boolean; onConnected(call) once for every call that matches and is connected (also one that was connected
-  //before), onDisconnected(call) when such a call ends. call: { callId, remoteNumber, callType }. Returns a function that stops the watch
   function watchCalls({ match, onConnected, onDisconnected }) {
     const watcher = { match, onConnected: onConnected || (() => { }), onDisconnected: onDisconnected || (() => { }) };
     watchers.push(watcher);
@@ -1374,17 +1318,51 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     };
   }
 
-  return { dial, sendDtmf, afterConnect, watchCalls, refresh };
+  const callIds = () => [...calls.keys()];
+
+  return { dial, sendDtmf, afterConnect, watchCalls, refresh, callIds };
 }
 
-//Default texts; single texts can be overridden in config.texts
+
+function listen(root, path, handler, log) {
+  try {
+    path.reduce((node, part) => node[part], root).on(handler);
+  } catch (e) {
+    log.warn({ 'Error': e, 'Message': `Cannot watch ${path.join(' ')}`, 'Associated_Function': 'listen()' });
+  }
+}
+
+function guarded(log, what, handler) {
+  return (event) => {
+    try {
+      const result = handler(event);
+      if (result && typeof result.catch === 'function') {
+        result.catch((e) => log.error({ 'Error': e, 'Message': `${what} failed`, 'Associated_Function': 'guarded()' }));
+      }
+    } catch (e) {
+      log.error({ 'Error': e, 'Message': `${what} failed`, 'Associated_Function': 'guarded()' });
+    }
+  };
+}
+
+function createStep(log) {
+  return async (what, task, fallback) => {
+    try {
+      return await task();
+    } catch (e) {
+      log.error({ 'Error': e, 'Message': `${what} failed to start, the rest keeps working`, 'Associated_Function': 'step()' });
+      return fallback;
+    }
+  };
+}
+
 const texts = {
   en: {
-    panelName: 'Video conference',
+    panelName: 'Other meeting (SIP)',
     rowFavourites: 'Favourites',
     rowOther: 'Other meeting',
     otherNumber: 'Enter a number',
-    providerTitle: 'Join a conference',
+    providerTitle: 'Join a meeting',
     providerText: 'Which service?',
     optionCancel: 'Cancel',
     numberTitle: '{provider}: meeting number',
@@ -1398,24 +1376,24 @@ const texts = {
     pinPlaceholder: 'PIN',
     next: 'Next',
     connect: 'Connect',
-    alertTitle: 'Video conference',
+    alertTitle: 'Other meeting (SIP)',
     connecting: 'Connecting …',
-    dialFailed: 'The call could not be set up.',
+    dialFailed: 'The call could not be set up. Check the meeting number and try again.',
     dialBusy: 'A call is already being set up, please wait.',
     pinFailed: 'The PIN could not be sent, enter it with the keypad.'
   },
   de: {
-    panelName: 'Videokonferenz',
+    panelName: 'Anderes Meeting (SIP)',
     rowFavourites: 'Favoriten',
-    rowOther: 'Andere Konferenz',
+    rowOther: 'Anderes Meeting',
     otherNumber: 'Nummer eingeben',
-    providerTitle: 'Konferenz beitreten',
+    providerTitle: 'Meeting beitreten',
     providerText: 'Welcher Dienst?',
     optionCancel: 'Abbrechen',
-    numberTitle: '{provider}: Konferenznummer',
-    numberText: 'Geben Sie die Konferenznummer ein ({min}-{max} Ziffern).',
-    numberError: 'Die Konferenznummer ist nicht gültig. Geben Sie {min}-{max} Ziffern ein, sonst nichts.',
-    numberPlaceholder: 'Konferenznummer',
+    numberTitle: '{provider}: Meeting-Nummer',
+    numberText: 'Geben Sie die Meeting-Nummer ein ({min}-{max} Ziffern).',
+    numberError: 'Die Meeting-Nummer ist nicht gültig. Geben Sie {min}-{max} Ziffern ein, sonst nichts.',
+    numberPlaceholder: 'Meeting-Nummer',
     pinTitle: '{provider}: PIN',
     pinTextOptional: 'Geben Sie die PIN ein ({min}-{max} Ziffern) oder lassen Sie das Feld leer.',
     pinTextRequired: 'Geben Sie die PIN ein ({min}-{max} Ziffern).',
@@ -1423,38 +1401,30 @@ const texts = {
     pinPlaceholder: 'PIN',
     next: 'Weiter',
     connect: 'Verbinden',
-    alertTitle: 'Videokonferenz',
+    alertTitle: 'Anderes Meeting (SIP)',
     connecting: 'Verbindung wird aufgebaut …',
-    dialFailed: 'Der Anruf konnte nicht aufgebaut werden.',
+    dialFailed: 'Der Anruf kam nicht zustande. Prüfen Sie die Meeting-Nummer und versuchen Sie es erneut.',
     dialBusy: 'Es wird bereits ein Anruf aufgebaut, bitte warten Sie.',
     pinFailed: 'Die PIN konnte nicht gesendet werden, geben Sie sie über die Tastatur ein.'
   }
 };
 
-//The name a macro runs under on the device
 
-//RoomOS 11.28+ runs macros as ES modules (QuickJS) without CommonJS globals,
-//so the macro name comes from import.meta.url, falling back to the shipped macro name.
-//The name is the key in the macro's storage, so only plain names are accepted.
-//url is only passed by tests; Rollup bundles this module into the macro, so import.meta.url is the macro's own file
 function detectMacroName(fallback, url) {
-  try {
-    const source = url !== undefined ? url : (typeof import.meta !== 'undefined' ? import.meta.url : undefined);
-    if (source) {
-      const name = decodeURIComponent(String(source).split(/[?#]/)[0].split('/').pop()).replace(/\.m?js$/i, '');
-      if (/^[A-Za-z0-9_.-]{1,64}$/.test(name) && !RESERVED_NAMES.includes(name)) {
-        return name;
-      }
-    }
-  } catch {
-    //Malformed URL, the shipped name is used
-  }
-  return fallback;
+  const name = rawMacroName(url);
+  return name !== undefined && /^[A-Za-z0-9_.-]{1,64}$/.test(name) && !RESERVED_NAMES.includes(name) ? name : fallback;
 }
 
-//Constants shared by the SIP_Join modules
+function rawMacroName(url) {
+  try {
+    const source = url !== undefined ? url : (typeof import.meta !== 'undefined' ? import.meta.url : undefined);
+    return source ? decodeURIComponent(String(source).split(/[?#]/)[0].split('/').pop()).replace(/\.m?js$/i, '') || undefined : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
-//The name is the key in SIP_Join_Storage, so detectMacroName only accepts plain names (else the shipped name is used)
+
 const macroName = detectMacroName('SIP_Join');
 
 const STORAGE_MACRO = 'SIP_Join_Storage';
@@ -1465,10 +1435,8 @@ const STORAGE_TEMPLATE = `var memory = {
 const PREFIX = 'prjSIP_';
 const PANEL_ID = 'prjSIP_join';
 const PAGE_ID = 'prjSIP_page';
-//The widgets of the panel with favourites: one button per favourite (FAVOURITE_PREFIX + its id) and one for any other number
 const FAVOURITE_PREFIX = 'prjSIP_fav_';
 const OTHER_WIDGET = 'prjSIP_other';
-//The FeedbackIds get the number of the flow as a suffix (prjSIP_fb_number_3), so a late answer of an earlier flow is not taken
 const FB = {
   provider: 'prjSIP_fb_provider',
   number: 'prjSIP_fb_number',
@@ -1477,7 +1445,6 @@ const FB = {
 
 const LOCATIONS = ['HomeScreen', 'HomeScreenAndCallControls', 'CallControls', 'ControlPanel'];
 const COMMAND_TIMEOUT_MS$2 = 15000;
-//An abandoned flow is dropped after this long
 const FLOW_TIMEOUT_MS = 300000;
 const ALERT_SECONDS = 10;
 const CONNECTING_SECONDS = 5;
@@ -1492,7 +1459,6 @@ const MAX_DTMF_LENGTH = 64;
 const PIN_ASK = ['never', 'optional', 'required'];
 const CLEAR_HISTORY = ['auto', true, false];
 
-//Shared checks of the configuration block, one export each (a bundle holds only the ones it uses); keep the comments short, they are bundled
 const ICON_REGEX = /^[A-Za-z0-9_-]+$/;
 
 const configWarn = (log, context = 'checkConfig()') => (message) => log.warn({ 'Message': message, 'Associated_Function': context });
@@ -1532,43 +1498,34 @@ function checkLanguageAndTexts(config, warn) {
   }
 }
 
-//A host name: labels of letters, digits and hyphens (no hyphen at the ends), separated by dots
 const HOSTNAME_REGEX = /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 
 const isHostname = (value) => typeof value === 'string' && HOSTNAME_REGEX.test(value);
 
-//The host of a dial template or of the number of a call-history entry: 'sip:4711@Host.example:5060;transport=tcp' -> 'host.example'
 function hostOf(address) {
   const text = String(address === undefined || address === null ? '' : address);
   const afterAt = text.slice(text.lastIndexOf('@') + 1).replace(/^[A-Za-z]+:(?=\/\/)/, '');
   return afterAt.split(/[;:?\s>]/)[0].toLowerCase().replace(/\.$/, '');
 }
 
-//The rules for the templates, the entries and the strings that are built from them, as pure functions
 
-//Literal characters of a dial template (the one @ is checked separately)
 const LITERAL_REGEX = /^[A-Za-z0-9.@_+*#-]*$/;
 const DTMF_LITERAL_REGEX = /^[0-9*#]*$/;
 const PLACEHOLDER_SPLIT = /\{number\}|\{pin\}/;
-//user@host: the user part has no @, the host is checked with isHostname
 const DIAL_REGEX = /^([A-Za-z0-9._+*#-]+)@([A-Za-z0-9.-]+)$/;
 const DTMF_REGEX = /^[0-9*#]+$/;
 
 const count = (text, needle) => text.split(needle).length - 1;
 
-//An entry is checked as a whole: digits only, so it can never change the structure of a dial string
 const digitsOk = (value, range) => typeof value === 'string' && /^[0-9]+$/.test(value) && value.length >= range.min && value.length <= range.max;
 
-//Placeholders are replaced in one pass: a value is never scanned for placeholders again
 const fill = (template, values) => template.replace(/\{(number|pin)\}/g, (match, name) => values[name]);
 
-//The dial string is valid when it is user@host with a valid host name
 function isDialString(value) {
   const match = typeof value === 'string' ? DIAL_REGEX.exec(value) : null;
   return match !== null && isHostname(match[2]);
 }
 
-//A problem of a dial template as a text, undefined when it is valid
 function dialTemplateProblem(template) {
   if (typeof template !== 'string' || template.length === 0 || template.length > MAX_TEMPLATE_LENGTH) {
     return `dialTemplate must be a text of 1 to ${MAX_TEMPLATE_LENGTH} characters`;
@@ -1597,7 +1554,6 @@ function dialTemplateProblem(template) {
 
 const dialTemplateUsesPin = (template) => template.includes('{pin}');
 
-//A problem of a dtmf template as a text, undefined when it is valid. '' sends nothing
 function dtmfTemplateProblem(template) {
   if (typeof template !== 'string') {
     return 'dtmfTemplate must be a text';
@@ -1614,7 +1570,6 @@ function dtmfTemplateProblem(template) {
   return undefined;
 }
 
-//The string to dial, or undefined when an entry or the result is not valid. provider: { dialTemplate, numberDigits, pin }
 function buildDialString(provider, number, pin) {
   if (!digitsOk(number, provider.numberDigits)) {
     return undefined;
@@ -1623,12 +1578,10 @@ function buildDialString(provider, number, pin) {
     return undefined;
   }
   const result = fill(provider.dialTemplate, { number, pin });
-  //Checked again as a whole, and the host must be the one of the template
   const host = provider.dialTemplate.slice(provider.dialTemplate.indexOf('@') + 1);
   return isDialString(result) && result.endsWith(`@${host}`) ? result : undefined;
 }
 
-//The DTMF to send, or undefined when the PIN or the result is not valid
 function buildDtmf(provider, pin) {
   if (!digitsOk(pin, provider.pin.digits) || provider.pin.dtmfTemplate === '') {
     return undefined;
@@ -1637,13 +1590,10 @@ function buildDtmf(provider, pin) {
   return DTMF_REGEX.test(result) && result.length <= MAX_DTMF_LENGTH ? result : undefined;
 }
 
-//A wrong value in the configuration falls back to the default with a warning instead of breaking the macro;
-//a provider that is not valid is skipped
 
 const KEYS = ['providers', 'favourites', 'location', 'icon', 'clearCallHistory', 'language', 'texts'];
 const rangeOk = (range) => isPlainObject(range) && isWhole(range.min, 1, MAX_DIGITS) && isWhole(range.max, 1, MAX_DIGITS) && range.min <= range.max;
 
-//A provider from the configuration -> { provider } (a normalized copy) or { problem } (a text)
 function toProvider(entry) {
   if (!isPlainObject(entry)) {
     return { problem: 'it must be an object' };
@@ -1702,7 +1652,6 @@ function toProvider(entry) {
     numberDigits: { min: entry.numberDigits.min, max: entry.numberDigits.max },
     pin
   };
-  //The longest entries must give valid strings, so a template that cannot is found now and not at the first dial
   const longest = { number: '1'.repeat(provider.numberDigits.max), pin: '1'.repeat(pin.digits.max) };
   if (buildDialString(provider, longest.number, longest.pin) === undefined) {
     return { problem: 'dialTemplate does not give a valid user@host address' };
@@ -1716,12 +1665,10 @@ function toProvider(entry) {
 const FAVOURITE_KEYS = ['id', 'name', 'provider', 'number'];
 const nameOk = (value) => typeof value === 'string' && value.trim() !== '' && value.length <= MAX_NAME_LENGTH;
 
-//A favourite from the configuration -> { favourite } or { problem }. A problem never quotes the number
 function toFavourite(entry, providers) {
   if (!isPlainObject(entry)) {
     return { problem: 'it must be an object' };
   }
-  //A favourite holds nothing but these four keys; a key that looks like a PIN gets its own text. Only the name of the key is quoted
   const extra = Object.keys(entry).find((key) => !FAVOURITE_KEYS.includes(key));
   if (extra !== undefined) {
     return { problem: /pin|passcode|password|dtmf/i.test(extra)
@@ -1735,7 +1682,6 @@ function toFavourite(entry, providers) {
   if (!nameOk(named.en) || !nameOk(named.de)) {
     return { problem: `name must be a text or { en, de } of texts of 1 to ${MAX_NAME_LENGTH} characters` };
   }
-  //The id and the names are logged and shown: they must not hold the number or any other long run of digits
   const shown = [entry.id, named.en, named.de];
   if (shown.some((text) => /\d{4,}/.test(text) || (typeof entry.number === 'string' && entry.number !== '' && text.includes(entry.number)))) {
     return { problem: 'id and name must not contain the number or a run of 4 or more digits' };
@@ -1808,44 +1754,29 @@ function checkConfig(log) {
   checkLanguageAndTexts(config, warn);
 }
 
-//Clearing the entry of a call from the call history (the entry of a call holds the dial string, which can hold a PIN)
 
-//The entry is written shortly after the call ended, so it is looked for a few times
 const DELAYS_MS = [500, 1500, 3000];
 const COMMAND_TIMEOUT_MS$1 = 15000;
-//For the read before a dial: short, so that a slow history does not hold up the dial
+const LOOK_BACK = 20;
 const HISTORY_READ_TIMEOUT_MS = 3000;
 
-//The newest entry of the call history, null when the history is empty, undefined when it cannot be read
-//ASSUMPTION, to verify on a device: CallHistory Get { Limit: 1 } answers { Entry: [{ CallHistoryId, CallbackNumber }] } with the latest call first
-async function newestEntry(what, timeoutMs = COMMAND_TIMEOUT_MS$1, limit = 1) {
+async function newestEntries(what, timeoutMs, limit) {
   const answer = await attempt(what, 'Reading the call history', () => withTimeout(
     xapi.Command.CallHistory.Get({ Limit: limit }), timeoutMs, 'CallHistory Get'));
-  if (!answer) {
-    return undefined;
-  }
-  const list = [].concat(answer.Entry || []);
-  return limit > 1 ? list : list[0] || null;
+  return answer ? [].concat(answer.Entry || []) : undefined;
 }
 
-//The CallHistoryId of the newest entry as text, '' when the history is empty, undefined when it cannot be read.
-//Read it before the call starts and give it to clearLatest() as before. Never rejects.
-//timeoutMs: how long the read may take; before a dial it is short, so that the dial is not held up
-async function newestHistoryId(timeoutMs = COMMAND_TIMEOUT_MS$1) {
+const userOf = (address) => String(address || '').trim().replace(/^sips?:/i, '').split(/[@;]/)[0];
+
+async function historyIds(timeoutMs = COMMAND_TIMEOUT_MS$1) {
   try {
-    const entry = await newestEntry('newestHistoryId()', timeoutMs);
-    if (entry === undefined) {
-      return undefined;
-    }
-    return entry && entry.CallHistoryId !== undefined ? String(entry.CallHistoryId) : '';
+    const list = await newestEntries('historyIds()', timeoutMs, LOOK_BACK);
+    return list && list.filter((entry) => entry && entry.CallHistoryId !== undefined).map((entry) => String(entry.CallHistoryId));
   } catch {
     return undefined;
   }
 }
 
-//Removes the entry of the call: one newer than before (newestHistoryId() from before the call) for which match(entry) is true, so an
-//older call is never removed. before unknown (undefined): the newest entry if it matches, as a dial string with a PIN must not stay.
-//Resolves true when an entry was removed. Never rejects
 async function clearLatest({ match, before, log = createLogger('callHistory') }) {
   try {
     if (before === undefined) {
@@ -1853,23 +1784,20 @@ async function clearLatest({ match, before, log = createLogger('callHistory') })
     }
     for (const delay of DELAYS_MS) {
       await sleep(delay);
-      //A call that ended just after this one can be the newest
-      const list = await newestEntry('clearLatest()', COMMAND_TIMEOUT_MS$1, before === undefined ? 1 : 3) || [];
+      const list = await newestEntries('clearLatest()', COMMAND_TIMEOUT_MS$1, before === undefined ? 1 : LOOK_BACK) || [];
       const newer = [];
-      for (const item of [].concat(list)) {
-        if (!item || item.CallHistoryId === undefined || String(item.CallHistoryId) === before) {
+      for (const item of list) {
+        if (!item || item.CallHistoryId === undefined || (before && before.includes(String(item.CallHistoryId)))) {
           break;
         }
         newer.push(item);
       }
       if (newer.length === 0) {
-        //Not written yet (or not readable): look again
         continue;
       }
       const entry = newer.find(match);
       if (!entry) {
-        //The newer entries are other calls
-        return false;
+        continue;
       }
       const removed = await attempt('clearLatest()', 'Removing the call history entry', () => withTimeout(
         xapi.Command.CallHistory.DeleteEntry({ CallHistoryId: entry.CallHistoryId, DeleteConsecutiveDuplicates: 'True' }),
@@ -1882,29 +1810,21 @@ async function clearLatest({ match, before, log = createLogger('callHistory') })
   return false;
 }
 
-//A flow of steps on the screen: a prompt first, then text inputs. Its FeedbackIds end with the number of the flow, so a late
-//answer of an earlier flow is dropped, and a Clear event that echoes the macro's own display or answer is no dismissal
 
 const COMMAND_TIMEOUT_MS = 15000;
-//A Clear event this soon after a step was shown or answered is the echo of it
 const CLEAR_ECHO_MS = 500;
 
-//ids: { <step>: FeedbackId } in the order of the steps; what: named in the log; timeoutMs(): how long an abandoned flow lives;
-//onStop(): forgets the answers. step is 'idle', a step, or what the macro sets while it finishes (e.g. 'sending')
 function createStepFlow({ ids, what, timeoutMs, onStop, log }) {
   const names = Object.keys(ids);
   const flow = { step: 'idle' };
   let flowNumber = 0;
-  //Counts the steps, so a timeout can tell that an answer moved the flow on while it was taking things down
   let generation = 0;
   let timer;
-  //FeedbackId -> when it was shown or answered (ms)
   const touched = new Map();
   const idOf = (which) => `${ids[which]}_${flowNumber}`;
   const stepOf = (feedbackId) => names.find((which) => idOf(which) === feedbackId);
   const mark = (id) => touched.set(id, Date.now());
 
-  //Takes down the prompt or input that is on the screen
   function takeDown() {
     if (!names.includes(flow.step)) {
       return Promise.resolve();
@@ -1922,7 +1842,6 @@ function createStepFlow({ ids, what, timeoutMs, onStop, log }) {
     timer = undefined;
     flow.step = 'idle';
     onStop();
-    //Only the entries that can still tell an echo apart are kept
     const now = Date.now();
     for (const [id, at] of [...touched]) {
       if (now - at >= CLEAR_ECHO_MS) {
@@ -1931,7 +1850,6 @@ function createStepFlow({ ids, what, timeoutMs, onStop, log }) {
     }
   }
 
-  //Enters a step; an abandoned flow is dropped, and so is what it still shows
   function enter(which) {
     flow.step = which;
     clearTimeout(timer);
@@ -1940,14 +1858,12 @@ function createStepFlow({ ids, what, timeoutMs, onStop, log }) {
       timer = undefined;
       log.info(`The ${what} was dropped: no input for a while`);
       await takeDown();
-      //An answer that came while the input was taken down has moved the flow on: it is not dropped
       if (generation === mine) {
         stop();
       }
     }, timeoutMs());
   }
 
-  //Leaves the steps for a final state (e.g. 'sending'): the timeout of the last step must not drop it
   function finish(state) {
     flow.step = state;
     generation++;
@@ -1955,7 +1871,6 @@ function createStepFlow({ ids, what, timeoutMs, onStop, log }) {
     timer = undefined;
   }
 
-  //A new flow: the answers of the earlier one are dropped
   function begin() {
     stop();
     flowNumber++;
@@ -1965,13 +1880,11 @@ function createStepFlow({ ids, what, timeoutMs, onStop, log }) {
     mark(id);
     const shown = await attempt('show()', `Showing "${id}"`, () => withTimeout(display(), COMMAND_TIMEOUT_MS, 'Display').then(() => true));
     mark(id);
-    //A late failure of an earlier step or flow must not stop the current one
     if (!shown && id === idOf(flow.step)) {
       stop();
     }
   }
 
-  //A prompt or input was dismissed. A Clear event of the macro's own display or answer is not a dismissal
   function onCleared(event) {
     const which = event && stepOf(event.FeedbackId);
     if (which === undefined || which !== flow.step) {
@@ -1987,16 +1900,12 @@ function createStepFlow({ ids, what, timeoutMs, onStop, log }) {
   return Object.assign(flow, { idOf, stepOf, mark, takeDown, stop, enter, finish, begin, show, onCleared });
 }
 
-//The join: provider (prompt, only with several providers), meeting number and PIN (text inputs), then the dial and the DTMF.
-//Dismissing any step cancels the flow. An answer to a step that is not on the screen any more is dropped (as in the form of Join_Zoom)
 
 function createFlow({ join, i18n, log }) {
   const t = i18n.t;
   let provider;
   let number;
-  //The id of the favourite that is being dialled (the log names it instead of the number)
   let favouriteId;
-  //step: 'idle', 'provider', 'number', 'pin' or 'dialing'
   const flow = createStepFlow({
     ids: FB, what: 'join', timeoutMs: () => FLOW_TIMEOUT_MS, log,
     onStop: () => { provider = undefined; number = undefined; favouriteId = undefined; }
@@ -2045,13 +1954,9 @@ function createFlow({ join, i18n, log }) {
     }));
   }
 
-  //The call-history entry of a call holds the dial string. 'auto': for a provider whose dial string holds the PIN and for every favourite
-  //call (the number of a favourite is the sensitive case); false never
   const clearsHistory = (chosen, favourite) => config.clearCallHistory === true
     || (config.clearCallHistory === 'auto' && (favourite !== undefined || dialTemplateUsesPin(chosen.dialTemplate)));
 
-  //Dials and follows the call. Neither the dial string, the meeting number, the PIN nor the DTMF is logged
-  //(via: the id of the favourite)
   async function dial(chosen, meetingNumber, pin, via) {
     const dialString = buildDialString(chosen, meetingNumber, pin);
     const dtmf = pin === '' ? undefined : buildDtmf(chosen, pin);
@@ -2062,12 +1967,9 @@ function createFlow({ join, i18n, log }) {
     }
     const what = via === undefined ? 'a typed meeting' : `favourite ${via}`;
     log.info({ 'Message': `Dialling ${chosen.id} ${what}${dtmf === undefined ? '' : ' (with a PIN)'}`, 'Associated_Function': 'dial()' });
-    //The newest entry of the history before this call: only a newer entry is deleted afterwards
-    const historyBefore = clearsHistory(chosen, via) ? await newestHistoryId(HISTORY_READ_TIMEOUT_MS) : undefined;
-    //The call is over (or never was): a DTMF that was not sent is no failure then
+    const historyBefore = clearsHistory(chosen, via) ? await historyIds(HISTORY_READ_TIMEOUT_MS) : undefined;
     let ended = false;
     let result;
-    //Once per dial, however it ends: the entry has the host of the provider
     let historyCleared = false;
     const clearHistory = () => {
       if (historyCleared || !clearsHistory(chosen, via)) {
@@ -2075,7 +1977,8 @@ function createFlow({ join, i18n, log }) {
       }
       historyCleared = true;
       const host = hostOf(chosen.dialTemplate);
-      clearLatest({ match: (entry) => hostOf(entry.CallbackNumber) === host, before: historyBefore, log });
+      const user = userOf(dialString);
+      clearLatest({ match: (entry) => hostOf(entry.CallbackNumber) === host || (user !== '' && userOf(entry.CallbackNumber) === user), before: historyBefore, log });
     };
     try {
       result = await join.dial({
@@ -2084,7 +1987,6 @@ function createFlow({ join, i18n, log }) {
           if (dtmf === undefined) {
             return;
           }
-          //A call that cannot be told apart from another one (no CallId, other number) gets no PIN: it could be somebody else's call
           if (!certain) {
             log.warn({ 'Message': 'The connected call is not surely the dialled one, the PIN is not sent', 'Associated_Function': 'dial()' });
             alert(t('pinFailed'));
@@ -2104,7 +2006,6 @@ function createFlow({ join, i18n, log }) {
           if (reason === 'refused') {
             return;
           }
-          //ASSUMPTION, to verify on a device: a call the user ended before it connected reports CauseType 'LocalDisconnect'
           const byUser = reason === 'disconnected' && cause && cause.CauseType === 'LocalDisconnect';
           log[byUser ? 'info' : 'warn']({ ...failureFields(reason, cause), 'Message': 'The call could not be set up', 'Associated_Function': 'dial()' });
           if (byUser) {
@@ -2132,17 +2033,40 @@ function createFlow({ join, i18n, log }) {
       await alert(t('dialFailed'));
       return;
     }
-    //A call that ended before the answer of Dial came has told the user already
     if (!result.ended && !ended) {
       await alert(t('connecting'), CONNECTING_SECONDS);
     }
+  }
+
+  const isOwnAddress = (address) => config.providers.some((entry) => hostOf(entry.dialTemplate) === hostOf(address) && (clearsHistory(entry)
+    || config.favourites.some((favourite) => favourite.provider === entry.id && clearsHistory(entry, favourite.id)
+      && userOf(buildDialString(entry, favourite.number, '')) === userOf(address))));
+
+  async function watchRunningCalls() {
+    if (config.clearCallHistory === false) {
+      return;
+    }
+    let found = undefined;
+    const running = new Map();   // call id -> { address, before }
+    join.watchCalls({
+      match: (address, id) => (found === undefined || found.includes(id)) && isOwnAddress(address),
+      onConnected: (call) => { running.set(call.callId, { address: call.remoteNumber, before: historyIds() }); },
+      onDisconnected: async (call) => {
+        const { address, before } = running.get(call.callId) || {};
+        running.delete(call.callId);
+        if (address !== undefined) {
+          clearLatest({ match: (entry) => hostOf(entry.CallbackNumber) === hostOf(address) || userOf(entry.CallbackNumber) === userOf(address), before: await before, log });
+        }
+      }
+    });
+    await join.refresh();
+    found = join.callIds();
   }
 
   async function submit(pin) {
     const chosen = provider;
     const meetingNumber = number;
     const via = favouriteId;
-    //From here on the flow holds no entry any more
     flow.finish('dialing');
     provider = undefined;
     number = undefined;
@@ -2156,13 +2080,11 @@ function createFlow({ join, i18n, log }) {
     }
   }
 
-  //The button was tapped
   async function start() {
     if (flow.step === 'dialing' || config.providers.length === 0) {
       return;
     }
     await takeDown();
-    //A dial that began while the input was taken down is not interrupted
     if (flow.step === 'dialing') {
       return;
     }
@@ -2175,7 +2097,6 @@ function createFlow({ join, i18n, log }) {
     }
   }
 
-  //A favourite was tapped: the provider and the number are known, the PIN is asked as for a typed number
   async function startFavourite(favourite) {
     const chosen = config.providers.find((entry) => entry.id === favourite.provider);
     if (flow.step === 'dialing' || chosen === undefined) {
@@ -2196,20 +2117,17 @@ function createFlow({ join, i18n, log }) {
     }
   }
 
-  //The flow is dropped: at standby and when the last call ends
   async function reset() {
     if (flow.step === 'idle' || flow.step === 'dialing') {
       return;
     }
     await takeDown();
-    //A dial that began while the input was taken down is not interrupted
     if (flow.step === 'dialing') {
       return;
     }
     flow.stop();
   }
 
-  //The answer of the provider prompt: the number of the option; the last option is Cancel
   function onPrompt(event) {
     if (!event || event.FeedbackId !== idOf('provider')) {
       return undefined;
@@ -2227,7 +2145,6 @@ function createFlow({ join, i18n, log }) {
     return askNumber();
   }
 
-  //The answer of the meeting number or the PIN
   function onInput(event) {
     const which = event && stepOf(event.FeedbackId);
     if (which !== 'number' && which !== 'pin') {
@@ -2251,47 +2168,20 @@ function createFlow({ join, i18n, log }) {
     return digitsOk(text, provider.pin.digits) ? submit(text) : askPin(true);
   }
 
-  return { start, startFavourite, reset, onPrompt, onInput, onCleared: flow.onCleared };
+  return { start, startFavourite, watchRunningCalls, reset, onPrompt, onInput, onCleared: flow.onCleared };
 }
 
-//Registering listeners so that an unknown path or a failing handler never stops the macro
+const PANEL_ORDER = {
+  SIP_JOIN: 3};
 
-//root: xapi.Status or xapi.Event, path: ['Standby', 'State']
-function listen(root, path, handler, log) {
-  try {
-    path.reduce((node, part) => node[part], root).on(handler);
-  } catch (e) {
-    log.warn({ 'Error': e, 'Message': `Cannot watch ${path.join(' ')}`, 'Associated_Function': 'listen()' });
-  }
-}
-
-//An event handler that returns a promise must not leave a rejection behind
-function guarded(log, what, handler) {
-  return (event) => {
-    try {
-      const result = handler(event);
-      if (result && typeof result.catch === 'function') {
-        result.catch((e) => log.error({ 'Error': e, 'Message': `${what} failed`, 'Associated_Function': 'guarded()' }));
-      }
-    } catch (e) {
-      log.error({ 'Error': e, 'Message': `${what} failed`, 'Associated_Function': 'guarded()' });
-    }
-  };
-}
-
-//The home screen button and the events of the flow. The panel exists only when at least one provider is valid
 
 function createButton({ flow, widgets, kit, storage, i18n, log }) {
-  //Without favourites the panel is an action button; with them it opens a page: one button for each favourite and one for any other number.
-  //The XML holds the names of the favourites, never their numbers
   function pages() {
     if (config.favourites.length === 0) {
       return [];
     }
     const t = i18n.t;
     const lang = i18n.lang();
-    //Every button has the whole width of a row (size 4), so each favourite has a row of its own; only the first row has a name
-    //ASSUMPTION, to verify on a device: a row holds at most 4 columns, so a row with one size-4 button is valid
     const rows = config.favourites.map((favourite, index) => kit.row({
       name: index === 0 ? t('rowFavourites') : undefined,
       widgets: [kit.button({ id: `${FAVOURITE_PREFIX}${favourite.id}`, text: favourite.name[lang], size: 4 })]
@@ -2303,7 +2193,7 @@ function createButton({ flow, widgets, kit, storage, i18n, log }) {
   function save() {
     return installPanel({
       id: PANEL_ID,
-      xml: kit.panel({ id: PANEL_ID, name: i18n.t('panelName'), location: config.location, icon: config.icon, pages: pages() }),
+      xml: kit.panel({ id: PANEL_ID, name: i18n.t('panelName'), location: config.location, icon: config.icon, order: PANEL_ORDER.SIP_JOIN, pages: pages() }),
       storage,
       log
     });
@@ -2311,7 +2201,6 @@ function createButton({ flow, widgets, kit, storage, i18n, log }) {
 
   async function start() {
     if (config.providers.length === 0) {
-      //A button of an earlier configuration goes away
       if ((await listPanelIds()).includes(PANEL_ID)) {
         await removePanel(PANEL_ID);
       }
@@ -2320,19 +2209,15 @@ function createButton({ flow, widgets, kit, storage, i18n, log }) {
     if (config.favourites.length === 0) {
       widgets.onPanel(PANEL_ID, () => flow.start());
     } else {
-      //ASSUMPTION, to verify on a device: the buttons of a panel page send Widget Action { WidgetId, Type: 'clicked' } and the page stays open under the prompt
       for (const favourite of config.favourites) {
         widgets.on(`${FAVOURITE_PREFIX}${favourite.id}`, (event) => (event.Type === 'clicked' ? flow.startFavourite(favourite) : undefined));
       }
       widgets.on(OTHER_WIDGET, (event) => (event.Type === 'clicked' ? flow.start() : undefined));
     }
-    //ASSUMPTION, to verify on a device: Event UserInterface Message Prompt Response has { FeedbackId, OptionId } (the number of the option),
-    //TextInput Response has { FeedbackId, Text }, and Prompt Cleared / TextInput Clear have { FeedbackId } and come when the user dismisses it
     listen(xapi.Event, ['UserInterface', 'Message', 'Prompt', 'Response'], guarded(log, 'Handling the provider', flow.onPrompt), log);
     listen(xapi.Event, ['UserInterface', 'Message', 'TextInput', 'Response'], guarded(log, 'Handling an input', flow.onInput), log);
     listen(xapi.Event, ['UserInterface', 'Message', 'Prompt', 'Cleared'], guarded(log, 'Handling a dismissed prompt', flow.onCleared), log);
     listen(xapi.Event, ['UserInterface', 'Message', 'TextInput', 'Clear'], guarded(log, 'Handling a dismissed input', flow.onCleared), log);
-    //The flow is dropped at standby or halfwake and when the last call ends
     listen(xapi.Status, ['Standby', 'State'], guarded(log, 'Dropping the join at standby', (value) => {
       return value === 'Standby' || value === 'Halfwake' || value === 'EnteringStandby' ? flow.reset() : undefined;
     }), log);
@@ -2350,20 +2235,11 @@ function createButton({ flow, widgets, kit, storage, i18n, log }) {
   return { start };
 }
 
-//Entry point: SIP_Join, a button on the home screen that joins a SIP video conference (DFNconf, Pexip, ...) by meeting number and PIN
 
 const log = createLogger(macroName);
 
-//One part that fails to start must not stop the others
-async function step(what, task) {
-  try {
-    await task();
-  } catch (e) {
-    log.error({ 'Error': e, 'Message': `${what} failed to start, the rest keeps working`, 'Associated_Function': 'step()' });
-  }
-}
+const step = createStep(log);
 
-//DFNconf and other bridges do not work over UDP. A setting that cannot be read is no problem (debug only)
 async function checkTransport() {
   let transport;
   try {
@@ -2386,7 +2262,6 @@ async function init() {
     log.error({ 'Error': e, 'Message': `${STORAGE_MACRO} is not available, the button is saved on every start`, 'Associated_Function': 'init()' });
   }
   const i18n = createI18n({ texts, overrides: config.texts, language: config.language });
-  //Without the device language the texts are English
   await step('The language', () => i18n.init());
   const widgets = createWidgets({ log });
   widgets.start();
@@ -2394,6 +2269,7 @@ async function init() {
 
   await step('The button', () => createButton({ flow, widgets, kit: createPanelKit(PREFIX), storage, i18n, log }).start());
   if (config.providers.length > 0) {
+    await step('The calls that run already', () => flow.watchRunningCalls());
     await step('The transport check', () => checkTransport());
   }
 }

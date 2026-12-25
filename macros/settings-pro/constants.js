@@ -40,12 +40,15 @@ export const W = {
 export const PIN_FEEDBACK_ID = 'prjSP_pin';
 export const URL_FEEDBACK_ID = 'prjSP_url';
 export const RECENT_FEEDBACK_ID = 'prjSP_recent';
+export const HIDE_FEEDBACK_ID = 'prjSP_hide';
 
 //Keys in Settings_Pro_Storage
 export const KEY_ULTRASOUND = 'ultrasoundOn';
 export const KEY_FOREGROUND = 'foreground';
 export const KEY_HISTORY = 'webHistory';
 export const KEY_HIDEALL = 'hideAllDuringCall';
+//true: the user interface was hidden with the toggle of this panel (see restoreUiOnStandby)
+export const KEY_HIDDEN_HERE = 'hideAllByPanel';
 export const KEY_DEBUGGING_UNTIL = 'remoteDebuggingUntil';
 //What the device supported when a probe last gave a definitive answer (kept when a later probe is inconclusive)
 export const KEY_SUPPORT = 'support';
@@ -64,6 +67,9 @@ export const SLIDER_RESYNC_MS = 1700;
 export const DRAG_VERDICT_MS = 1500;
 //An open question (web address, recent list) is forgotten after this long
 export const PROMPT_SECONDS = 120;
+//The question before the user interface is hidden goes away after this time, and nothing is hidden
+export const HIDE_SECONDS = 60;
+export const CLEAR_ECHO_MS = 500;
 export const HISTORY_MAX = 5;
 export const MAX_URL_LENGTH = 2000;
 export const REMOTE_DEBUGGING_RETRY_MS = 60000;

@@ -11,8 +11,8 @@ after(cleanup);
 // The grace period is a chain of timers of 1000 ms. Here they are held: timers.step() fires one tick and waits until
 // the macro is quiet again, so the events of a test fall between two exact ticks.
 const T = { timeout: 30000 };
-const MISSING = 'No HDMI Input Detected';
-const MISSING_SOURCE = ['No HDMI Input Detected', 'Kein HDMI-Signal erkannt'];
+const MISSING = 'No HDMI signal';
+const MISSING_SOURCE = ['No HDMI signal', 'Kein HDMI-Signal'];
 const SIGNAL_2 = 'Video Input Connector 2 SignalState';
 const missingAlerts = (mock, mark = 0) => alertTitles(mock, mark).filter((title) => title === MISSING);
 const starts = (mock, mark = 0) => mock.commands.slice(mark).filter((c) => c.key === 'presentation start');
@@ -502,7 +502,7 @@ test('presentation stop while USB mode active', T, async () => {
   mock.stopPresentation('noSignal');
   await until(() => usbState(mock) === false, { message: 'stored state false' });
   await until(
-    () => mock.commandsOf(ALERT).some((c) => c.args?.Title === 'No HDMI Input Detected'),
+    () => mock.commandsOf(ALERT).some((c) => c.args?.Title === 'No HDMI signal'),
     { message: 'No HDMI Input Detected alert' }
   );
 });

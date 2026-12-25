@@ -2,8 +2,8 @@
 
 `npm run deploy -- --host <device>` copies the built macros in `dist/` to one RoomOS 11.28+ device over the HTTPS xAPI
 (`/putxml`). It keeps the configuration that the admin edited on the device. The script uses Node built-ins and one
-other package: `parseAst` of `rollup`, which reads the configuration blocks without running them. `npm install`
-installs it, so run that first.
+other package: `parseAst` of `rollup`, which reads the configuration blocks without running them. `npm ci` installs
+it, so run that first.
 
 For the Room 55 lecture room, `scripts/deploy-room55.sh` wraps this tool in stages with a confirmation before every
 write; see [room55-deployment.md](room55-deployment.md).
@@ -12,20 +12,22 @@ It is a dry run unless you add `--apply`. Run the dry run first and read the pla
 
 ## Setup
 
-1. Run `npm install` and `npm run build` (the script reads `dist/`).
+1. Run `npm ci` and `npm run build` (the script reads `dist/`).
 2. You need a device user with a role that may use `Macros Macro Save`, `Macros Macro Activate` and
    `Macros Runtime Restart`: an **admin** or **integrator** user. HTTPS must be enabled on the device. It is on by
    default, and the web interface uses it.
-3. Put the credentials into the environment. The script never accepts them as arguments and never prints, logs or
-   stores them:
+3. The script asks for the user and the password in a terminal and doesn't echo the password. It never accepts them as
+   arguments and never prints, logs or stores them.
+
+For a run without a terminal, put them into the environment. Read the password in, so that it doesn't end up in the
+history of the shell:
 
 ```
 export ROOMOS_USER=admin
-export ROOMOS_PASSWORD=...
+read -rs ROOMOS_PASSWORD; export ROOMOS_PASSWORD
 ```
 
-Without them, the script asks for the user and the password in a terminal, and doesn't echo the password. Without a
-terminal it exits with a message. The script reads the two variables once and removes them from its own environment
+Without a terminal and without the variables it exits with a message. The script reads the two variables once and removes them from its own environment
 right away, so no child process (the build check below) inherits them.
 
 ### `dist/` must be current
@@ -67,10 +69,10 @@ The script uses only `https`, on port 443 unless you give `--host name:port`.
 ## Use
 
 ```
-npm run deploy -- --host room55.example.com                       # dry run of all macros
-npm run deploy -- --host room55.example.com --only Soft_Mute,Scheduler
-npm run deploy -- --host room55.example.com --apply               # write
-npm run deploy -- --host room55.example.com --apply --activate Soft_Mute
+npm run deploy -- --host room55.example.com --only Soft_Mute,Scheduler             # dry run
+npm run deploy -- --host room55.example.com --only Soft_Mute,Scheduler --apply     # write
+npm run deploy -- --host room55.example.com --only Soft_Mute --apply --activate Soft_Mute
+npm run deploy -- --host room55.example.com                                        # dry run of all macros
 ```
 
 | Option | Meaning |
@@ -80,6 +82,7 @@ npm run deploy -- --host room55.example.com --apply --activate Soft_Mute
 | `--apply` | Write to the device. Without it, the script only reads. |
 | `--activate A,B` | Activate these macros. Otherwise new macros stay off, and existing macros keep their Active state. Storage macros are refused. |
 | `--no-restart` | Do not restart the macro runtime at the end. |
+| `--restart` | Restart the macro runtime at the end even when this run changes nothing. Use it after a run that saved macros but whose restart failed or was left out: the next run finds nothing to change and would not restart. Excludes `--no-restart`. |
 | `--fresh-config A,B` | Use the default configuration of `dist/` for these macros instead of the one on the device. |
 | `--backup-dir DIR` | Backup directory (default `deploy-backups/<host>/<time>/`). With `--hosts` every room gets `DIR/<host>/<time>/`. An existing directory that group or others can write to (mode `& 022`) is refused. |
 | `--hosts FILE` | Several rooms, see Several rooms. Cannot be combined with `--host`. |
@@ -103,9 +106,10 @@ Unknown options, and macro names that are not in `scripts/collection.js`, end wi
 The plan lists every selected macro with one of these states:
 
 - `create`: not on the device.
-- `update`: on the device and different after the configuration merge.
+- `update`: on the device and different after the configuration merge. When the version is the same but the code outside
+  the settings differs, a warning says so: somebody edited the macro on the device, and the edit is replaced.
 - `unchanged`: same SHA-256 after the merge. Nothing is sent.
-- `blocked`: with the reason. While one selected macro is blocked, nothing at all is written.
+- `blocked`: with the reason, for example a macro whose content the device did not send. While one selected macro is blocked, nothing at all is written.
 
 `unchanged` ignores a difference in line endings alone (CRLF against LF). The plan also shows the sizes (UTF-8 bytes)
 and the macro storage of the device before and after. That is the sum of all macros on the device, checked against the
@@ -194,7 +198,8 @@ could end or split the block that the next deploy reads. After the values are me
 It requires the same single block, with unchanged text around it.
 
 These cases are blocked, with the key name: a key that is not in the block, a macro that is not in the selection
-(`--only`), a macro without a configuration block, and a key and one of its parents in the same file. The plan shows
+(`--only`), a macro without a configuration block, a key and one of its parents in the same file, and a value for a
+parent key that lacks some of its keys (give all of them, or set single keys such as `reboot.days`). The plan shows
 `(room settings: pin, reboot.days)`, which means key names only, never values.
 
 Room files hold PINs and webhook URLs. Keep them in `deploy-rooms/` (in `.gitignore`), and never commit them.
@@ -206,8 +211,8 @@ written. The plan shows `preflight: ok`, `2 warnings`, `1 error` or `not checkab
 
 1. A literal-only evaluator over the syntax tree evaluates the top-level `const x = { ... }` objects of the block. It
    accepts objects, arrays, text, number, `true`/`false`/`null`, minus or plus before a number, and template literals
-   without `${}`. Anything else (a function call, an operator, a variable, a spread) makes that macro `not checkable`,
-   with a warning. **Code from a device is never executed.**
+   without `${}`. Anything else (a function call, an operator, a variable, a spread, a statement next to the objects)
+   makes that macro `not checkable`, with a warning. **Code from a device is never executed.**
 2. The script starts the macro's own bundle from `dist/` in the offline simulator (`scripts/simulator/`, the device
    profiles of the tests). The default block is replaced by the generated `const <name> = <JSON>;` declarations, and
    the bundle runs on `--profile` (default `room55`) for 5 seconds of virtual time. The warnings and errors it logs at
@@ -234,16 +239,21 @@ For every macro with `//[<Name> Configuration Start]` and `//[<Name> Configurati
 text between the markers from the copy on the device, word for word. Everything around it comes from `dist/`. The
 script parses the two blocks (it doesn't execute them) and compares their key paths:
 
-- Keys in the new default but not on the device: `blocked`. Add them on the device, or use `--fresh-config <Name>`.
+- Keys in the new default but not on the device: `blocked`. Add them on the device, or use `--fresh-config <Name>`. A new
+  version that brings a new option stops here once per room.
 - Keys only on the device: a warning. They are kept.
 - A device copy without markers, or with a block that cannot be parsed: `blocked` unless you use
   `--fresh-config <Name>`.
+- A block that declares a name the macro uses itself: `blocked`, because the macro would not start.
 - `--fresh-config <Name>` uses the default block of `dist/`. The settings of that macro on the device (for example its
   PIN) are replaced. The backup keeps them.
 
 The script compares only key **names**, never values, and it prints only names, because configurations hold PINs,
 webhook URLs and passwords. It compares every top-level `const x = { ... }` object of the block, not only `config`. The
 keys of another object such as `texts` are written `texts.en.key`.
+
+The block also keeps what an admin never touched: a new default icon, and the texts of USB Mode, which are part of its
+block, only reach a room with `--fresh-config`.
 
 Below a `texts` node (the user maps with text overrides, at any depth), keys that exist only on the device give no
 warning. Default keys that the device lacks there still block, because a missing text shows as an empty label.
@@ -263,7 +273,7 @@ Macros without markers (for example `USB_Mode_Diagnostics`) are replaced as they
    differs from the one the plan and the backup were made from, the run stops before saving it
    ("changed on the device since the plan, run again"). All saves use `Transpile False`.
 3. Activates the macros named in `--activate`.
-4. Unless `--no-restart` is given, restarts the macro runtime once if a saved macro is active or a macro was activated.
+4. Unless `--no-restart` is given, restarts the macro runtime once if a saved macro is active, a macro was activated or `--restart` is given.
 5. Prints a summary.
 
 On a failure the script prints:
@@ -282,8 +292,8 @@ The script never touches a macro whose name is not in `scripts/collection.js`, a
 
 ## Size
 
-`npm run size` prints, for every bundled macro, its size against the budget of 150 KB and its five largest modules. It
-also prints the total of `dist/` against 2000 KB, which leaves about 48 KB of the assumed 2 MB device storage for the
+`npm run size` prints, for every bundled macro, its size against the budget of 135 KB and its five largest modules. It
+also prints the total of `dist/` against 1740 KB, which leaves about 300 KB of the assumed 2 MB device storage for the
 storage macros. It exits with 1 when a macro or the total is over its budget. The collection total is meant to fit one
 device (assumed 2 MB of macro storage, storage macros included). The deploy plan checks the real total of the target
 device: the macros already there plus the change, against `--limit-kb`.

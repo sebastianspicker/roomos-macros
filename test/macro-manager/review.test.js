@@ -26,7 +26,7 @@ test('Refresh with a failing read keeps the wishes and the widgets; Apply still 
   assert.equal(run.mock.widgets.get(W.pending), '1 change pending');
   assert.equal(run.mock.widgets.get(macroId(0)), 'off');
   await pressApply(run);
-  await answer(run, '1');
+  await answer(run, '2');
   assert.deepEqual(switches(run.mock), ['deactivate Fake_A']);
   assert.equal(restarts(run.mock).length, 1);
 });
@@ -123,7 +123,7 @@ test('Apply asks for a fresh PIN even inside the unlock window; the answer uses 
   assert.equal(prompts(run.mock).length, 0, 'no question before the PIN');
   await enterPin(run);
   assert.equal(prompts(run.mock).length, 1);
-  await answer(run, '1');
+  await answer(run, '2');
   assert.equal(pinPrompts(run.mock).length, asked + 1, 'the answer needed no PIN');
   assert.deepEqual(switches(run.mock), ['deactivate Fake_A']);
 });
@@ -141,7 +141,7 @@ test('the question names the changes (at most 5, then "and N more") and only tho
   await press(run, macroId(0), 'changed', 'on');
   await press(run, macroId(5), 'changed', 'on');
   await press(run, macroId(5), 'changed', 'off');
-  await answer(run, '1');
+  await answer(run, '2');
   assert.deepEqual(switches(run.mock), ['deactivate Fake_B', 'deactivate Fake_C', 'deactivate Fake_D', 'deactivate Fake_E', 'deactivate Fake_F', 'deactivate Fake_G']);
   assert.match(unescapedLogs(run.mock), /"Fake_A" is skipped: the wish changed after the question was shown/);
 });
@@ -152,7 +152,7 @@ test('a wish that is new after the question was shown is not applied', async () 
   await press(run, macroId(0), 'changed', 'off');
   await pressApply(run);
   await press(run, macroId(1), 'changed', 'off');
-  await answer(run, '1');
+  await answer(run, '2');
   assert.deepEqual(switches(run.mock), ['deactivate Fake_A']);
   assert.equal(run.mock.widgets.get(W.pending), '1 change pending', 'Fake_B is still a wish');
 });
@@ -169,7 +169,7 @@ test('locking resets the data widgets and takes the question down; a late answer
   assert.equal(clears[0].args.FeedbackId, 'prjMM_confirm');
   for (const id of [W.runtime, W.count, W.usage, W.warning, W.notice, W.pending, sizeId(0), sizeId(1), sizeId(3)]) assert.equal(run.mock.widgets.get(id), '–', id);
   assert.equal(run.mock.widgets.get(macroId(0)), undefined, 'the toggle has no state');
-  await answer(run, '1');
+  await answer(run, '2');
   assert.deepEqual(switches(run.mock), []);
   assert.equal(restarts(run.mock).length, 0);
 });
@@ -202,7 +202,7 @@ test('odd names are shown and logged sanitized, commands get the real name', asy
   await press(run, macroId(0), 'changed', 'off');
   await pressApply(run);
   assert.ok(prompts(run.mock)[0].args.Text.includes('Ev?il?Name: off'));
-  await answer(run, '1');
+  await answer(run, '2');
   assert.deepEqual(run.mock.commandsOf('macros macro deactivate').map((c) => c.args.Name), [odd]);
   assert.match(unescapedLogs(run.mock), /Deactivate "Ev\?il\?Name": done/);
   assert.ok(!unescapedLogs(run.mock).includes('\u0007'));

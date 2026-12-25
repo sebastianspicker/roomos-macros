@@ -6,13 +6,13 @@ import { assertContract } from '../support/contract.js';
 
 afterEach(cleanupAll);
 
-const MUTED = { name: 'Microphone off', color: '#d43b52' };
-const UNMUTED = { name: 'Microphone on', color: '#148579' };
+const MUTED = { name: 'Mic is off', color: '#d43b52' };
+const UNMUTED = { name: 'Mic is on', color: '#148579' };
 
 test('the button starts with the live state: unmuted', async () => {
   const { mock } = await boot();
   const xml = mock.panelXml.get(MUTE);
-  assert.match(xml, /<Name>Microphone on<\/Name>/);
+  assert.match(xml, /<Name>Mic is on<\/Name>/);
   assert.match(xml, /<Color>#148579<\/Color>/);
   assert.match(xml, /<Location>HomeScreen<\/Location>/);
   assert.deepEqual(shown(mock, MUTE), UNMUTED);
@@ -22,7 +22,7 @@ test('the button starts with the live state: unmuted', async () => {
 test('the button starts with the live state: muted', async () => {
   const { mock } = await boot({ status: { 'Audio Microphones Mute': 'On' } });
   const xml = mock.panelXml.get(MUTE);
-  assert.match(xml, /<Name>Microphone off<\/Name>/);
+  assert.match(xml, /<Name>Mic is off<\/Name>/);
   assert.match(xml, /<Color>#d43b52<\/Color>/);
   assert.deepEqual(shown(mock, MUTE), MUTED);
 });
@@ -52,7 +52,7 @@ test('a status change updates the button from the event value, without a get', a
   await advance(run);
   const sent = run.mock.commands.slice(commands);
   assert.deepEqual(sent.map((c) => c.key), ['userinterface extensions panel update']);
-  assert.deepEqual(sent[0].args, { PanelId: MUTE, Name: 'Microphone off', Color: '#d43b52' });
+  assert.deepEqual(sent[0].args, { PanelId: MUTE, Name: 'Mic is off', Color: '#d43b52' });
   assert.equal(run.mock.activity - activity, sent.length, 'only commands, no get');
 });
 
@@ -76,18 +76,18 @@ test('rapid changes end with the latest state, updates are one at a time', async
 
 test('German names from the device language, and a live language change re-renders', async () => {
   const run = await boot({ config: { 'UserInterface Language': 'German' } });
-  assert.deepEqual(shown(run.mock, MUTE), { name: 'Mikrofon an', color: '#148579' });
+  assert.deepEqual(shown(run.mock, MUTE), { name: 'Mikrofon ist an', color: '#148579' });
   run.mock.setStatus('Audio Microphones Mute', 'On');
   await advance(run);
-  assert.equal(shown(run.mock, MUTE).name, 'Mikrofon aus');
+  assert.equal(shown(run.mock, MUTE).name, 'Mikrofon ist aus');
   run.mock.setConfig('UserInterface Language', 'English');
   await advance(run);
-  assert.equal(shown(run.mock, MUTE).name, 'Microphone off');
+  assert.equal(shown(run.mock, MUTE).name, 'Mic is off');
 });
 
 test('a fixed language ignores the device language', async () => {
   const { mock } = await boot({ settings: { language: 'de' } });
-  assert.equal(shown(mock, MUTE).name, 'Mikrofon an');
+  assert.equal(shown(mock, MUTE).name, 'Mikrofon ist an');
 });
 
 test('Panel Update failing falls back to saving the panel, with one warning', async () => {
@@ -99,7 +99,7 @@ test('Panel Update failing falls back to saving the panel, with one warning', as
   run.mock.setStatus('Audio Microphones Mute', 'Off');
   await advance(run);
   assert.equal(savesOf(run.mock, MUTE).length, saves + 2);
-  assert.match(run.mock.panelXml.get(MUTE), /<Name>Microphone on<\/Name>/);
+  assert.match(run.mock.panelXml.get(MUTE), /<Name>Mic is on<\/Name>/);
   const warned = warnings(run.mock).filter((l) => JSON.stringify(l.args).includes('Panel Update'));
   assert.equal(warned.length, 1);
   assert.deepEqual(run.mock.unhandled, []);

@@ -1,7 +1,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  boot, restart, advance, cleanupAll, answering, fromPeer, published, boots, storeOf, noteStorageAtBoot, storageWith, infoLines, errors, warnings,
+  boot, restart, advance, cleanupAll, answering, fromPeer, forged, published, boots, storeOf, noteStorageAtBoot, storageWith, infoLines, errors, warnings,
   CALLS, IN_PROGRESS, PRESENCE, PRESENTATION, UPTIME, USB, PRIVACY, STORAGE, MINUTE, HOUR, BEFORE_WINDOW, REBOOT_ON, UP
 } from './helpers.js';
 import { assertContract } from '../support/contract.js';
@@ -358,4 +358,19 @@ test('the reboot is off by default', async () => {
   await advance(run, 3 * HOUR);
   assert.equal(boots(run.mock).length, 0);
   assert.equal(run.mock.commands.length, 0, 'the default configuration sends no command');
+});
+
+test('an unknown presence is named as such, not as people in the room', async () => {
+  const run = await nightly({ status: { [PRESENCE]: 'Unknown' } });
+  await advance(run, 3 * HOUR);
+  assert.equal(boots(run.mock).length, 0);
+  assert.match(infoLines(run.mock).join('\n'), /the presence is unknown/);
+  assert.doesNotMatch(infoLines(run.mock).join('\n'), /people are in the room/);
+});
+
+test('a USB mode that somebody else declared over still blocks the reboot', async () => {
+  const run = await nightly({ extraCommands: answering({ [USB]: { active: true } }) });
+  forged(run.mock, USB, { active: false });
+  await advance(run, 3 * HOUR);
+  assert.equal(boots(run.mock).length, 0);
 });

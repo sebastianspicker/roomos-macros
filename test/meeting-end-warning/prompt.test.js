@@ -23,8 +23,8 @@ test('endPrompt: at the end, in a call, with a booking right after: a prompt wit
   assert.equal(prompts(run.mock).length, 1);
   const prompt = prompts(run.mock)[0];
   assert.equal(prompt.FeedbackId, 'prjMEW_fb_end');
-  assert.equal(prompt['Option.1'], 'End call');
-  assert.equal(prompt['Option.2'], 'Continue');
+  assert.equal(prompt['Option.1'], 'Keep call');
+  assert.equal(prompt['Option.2'], 'End call');
   assert.match(prompt.Text, /13:40/);
   assert.equal(disconnects(run.mock).length, 0, 'no call is ended by itself');
   await advance(run, 120 * MINUTE);
@@ -34,23 +34,23 @@ test('endPrompt: at the end, in a call, with a booking right after: a prompt wit
 
 test('endPrompt: "End call" disconnects the calls', async () => {
   const run = await promptShown();
-  promptResponse(run.mock, FEEDBACK, '1');
+  promptResponse(run.mock, FEEDBACK, '2');
   await advance(run, 100);
   assert.equal(disconnects(run.mock).length, 1);
   assert.equal(run.mock.getStatus(CALLS), '0');
-  promptResponse(run.mock, FEEDBACK, '1');
+  promptResponse(run.mock, FEEDBACK, '2');
   await advance(run, 100);
   assert.equal(disconnects(run.mock).length, 1, 'a second tap has nothing to end');
 });
 
-test('endPrompt: Continue, dismiss, timeout and other FeedbackIds do nothing', async () => {
+test('endPrompt: Keep call, dismiss, timeout and other FeedbackIds do nothing', async () => {
   const run = await promptShown();
-  promptResponse(run.mock, FEEDBACK, '2');
+  promptResponse(run.mock, FEEDBACK, '1');
   promptResponse(run.mock, FEEDBACK, '0');
   promptResponse(run.mock, FEEDBACK, undefined);
-  promptResponse(run.mock, 'prjMEW_fb_end2', '1');
-  promptResponse(run.mock, 'prjMEW_fb_', '1');
-  promptResponse(run.mock, 'prjRR_fb_confirm', '1');
+  promptResponse(run.mock, 'prjMEW_fb_end2', '2');
+  promptResponse(run.mock, 'prjMEW_fb_', '2');
+  promptResponse(run.mock, 'prjRR_fb_confirm', '2');
   await advance(run, 100);
   assert.equal(disconnects(run.mock).length, 0);
   assert.equal(run.mock.getStatus(CALLS), '1');
@@ -59,14 +59,14 @@ test('endPrompt: Continue, dismiss, timeout and other FeedbackIds do nothing', a
 test('endPrompt: an answer long after the prompt is gone does nothing', async () => {
   const run = await promptShown();
   await advance(run, 10 * MINUTE);
-  promptResponse(run.mock, FEEDBACK, '1');
+  promptResponse(run.mock, FEEDBACK, '2');
   await advance(run, 100);
   assert.equal(disconnects(run.mock).length, 0);
 });
 
 test('endPrompt: an answer when no prompt was shown does nothing', async () => {
   const run = await boot({ overrides: PROMPT, status: IN_CALL, bookings: [booking(-20, 30)] });
-  promptResponse(run.mock, FEEDBACK, '1');
+  promptResponse(run.mock, FEEDBACK, '2');
   await advance(run, 100);
   assert.equal(disconnects(run.mock).length, 0);
 });
@@ -113,7 +113,7 @@ test('endPrompt: an answer 34 seconds after the prompt counts, one after 36 seco
     await advance(run, 30 * MINUTE - 5000);
     assert.equal(prompts(run.mock).length, 1);
     await advance(run, seconds * 1000);
-    promptResponse(run.mock, FEEDBACK, '1');
+    promptResponse(run.mock, FEEDBACK, '2');
     await advance(run, 100);
     assert.equal(disconnects(run.mock).length, ended, `${seconds} seconds`);
     cleanupAll();

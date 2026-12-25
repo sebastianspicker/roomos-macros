@@ -31,7 +31,7 @@ const COMMAND_DOCS = [
 ];
 
 const EVENT_DOCS = [
-  'Event Camera PresetListUpdated',
+  'Event CameraPresetListUpdated',
   'Event UserInterface Extensions Event PageOpened',
   'Event UserInterface Extensions Event PageClosed',
   'Event Bookings'

@@ -6,7 +6,7 @@ import { createI18n } from '../shared/i18n.js';
 import { createLogger } from '../shared/log.js';
 import { createBus } from '../shared/bus.js';
 import { createDelivery } from '../shared/delivery.js';
-import { listen, guarded } from '../shared/listen.js';
+import { listen, guarded, createStep } from '../shared/listen.js';
 import { texts } from './texts.js';
 import { macroName, STORAGE_MACRO, STORAGE_TEMPLATE, OUTBOX_TTL_MS } from './constants.js';
 import { checkConfig } from './validate.js';
@@ -17,13 +17,7 @@ import { createAsk } from './ask.js';
 const log = createLogger(macroName);
 
 //One part that fails to start must not stop the others
-async function step(what, task) {
-  try {
-    await task();
-  } catch (e) {
-    log.error({ 'Error': e, 'Message': `${what} failed to start, the rest keeps working`, 'Associated_Function': 'step()' });
-  }
-}
+const step = createStep(log);
 
 async function init() {
   checkConfig(log);
@@ -42,6 +36,7 @@ async function init() {
   const delivery = createDelivery({ config, storage, log, ttlMs: OUTBOX_TTL_MS });
   if (!delivery.configured) {
     log.warn({ 'Message': 'No notification target is configured, no question is asked', 'Associated_Function': 'init()' });
+    await step('The delivery', () => delivery.start());
     return;
   }
   const calls = createCalls({ log });

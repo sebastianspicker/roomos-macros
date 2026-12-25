@@ -1,4 +1,4 @@
-//Entry point: Join_Zoom, one macro for joining Zoom meetings from the touch panel (form or prompts, personal room, Zoom Tools)
+//Entry point: Join_Zoom, one macro for joining Zoom meetings from the touch panel (form or prompts, personal room, Zoom controls)
 import { config } from './config.js';
 import xapi from 'xapi';
 import { createStorage } from '../shared/storage.js';
@@ -8,7 +8,7 @@ import { createPanelKit } from '../shared/panel.js';
 import { createWidgets } from '../shared/widgets.js';
 import { createPinGate } from '../shared/pin.js';
 import { createJoin } from '../shared/join.js';
-import { clearLatest, newestHistoryId, HISTORY_READ_TIMEOUT_MS } from '../shared/callHistory.js';
+import { historyIds, clearLatest, userOf, HISTORY_READ_TIMEOUT_MS } from '../shared/callHistory.js';
 import { listen, guarded } from '../shared/listen.js';
 import { isPlainObject } from '../shared/xapi.js';
 import { texts } from './texts.js';
@@ -112,7 +112,8 @@ function checkConfig() {
     warn('softenVolume must be a whole number from 0 to 100, 25 is used');
     config.softenVolume = 25;
   }
-  flag(config, 'clearCallHistory', false, 'clearCallHistory');
+  //A wrong value must not leave passcodes in the call history
+  flag(config, 'clearCallHistory', true, 'clearCallHistory');
   if (!isPlainObject(config.personal)) {
     warn('personal must be an object, the personal room is switched off');
     config.personal = { enabled: false, pin: '' };
@@ -167,21 +168,22 @@ async function init() {
   const prompts = createPrompts({ log });
   //The entry of a Zoom call holds the dial string; before: the newest id from before the call
   const history = {
-    newest: () => newestHistoryId(HISTORY_READ_TIMEOUT_MS),
-    clear: (before) => clearLatest({ match: (entry) => rules.isZoomDomain(entry.CallbackNumber), before, log })
+    newest: () => historyIds(HISTORY_READ_TIMEOUT_MS),
+    //address: the address of the call. The device can show a call under another domain (Zoom X), so the meeting ID counts as well
+    clear: (before, address) => {
+      const meeting = userOf(address).split('.')[0];
+      const match = (entry) => rules.isZoomDomain(entry.CallbackNumber) || (meeting !== '' && userOf(entry.CallbackNumber).split('.')[0] === meeting);
+      return clearLatest({ match, before, log });
+    }
   };
   const dialer = createDialer({ join, rules, i18n, log, history });
   const onChange = () => ui.sync();
   const gate = config.personal.enabled && config.personal.pin !== ''
     ? createPinGate({ feedbackId: FB.pin, pin: config.personal.pin, t: i18n.t, log, storage })
     : undefined;
-  const personal = createPersonal({ storage, prompts, rules, dialer, gate, i18n, log, onChange });
-  const form = createForm({ prompts, rules, dialer, i18n, log, onChange });
-  //Every reset of the form also disarms the personal inputs
-  const resetAll = () => {
-    personal.disarm();
-    return form.reset();
-  };
+  //Every reset of the form takes the personal inputs down too, so they are disarmed
+  const form = createForm({ prompts, rules, dialer, i18n, log, onChange, onReset: () => personal.disarm() });
+  const personal = createPersonal({ storage, prompts, rules, dialer, gate, i18n, log, onChange, onAsk: form.touch });
   const ui = createUi({ kit, widgets, storage, i18n, log, form, personal });
   ui.registerHandlers();
 
@@ -193,19 +195,23 @@ async function init() {
   watch(xapi.Event, ['UserInterface', 'Message', 'TextInput', 'Clear'], guard('Handling a dismissed text input', (event) => {
     form.onClear(event.FeedbackId) || personal.onClear(event.FeedbackId);
   }));
-  watch(xapi.Event, ['UserInterface', 'Message', 'Prompt', 'Response'], guard('Handling a prompt answer', (event) => form.onChoice(event.FeedbackId, event.OptionId)));
+  const tools = createTools({ join, rules, dialer, history, kit, widgets, storage, i18n, log });
+  watch(xapi.Event, ['UserInterface', 'Message', 'Prompt', 'Response'], guard('Handling a prompt answer', async (event) => {
+    await form.onChoice(event.FeedbackId, event.OptionId) || await personal.onChoice(event.FeedbackId, event.OptionId);
+    await tools.onChoice(event.FeedbackId, event.OptionId);
+  }));
 
   //The form is cleared at standby or halfwake and when the last call ends
   watch(xapi.Status, ['Standby', 'State'], guard('Clearing the form at standby', (value) => {
     //The status feedback passes the value itself
-    return value === 'Standby' || value === 'Halfwake' || value === 'EnteringStandby' ? resetAll() : undefined;
+    return value === 'Standby' || value === 'Halfwake' || value === 'EnteringStandby' ? form.reset() : undefined;
   }));
   let calls = 0;
   watch(xapi.Status, ['SystemUnit', 'State', 'NumberOfActiveCalls'], guard('Clearing the form after a call', (value) => {
     const next = Number(value) || 0;
     const ended = calls > 0 && next === 0;
     calls = next;
-    return ended ? resetAll() : undefined;
+    return ended ? form.reset() : undefined;
   }));
 
   await handleLegacyPanels({ log });
@@ -215,7 +221,6 @@ async function init() {
   }
   await applyJoinWebex({ log });
   await ui.start();
-  const tools = createTools({ join, rules, dialer, history, kit, widgets, storage, i18n, log });
   await tools.start();
 }
 

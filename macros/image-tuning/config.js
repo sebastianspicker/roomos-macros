@@ -18,7 +18,7 @@ export const config = {
   // paths: { ColorSaturation: 'Cameras Camera {n} ColorSaturation Level' }. The device must document the path (value space)
   paths: {},
 
-  // Looks of the administrator, at most 6, each with a button on the page "Looks", e.g.
+  // Looks of the administrator, at most 6, each with a button on the page "My settings", e.g.
   // looks: [{ name: { en: 'Bright', de: 'Hell' }, values: { Brightness: 24, Gamma: 'Auto', Backlight: 'On' } }]
   // A level is a number or a value of the device, 'Auto' switches the automatic mode on; Backlight is 'On' or 'Off'
   looks: [],

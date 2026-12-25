@@ -1,17 +1,18 @@
 //The mute button and what follows the microphone: the live mute state, button updates, calls and standby
 import xapi from 'xapi';
-import { attempt, withTimeout, configNode } from '../shared/xapi.js';
+import { attempt, sleep, withTimeout, configNode } from '../shared/xapi.js';
 import { runCommand, showAlert as showAlertOn } from '../shared/common.js';
 import { installPanel } from '../shared/panel.js';
 import { emitAll, listen } from '../shared/listen.js';
 import { config } from './config.js';
 import { PANEL_MUTE, REMUTE_WATCH_MS, UNMUTE_LOOKBACK_MS, COMMAND_TIMEOUT_MS } from './constants.js';
+import { PANEL_ORDER } from '../shared/panelOrder.js';
 
 //An action button whose name and colour follow describe() -> { name, color }.
 //refresh() updates the button with Panel Update; calls are serialised and only the latest state is sent.
 //When Panel Update is rejected (older builds), the button is saved again through installPanel.
 //Before install() has finished, refresh() only marks the button dirty; the update follows the install
-export function createButton({ kit, id, icon, describe, storage, log }) {
+export function createButton({ kit, id, icon, order, describe, storage, log }) {
   let dirty = false;
   let installed = false;
   let running;
@@ -20,7 +21,7 @@ export function createButton({ kit, id, icon, describe, storage, log }) {
 
   function xml() {
     const { name, color } = describe();
-    return kit.panel({ id, name, color, location: config.location, icon });
+    return kit.panel({ id, name, color, location: config.location, icon, order });
   }
 
   function save() {
@@ -95,6 +96,9 @@ export function createMute({ widgets, kit, storage, i18n, log }) {
   let remuteTimer;
   //When the microphones were last unmuted while a call was running
   let unmutedInCallAt;
+  //When the last call ended, and when the mute button of this macro was used
+  let callEndedAt = -Infinity;
+  let toggledAt = -Infinity;
   const muteListeners = [];
   const callListeners = [];
   //True while waking must not mute (USB mode is active: the room microphones are the laptop's and HideAll hides the button)
@@ -104,6 +108,7 @@ export function createMute({ widgets, kit, storage, i18n, log }) {
     kit,
     id: PANEL_MUTE,
     icon: 'Microphone',
+    order: PANEL_ORDER.MUTE,
     storage,
     log,
     describe: () => (state.muted
@@ -129,6 +134,7 @@ export function createMute({ widgets, kit, storage, i18n, log }) {
       await showAlert(i18n.t('inCallOnlyText'));
       return;
     }
+    toggledAt = Date.now();
     try {
       await withTimeout(xapi.Command.Audio.Microphones.ToggleMute(), COMMAND_TIMEOUT_MS, 'Audio Microphones ToggleMute');
     } catch (e) {
@@ -164,6 +170,9 @@ export function createMute({ widgets, kit, storage, i18n, log }) {
     const ended = state.calls > 0 && calls === 0;
     const previous = state.calls;
     state.calls = calls;
+    if (ended) {
+      callEndedAt = Date.now();
+    }
     emitAll(callListeners, [calls, previous], log, 'A call listener failed', 'onCalls()');
     if (!config.keepMutedAfterCall) {
       return;
@@ -200,6 +209,18 @@ export function createMute({ widgets, kit, storage, i18n, log }) {
       }
       mute();
     }
+  }
+
+  //Whether an unmute that just happened came from the end of a call (Conference MicUnmuteOnDisconnect) and not from a person. The
+  //device may unmute before or after the number of calls drops, so an unmute during a call waits for a moment
+  async function unmutedByCallEnd() {
+    if (Date.now() - toggledAt <= UNMUTE_LOOKBACK_MS) {
+      return false;
+    }
+    if (state.calls > 0) {
+      await sleep(UNMUTE_LOOKBACK_MS);
+    }
+    return state.calls === 0 && Date.now() - callEndedAt <= REMUTE_WATCH_MS + UNMUTE_LOOKBACK_MS;
   }
 
   async function checkAvailability() {
@@ -265,5 +286,5 @@ export function createMute({ widgets, kit, storage, i18n, log }) {
   const onCallsChange = (handler) => { callListeners.push(handler); };
 
   const blockWakeMuteWhen = (fn) => { wakeMuteBlocked = fn; };
-  return { start, mute, unmute, showAlert, onMuteChange, onCallsChange, blockWakeMuteWhen, getCalls: () => state.calls, isMuted: () => state.muted, isInCallOnly: () => inCallOnly };
+  return { start, mute, unmute, showAlert, unmutedByCallEnd, onMuteChange, onCallsChange, blockWakeMuteWhen, getCalls: () => state.calls, isMuted: () => state.muted, isInCallOnly: () => inCallOnly };
 }

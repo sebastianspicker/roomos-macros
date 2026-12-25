@@ -35,8 +35,8 @@ export const config = {
     ignoreIds: []
   },
 
-  // Status Video Input Connector <n> Connected, e.g. for an HDMI to USB bridge. Example:
-  // list: [{ connector: 2, name: 'INOGENI', expect: 'Connected', graceSeconds: 120 }]   (expect and graceSeconds are optional)
+  // Status Video Input Connector <n> Connected, e.g. for a document camera or the PC of the room. Example:
+  // list: [{ connector: 3, name: 'Document camera', expect: 'Connected', graceSeconds: 120 }]   (expect and graceSeconds are optional)
   // expect is 'Connected' (the status is True) or 'Disconnected' (the status is False)
   inputs: {
     enabled: true,

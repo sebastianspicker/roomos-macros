@@ -197,3 +197,49 @@ test('HttpClient Mode set to Off again does not send anything', async () => {
   assert.equal(mock.http.requests.length, before);
   assert.equal(delivery.waiting(), 1);
 });
+
+const A = 'https://a.example.test/hook';
+const B = 'https://b.example.test/hook';
+const both = { targets: [{ type: 'webhook', url: A }, { type: 'webhook', url: B }], allowHttp: false };
+const sentTo = (mock, url) => mock.http.requests.filter((request) => request.args.Url === url).length;
+
+test('a target that keeps failing does not hold up the others', async () => {
+  const { mock, clock, storage, make } = await setup();
+  const delivery = make({ config: both });
+  mock.http.respond(A, { fail: 503 });
+  mock.http.respond(B, { StatusCode: 200, Body: '' });
+  assert.equal(await finish(clock, delivery.send(message('one'))), 'queued');
+  assert.equal(sentTo(mock, B), 1, 'B gets the first message at once');
+  assert.equal(delivery.waiting(), 1, 'only the message for A waits');
+  await finish(clock, delivery.send(message('two')));
+  assert.equal(sentTo(mock, B), 2, 'B gets the second message although A is in a pause');
+  assert.equal((await storage.read('outbox')).length, 2);
+  mock.http.respond(A, { StatusCode: 200, Body: '' });
+  await clock.advance(HOUR);
+  assert.equal(delivery.waiting(), 0);
+  assert.equal(sentTo(mock, B), 2, 'B gets nothing twice');
+});
+
+test('a person who waits (maxWaitMs) gets a try during the pause of an outage, a report without a person does not', async () => {
+  const { mock, clock, delivery } = await setup();
+  mock.http.respond(URL, { fail: 503 });
+  assert.equal(await finish(clock, delivery.send(message('one'))), 'queued');
+  mock.http.respond(URL, { StatusCode: 200, Body: '' });
+  const before = mock.http.requests.length;
+  assert.equal(await finish(clock, delivery.send(message('report'))), 'queued');
+  assert.equal(mock.http.requests.length, before, 'no try before the pause is over');
+  assert.equal(await finish(clock, delivery.send(message('help'), undefined, { maxWaitMs: 30000 }), 1000), 'sent');
+  assert.equal(delivery.waiting(), 0, 'the messages in front went out as well');
+});
+
+test('without a target the messages of an earlier configuration are removed from the storage', async () => {
+  const { mock, clock, storage, make, delivery } = await setup();
+  mock.http.respond(URL, { fail: 503 });
+  assert.equal(await finish(clock, delivery.send(message('NAME OF A PERSON'))), 'queued');
+  assert.match(callsText([{ level: 'x', args: [await storage.read('outbox')] }]), /NAME OF A PERSON/);
+  const requests = mock.http.requests.length;
+  await finish(clock, make({ config: { targets: [], allowHttp: false } }).start());
+  await clock.advance(MIN);
+  assert.deepEqual(await storage.read('outbox'), []);
+  assert.equal(mock.http.requests.length, requests);
+});

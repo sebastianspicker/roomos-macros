@@ -6,6 +6,7 @@ import { installPanel, listPanelIds, removePanel } from '../shared/panel.js';
 import { config } from './config.js';
 import { PANEL_ID, PAGE_PREFIX, GUIDE_PREFIX, CLOSE_PREFIX, TEXT_PREFIX, URL_TEXT_SUFFIX, COMMAND_TIMEOUT_MS, INSTALL_RETRY_MS } from './constants.js';
 import { pickText, pickLines, shortUrl } from './topics.js';
+import { PANEL_ORDER } from '../shared/panelOrder.js';
 
 //web: { display: true, clear: true } for what the device can do with a web view. The topics are given to start() and setTopics()
 export function createHelpPanel({ web, widgets, kit, storage, i18n, log }) {
@@ -36,7 +37,7 @@ export function createHelpPanel({ web, widgets, kit, storage, i18n, log }) {
       }
       return kit.page({ id: PAGE_PREFIX + topic.id, name: pickText(topic.title, i18n.lang()), rows });
     });
-    return kit.panel({ id: PANEL_ID, name: i18n.t('panelName'), location: config.location, icon: 'Help', pages });
+    return kit.panel({ id: PANEL_ID, name: i18n.t('panelName'), location: config.location, icon: 'Info', order: PANEL_ORDER.GUIDE, pages });
   }
 
   //The target of the topic, else the global one ('' is the device default)

@@ -12,7 +12,8 @@ for (const profile of ['room55', 'plus']) {
   });
 
   test(`avatarSettings ${profile}: single screen, correction off`, () => {
-    assert.deepEqual(avatarSettings(profile, 'Single', true, false), out2('Second', '1'));
+    assert.deepEqual(avatarSettings(profile, 'Single', true, false), []);
+    assert.deepEqual(avatarSettings(profile, 'Dual', true, true), []);
     assert.deepEqual(avatarSettings(profile, 'Single', false, false), out2('Second', '1'));
   });
 }
@@ -26,7 +27,7 @@ test('avatarSettings pro: dual and DualPresentationOnly', () => {
   for (const monitors of ['Dual', 'DualPresentationOnly']) {
     assert.deepEqual(avatarSettings('pro', monitors, true, true), out3('First', '0'));
     assert.deepEqual(avatarSettings('pro', monitors, false, true), out3('Third', '1'));
-    assert.deepEqual(avatarSettings('pro', monitors, true, false), [...out2('Second', '0'), ...out3('Third', '1')]);
+    assert.deepEqual(avatarSettings('pro', monitors, true, false), []);
   }
 });
 

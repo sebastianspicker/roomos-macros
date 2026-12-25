@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { boot, restart, advance, cleanupAll, press, keys, setValues, xmlOf, alerts, logs, W, PREFIX, SCENE_ALL } from './helpers.js';
 import { widget, textInput } from '../support/macro-harness.js';
 import { assertContract } from '../support/contract.js';
+import { published } from '../support/bus.js';
 
 afterEach(cleanupAll);
 
@@ -54,7 +55,7 @@ test('an unknown camera preset is logged and skipped, the other steps run, the a
   assert.equal(run.mock.commandsOf('camera preset activate').length, 0);
   assert.deepEqual(run.mock.commandsOf('audio volume set').map((c) => c.args), [{ Level: 35 }]);
   assert.equal(alerts(run.mock).length, 1);
-  assert.match(alerts(run.mock)[0].args.Text, /Camera preset "Nowhere" not found/);
+  assert.match(alerts(run.mock)[0].args.Text, /Camera view "Nowhere" not found/);
   assert.ok(logs(run.mock, 'warn').some((l) => JSON.stringify(l.args).includes('Nowhere')));
 });
 
@@ -63,7 +64,7 @@ test('the alert is in German with a German UI', async () => {
   const run = await boot({ overrides: { scenes: [scene] }, config: { 'UserInterface Language': 'German' } });
   await press(run, 'x');
   assert.equal(alerts(run.mock)[0].args.Title, 'Szene nicht vollständig angewendet');
-  assert.match(alerts(run.mock)[0].args.Text, /Kamera-Preset "Nowhere" nicht gefunden/);
+  assert.match(alerts(run.mock)[0].args.Text, /Kameraansicht "Nowhere" nicht gefunden/);
 });
 
 test('a failing step shows an alert that lists it, the other steps still run', async () => {
@@ -74,7 +75,7 @@ test('a failing step shows an alert that lists it, the other steps still run', a
   assert.equal(run.mock.commandsOf('video selfview set').length, 1);
   assert.equal(run.mock.commandsOf('standby halfwake').length, 1);
   assert.equal(alerts(run.mock).length, 1);
-  assert.equal(alerts(run.mock)[0].args.Text, 'These steps failed: Volume, Do Not Disturb');
+  assert.equal(alerts(run.mock)[0].args.Text, 'Please set by hand: Volume, Do Not Disturb');
 });
 
 test('rows.speakerTrack false only hides the row: a scene still switches SpeakerTrack', async () => {
@@ -423,7 +424,7 @@ test('halfwake and standby scenes run their standby step last', async () => {
   assert.equal(run.mock.getStatus('Standby State'), 'Halfwake');
   from = run.mock.commands.length;
   await press(run, 'night');
-  assert.deepEqual(sceneKeys(run.mock, from), ['camera preset activate', 'audio volume set', 'video selfview set', 'cameras speakertrack deactivate', 'standby activate']);
+  assert.deepEqual(sceneKeys(run.mock, from), ['cameras speakertrack deactivate', 'camera preset activate', 'audio volume set', 'video selfview set', 'standby activate']);
 });
 
 test('a failing Camera Preset Activate is listed in the alert, the other steps run', async () => {
@@ -433,7 +434,7 @@ test('a failing Camera Preset Activate is listed in the alert, the other steps r
   await press(run, 'c');
   assert.equal(run.mock.commandsOf('audio volume set').length, 1);
   assert.equal(alerts(run.mock).length, 1);
-  assert.equal(alerts(run.mock)[0].args.Text, 'These steps failed: Camera preset');
+  assert.equal(alerts(run.mock)[0].args.Text, 'Please set by hand: Camera view');
 });
 
 test('a scene step with speakerTrack is skipped with a log when SpeakerTrack is Unavailable', async () => {
@@ -506,3 +507,14 @@ for (const pin of ['12', 'abcd', '123456789', true, {}]) {
     assert.equal(alerts(run.mock).length, 1, 'the PIN-not-set-up alert');
   });
 }
+
+test('SpeakerTrack is switched off before the preset and on after it, and Camera_Control is told', async () => {
+  const scenes = [{ id: 'off', cameraPreset: 1, speakerTrack: false, volume: 30 }, { id: 'on', cameraPreset: 1, speakerTrack: true, volume: 40 }];
+  const run = await boot({ overrides: { scenes }, status: { 'Cameras SpeakerTrack Status': 'Active', 'Cameras SpeakerTrack Availability': 'Available' } });
+  const steps = () => run.mock.commands.map((c) => c.key).filter((key) => key === 'camera preset activate' || key.startsWith('cameras speakertrack'));
+  await press(run, 'off');
+  assert.deepEqual(steps(), ['cameras speakertrack deactivate', 'camera preset activate']);
+  await press(run, 'on');
+  assert.deepEqual(steps().slice(2), ['camera preset activate', 'cameras speakertrack activate']);
+  assert.deepEqual(published(run.mock, 'camera/tracking-set').map((sent) => sent.data), [{ on: false }, { on: true }]);
+});

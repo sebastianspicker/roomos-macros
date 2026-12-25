@@ -77,20 +77,20 @@ their labels.
 | Q14, Q34, Q35, Q36 | Parameters of `Video Input SetMainVideoSource`, the value of `MainVideoSource`, the shape of `Status Video Input Source` and `CameraId` per connector | `macros/camera-control/*` (MainVideoSource, Source ConnectorId; ASSUMPTION in `commands.js`) | `macros/camera-control/commands.js` and the camera mapping |
 | Q15, Q16 | Parameters of `Camera Ramp` (speeds) and `Camera PositionReset` | `macros/camera-control/*` (Ramp speeds) | The speed values in `macros/camera-control/` |
 | Q17, Q90, Q100 to Q106 | Does `Message Send` exist, how long can a text be (Q100 to Q104 with `active`: sent length against received length), and does the text arrive unchanged (Q105, Q106 with `active`: a bus envelope with quotes, braces and a backslash; umlauts; `unchanged` and, if not, the received text)? | `macros/shared/bus.js` (255 limit; the envelope is `JSON.stringify`, anything that does not parse is dropped) | The size limit and chunking in `macros/shared/bus.js`; the envelope in `bus.js` (for example escape non-ASCII as `\uXXXX`) |
-| Q18 to Q23 | Do `Call DTMFSend`, `Conference DoNotDisturb Activate`, `Dial`, `Audio Microphones ToggleMute`, `Video Selfview Set` and `Bookings List` exist, with which parameters? | `macros/shared/capabilities.js` (`hasCommand`), `macros/room-control/*`, `macros/soft-mute/*`, planned Meeting_End_Warning | The `hasCommand` calls and the parameters of the macro that uses the command |
-| Q24, Q89 | Does `Event Camera PresetListUpdated` exist, and does it fire when a preset changes? | `macros/camera-control/live.js` (ASSUMPTION) | Read the list on `PageOpened` only (remove the event listener in `live.js`) |
+| Q18 to Q23 | Do `Call DTMFSend`, `Conference DoNotDisturb Activate`, `Dial`, `Audio Microphones ToggleMute`, `Video Selfview Set` and `Bookings List` exist, with which parameters? | `macros/shared/capabilities.js` (`hasCommand`), `macros/room-control/*`, `macros/soft-mute/*`, Meeting_End_Warning | The `hasCommand` calls and the parameters of the macro that uses the command |
+| Q24, Q89 | Does `Event CameraPresetListUpdated` exist, and does it fire when a preset changes? | `macros/camera-control/live.js` (ASSUMPTION) | Read the list on `PageOpened` only (remove the event listener in `live.js`) |
 | Q25, Q26, Q78, Q79 | Do `PageOpened` and `PageClosed` exist and what is in them? | `macros/settings-pro/*` (PageOpened/PageClosed), `macros/camera-control/live.js` | The page listeners of the two macros |
-| Q27, Q91 | Does `Event Bookings` exist, with which fields? | Planned Meeting_End_Warning (Bookings) | Poll `Bookings List` instead of listening |
+| Q27, Q91 | Does `Event Bookings` exist, with which fields? | Meeting_End_Warning (Bookings) | Poll `Bookings List` instead of listening |
 | Q32, Q33, Q37 | `Status Cameras Camera` (including `Capabilities Options`), `Status Cameras SpeakerTrack`, `Camera Preset List` | `macros/camera-control/*` (Capabilities Options: ASSUMPTION `p`/`t`/`z`) | The capability detection in `macros/camera-control/README.md` and its code |
 | Q38 to Q45, Q141 | Real configuration paths for image tuning (with and without the camera index, with `Level` or `Mode`; Q141 with `DefaultLevel` or `DefaultMode`) | `macros/image-tuning/settings.js` (the candidate paths of `candidates()` (`DefaultLevel`, `Level` or none), the Mode next to a Level, Backlight; ASSUMPTION; the upstream Instacam sample uses `Cameras Camera ColorSaturation Level`) | The candidate lists in `macros/image-tuning/settings.js` and `buildDevice` in `scripts/simulator/devices/common.js` |
 | Q46 to Q54 | Configuration paths, value spaces and values of Settings_Pro | `macros/settings-pro/*` (config paths) | The path list in `macros/settings-pro/constants.js` |
-| Q55 to Q60 | Time zone, time format, system time, JavaScript clock, DST data | Planned Scheduler (time zone), `macros/shared/schedule.js` | The time handling of `schedule.js` / Scheduler (offset or `Config Time Zone` name) |
-| Q61, Q62, Q91 | Shape of `Bookings List` (with or without arguments) and `Status Bookings` | Planned Meeting_End_Warning (Bookings) | The booking parsing; `bookings` in `test/support/macro-harness.js` |
-| Q63, Q64 | `Status RoomAnalytics` and `Config RoomAnalytics` | Planned Health_Monitor / presence features | The status paths of the macro that reads them |
-| Q65, Q66, Q71, Q72 | Peripherals, diagnostics messages, SIP and Webex registration (Status/Reason only) | Planned Health_Monitor (Peripherals, Diagnostics, SIP) | The paths and values the Health_Monitor compares |
-| Q67 to Q70 | Uptime, software, platform, product id | `macros/shared/capabilities.js` (`productPlatform`), planned Health_Monitor | The platform names that the macros compare with |
+| Q55 to Q60 | Time zone, time format, system time, JavaScript clock, DST data | Scheduler (time zone), `macros/shared/schedule.js` | The time handling of `schedule.js` / Scheduler (offset or `Config Time Zone` name) |
+| Q61, Q62, Q91 | Shape of `Bookings List` (with or without arguments) and `Status Bookings` | Meeting_End_Warning (Bookings) | The booking parsing; `bookings` in `test/support/macro-harness.js` |
+| Q63, Q64 | `Status RoomAnalytics` and `Config RoomAnalytics` | Health_Monitor / presence features | The status paths of the macro that reads them |
+| Q65, Q66, Q71, Q72 | Peripherals, diagnostics messages, SIP and Webex registration (Status/Reason only) | Health_Monitor (Peripherals, Diagnostics, SIP) | The paths and values the Health_Monitor compares |
+| Q67 to Q70 | Uptime, software, platform, product id | `macros/shared/capabilities.js` (`productPlatform`), Health_Monitor | The platform names that the macros compare with |
 | Q73 | `Config HttpClient` (Mode, AllowedHosts) | `macros/shared/http.js` | The HTTP client prerequisites in `http.js` and its README |
-| Q74 | `Config UserInterface Features Call` (covers JoinZoom) | Planned Join_Zoom (JoinZoom feature) | The feature name Join_Zoom hides or shows |
+| Q74 | `Config UserInterface Features Call` (covers JoinWebex) | Join_Zoom (JoinWebex feature) | The feature name Join_Zoom hides or shows |
 | Q75 to Q77 | Macro names, `Active`, content lengths (never the content), panels (PanelId, Name, Location, Type, Visibility) | `macros/shared/storage.js`, size budget in `test/collection/contract.test.js` | The size budget; the panel list handling |
 | Q80 to Q83, Q86 to Q88, Q92 to Q95 | Events: Panel Clicked/Open/Close, Widget Action, Prompt Response/Cleared, Alert Cleared, CallDisconnect (CauseType, CauseValue), Standby State, Microphones Mute, MainVideoSource. The listening line says whether the path was accepted; the events show up during the window. | All macros that listen to these paths | The event paths in the macro whose listener never fired |
 | Q96 to Q99 | (`active` only) Does the probe panel save, and are `PageOpened` and `PageClosed` fired when you open and close it? | `macros/shared/panel.js`, `macros/settings-pro/*` | The panel XML version and the page events handling |
@@ -119,7 +119,7 @@ their labels.
 
 Every comment in `macros/**/*.js` that starts with `ASSUMPTION` (the macros themselves, not the diagnostics), the question that checks
 it and, where no earlier question did, the question added in section F or G. Ids are those of a run without `active`.
-<!--count-->96 comments: 55 are covered by an earlier question (A to E), 12 by a question added in section F, 21 by a question added in section G, 8 can only be checked with a device test<!--/count-->. A row that names a question and a device test needs both: the question gives the shape, the device test the
+<!--count-->99 comments: 57 are covered by an earlier question (A to E), 12 by a question added in section F, 21 by a question added in section G, 9 can only be checked with a device test<!--/count-->. A row that names a question and a device test needs both: the question gives the shape, the device test the
 behaviour. The kind of a row is taken from its Q-id column (a row with a G question counts as G, else with an F question as F). A question
 answers the assumption when the logged shape or value matches; events (Q78 to Q95 and the listeners of section G) only show up when you
 trigger them in the event window (checklist below). Two comments name a part that no read can answer (the `Dial` answer in `join.js`,
@@ -138,58 +138,59 @@ numbers and the count sentence. Rows are matched to markers by file and order, s
 | Conference Presentation LocalInstance is an empty list when nothing is shared | `macros/scheduler/idle.js:16` | Q98 |
 | The status may be missing without a local presentation | `macros/scheduler/idle.js:51` | Q98 |
 | RoomAnalytics PeoplePresence is `Yes` with somebody in the room, only with presence detection on | `macros/scheduler/idle.js:67` | Q63, Q64 |
-| Status Call list shape, CallDisconnect fields, the answer of Dial has the CallId | `macros/shared/join.js:45` | Q109 (F, new), Q92; the CallId of the Dial answer: device test |
+| Status Call list shape, CallDisconnect fields, the answer of Dial has the CallId | `macros/shared/join.js:47` | Q109 (F, new), Q92; the CallId of the Dial answer: device test |
 | Bookings List answers { Booking: [{ Id, Title, Time }] } with ISO 8601 times | `macros/shared/bookings.js:12` | Q61, Q23 |
-| Bookings List accepts Days | `macros/shared/bookings.js:74` | Q61 |
-| The events Bookings Updated, Start and End exist | `macros/shared/bookings.js:128` | Q110 (F, new); Q27, Q91 |
+| Bookings List accepts Days | `macros/shared/bookings.js:80` | Q61 |
+| The events Bookings Updated, Start and End exist | `macros/shared/bookings.js:134` | Q110 (F, new); Q27, Q91 |
 | SystemUnit Uptime is the number of seconds since the start | `macros/scheduler/reboot.js:27` | Q67 |
 | SystemUnit Boot takes Action: Restart | `macros/scheduler/reboot.js:143` | Q108 (F, new, documentation only) |
-| CallHistory Get { Limit: 1 } answers { Entry: [{ CallHistoryId, CallbackNumber }] }, latest first | `macros/shared/callHistory.js:13` | Q111 (F, new, shape only); Q101 |
-| xapi.doc resolves a ValueSpace with type Literal or Integer, rejects for a missing path | `macros/shared/capabilities.js:8` | Q01 to Q06, Q28 to Q31 |
-| RoomAnalytics PeoplePresence is `Yes` or `No` | `macros/room-reset/triggers.js:63` | Q63, Q64 |
+| CallHistory Get { Limit: 1 } answers { Entry: [{ CallHistoryId, CallbackNumber }] }, latest first | `macros/shared/callHistory.js:15` | Q111 (F, new, shape only); Q101 |
+| xapi.doc resolves a ValueSpace with type Literal or Integer, rejects for a missing path | `macros/shared/capabilities.js:10` | Q01 to Q06, Q28 to Q31 |
+| RoomAnalytics PeoplePresence is `Yes` or `No` | `macros/room-reset/triggers.js:71` | Q63, Q64 |
 | HttpClient takes a Timeout in seconds (1..30) | `macros/shared/http.js:71` | Q10 |
-| A change of `Configuration HttpClient Mode` fires the config listener with the new value | `macros/shared/delivery.js:242` | Q73; device test |
-| NumberOfInProgressCalls counts calls that are dialling or ringing | `macros/room-reset/reset.js:12` | Q96, Q97 |
+| A change of `Configuration HttpClient Mode` fires the config listener with the new value | `macros/shared/delivery.js:240` | Q73; device test |
+| NumberOfInProgressCalls counts calls that are dialling or ringing | `macros/room-reset/reset.js:14` | Q96, Q97 |
 | LocalInstance is an empty list when nothing is shared | `macros/room-reset/actions.js:10` | Q98 |
-| Presentation Stop without arguments stops every local presentation | `macros/room-reset/actions.js:21` | Q99 |
-| UserInterface WebView Clear exists and needs no argument | `macros/room-reset/actions.js:58` | Q100 |
-| CallHistory DeleteAll needs no argument | `macros/room-reset/actions.js:63` | Q103 |
-| Prompt Response has { FeedbackId, OptionId } | `macros/room-reset/button.js:48` | Q86 (and Q12 for the Prompt Display parameters) |
-| Event Camera PresetListUpdated exists | `macros/camera-control/live.js:173` | Q24, Q89 |
+| RoomAnalytics PeoplePresence is `Yes` while somebody is in the room | `macros/room-reset/actions.js:13` | Q63, Q64 |
+| Presentation Stop without arguments stops every local presentation | `macros/room-reset/actions.js:32` | Q99 |
+| UserInterface WebView Clear exists and needs no argument | `macros/room-reset/actions.js:71` | Q100 |
+| CallHistory DeleteAll needs no argument | `macros/room-reset/actions.js:76` | Q103 |
+| Prompt Response has { FeedbackId, OptionId } | `macros/room-reset/button.js:49` | Q86 (and Q12 for the Prompt Display parameters) |
+| Event CameraPresetListUpdated exists | `macros/camera-control/live.js:173` | Q24, Q89 |
 | xapi.doc of SetMainVideoSource lists the layouts in a Literal value space | `macros/camera-control/commands.js:20` | Q14 |
 | A Text widget shows about 200 characters | `macros/quick-help/constants.js:25` | device test |
 | UserInterface WebView Display exists and WebEngine Mode is not Off | `macros/quick-help/main.js:41` | Q112, Q116 (F, new) |
 | Macros Macro Get answers { Macro: [{ Name, Active }] } with Active `True` or `False` | `macros/quick-help/scan.js:7` | Q75 |
 | UserInterface Extensions List lists the panels of all macros, hidden ones included | `macros/quick-help/scan.js:19` | Q77 |
 | Video Output Connector n Connected is `True` or `False` | `macros/join-zoom/dial.js:34` | Q117 (F, new) |
-| A call ended before it connected reports CauseType `LocalDisconnect` | `macros/join-zoom/dial.js:117` | Q92 (end a call before it connects during the event window) |
-| PageOpened and PageClosed have { PageId }; a panel is not saved while one of its pages is open | `macros/join-zoom/ui.js:132` | Q78, Q79 (the save while a page is open: device test) |
+| A call ended before it connected reports CauseType `LocalDisconnect` | `macros/join-zoom/dial.js:119` | Q92 (end a call before it connects during the event window) |
+| PageOpened and PageClosed have { PageId }; a panel is not saved while one of its pages is open | `macros/join-zoom/ui.js:133` | Q78, Q79 (the save while a page is open: device test) |
 | Audio Sound Play { Sound: Binding } | `macros/join-zoom/prompts.js:15` | Q104 |
-| Audio Sound Play KeyTone exists; Status Audio Volume is a number or text; Audio Volume Set takes Level 0 to 100 | `macros/join-zoom/tools.js:85` | Q104; Q113, Q119 (F, new) |
-| TextInput Response has { FeedbackId, Text }, Clear has { FeedbackId }, Prompt Response has { FeedbackId, OptionId } | `macros/join-zoom/main.js:188` | Q84, Q85, Q86 |
-| A call ended before it connected reports CauseType `LocalDisconnect` | `macros/sip-join/flow.js:127` | Q92 |
+| Audio Sound Play KeyTone exists; Status Audio Volume is a number or text; Audio Volume Set takes Level 0 to 100 | `macros/join-zoom/tools.js:88` | Q104; Q113, Q119 (F, new) |
+| TextInput Response has { FeedbackId, Text }, Clear has { FeedbackId }, Prompt Response has { FeedbackId, OptionId } | `macros/join-zoom/main.js:190` | Q84, Q85, Q86 |
+| A call ended before it connected reports CauseType `LocalDisconnect` | `macros/sip-join/flow.js:129` | Q92 |
 | The name of a sound for Audio Sound Play | `macros/meeting-end-warning/constants.js:22` | Q104 |
-| Prompt Response, TextInput Response, Prompt Cleared and TextInput Clear fields | `macros/sip-join/button.js:53` | Q84 to Q87 |
-| A row of a panel page holds at most 4 columns (a row with one size-4 button is valid) | `macros/sip-join/button.js:18` | device test (SIP_Join README, device test 21) |
-| The buttons of a panel page send Widget Action with Type `clicked`, and the prompt of the flow is shown over the open page | `macros/sip-join/button.js:47` | Q83 (Widget Action, event window); the prompt over the open page: device test (SIP_Join README, device test 22) |
+| Prompt Response, TextInput Response, Prompt Cleared and TextInput Clear fields | `macros/sip-join/button.js:54` | Q84 to Q87 |
+| A row of a panel page holds at most 4 columns (a row with one size-4 button is valid) | `macros/sip-join/button.js:19` | device test (SIP_Join README, device test 21) |
+| The buttons of a panel page send Widget Action with Type `clicked`, and the prompt of the flow is shown over the open page | `macros/sip-join/button.js:48` | Q83 (Widget Action, event window); the prompt over the open page: device test (SIP_Join README, device test 22) |
 | Audio Sound Play takes Sound `Alert` | `macros/meeting-end-warning/display.js:16` | Q104 |
-| Conference DoNotDisturb Activate while it is active starts its Timeout again (privacy renews it every 23 hours) | `macros/soft-mute/privacy.js:15` | device test (Soft_Mute README, device test 45) |
+| Conference DoNotDisturb Activate while it is active starts its Timeout again (privacy renews it every 23 hours) | `macros/soft-mute/privacy.js:16` | device test (Soft_Mute README, device test 45) |
 | Status Audio Input Connectors Microphone is a list of { id, ... } | `macros/soft-mute/guard.js:107` | Q128 (G, new) |
 | Audio VuMeter Start while a meter of the same connector runs is accepted | `macros/soft-mute/guard.js:274` | Q120 (G, new, documentation only); the repeated Start itself: device test (Soft_Mute README, device test 40) |
-| After Audio VuMeter Start, Event Audio Input Connectors Microphone delivers { id, VuMeter } (or LevelA / LevelMicrophone), a number 0 to 70, one event per interval | `macros/soft-mute/guard.js:316` | Q122, Q140 (G, new; the level events show up only while a meter runs); the values: device test (Soft_Mute README, device test 33) |
-| Prompt Response has { FeedbackId, OptionId } | `macros/soft-mute/guard.js:364` | Q86, Q87 (answer a prompt of any macro in the event window); the Mute_Guard prompt itself: device test (Soft_Mute README, device test 29) |
-| NumberOfActiveCalls counts connected calls only, so it rises when a call connects | `macros/soft-mute/guard.js:400` | Q131, Q132 (G, new; start a call in the event window); Q96 (the value now) |
-| Macros Macro Get without arguments answers { Macro: [{ Name }] } for all macros | `macros/soft-mute/guard.js:410` | Q75 |
-| Prompt Response has { FeedbackId, OptionId } (the option number) | `macros/meeting-end-warning/display.js:45` | Q86 |
+| After Audio VuMeter Start, Event Audio Input Connectors Microphone delivers { id, VuMeter } (or LevelA / LevelMicrophone), a number 0 to 70, one event per interval | `macros/soft-mute/guard.js:317` | Q122, Q140 (G, new; the level events show up only while a meter runs); the values: device test (Soft_Mute README, device test 33) |
+| Prompt Response has { FeedbackId, OptionId } | `macros/soft-mute/guard.js:365` | Q86, Q87 (answer a prompt of any macro in the event window); the Mute_Guard prompt itself: device test (Soft_Mute README, device test 29) |
+| NumberOfActiveCalls counts connected calls only, so it rises when a call connects | `macros/soft-mute/guard.js:401` | Q131, Q132 (G, new; start a call in the event window); Q96 (the value now) |
+| Macros Macro Get without arguments answers { Macro: [{ Name }] } for all macros | `macros/soft-mute/guard.js:411` | Q75 |
+| Prompt Response has { FeedbackId, OptionId } (the option number) | `macros/meeting-end-warning/display.js:46` | Q86 |
 | LocalInstance is an empty list when nothing is shared | `macros/meeting-end-warning/conditions.js:16` | Q98 |
 | RoomAnalytics PeoplePresence is `Yes` or `No`, only filled with presence detection on | `macros/meeting-end-warning/conditions.js:22` | Q63, Q64 |
 | Macros Macro Get answers { Macro: [{ Name, Active }] } | `macros/shared/macros.js:54` | Q75 |
 | Macros Runtime Status answers a text or an object with Status or State | `macros/macro-manager/device.js:27` | Q105 |
 | Status Call lists { id, Direction, Status, RemoteNumber, CallbackNumber }; RemoteNumber or CallbackNumber holds the dialled address; calls of a native meeting app may not be listed | `macros/call-guard/guard.js:20` | Q109 (F, new; the error text without a call), Q133 (G, new; the fields of the status changes during a call); calls of native meeting apps: device test (Call_Guard README) |
 | Call Reject { CallId } rejects a ringing incoming call, Call Disconnect { CallId } ends any call | `macros/call-guard/guard.js:76` | Q123, Q124 (G, new, documentation only); the effect: device test (Call_Guard README, device test 8) |
-| Event OutgoingCallIndication has { CallId } | `macros/call-guard/guard.js:310` | Q125, Q138 (G, new; place a call in the event window) |
-| Panel Update takes Name and changes the label of a button | `macros/call-guard/bypass.js:45` | Q07; Q97, Q98 of a run with `active` |
-| Prompt Response has { FeedbackId, OptionId } (the option number) | `macros/call-guard/bypass.js:145` | Q86, Q87 (and Q12 for the Prompt Display parameters) |
+| Event OutgoingCallIndication has { CallId } | `macros/call-guard/guard.js:325` | Q125, Q138 (G, new; place a call in the event window) |
+| Panel Update takes Name and changes the label of a button | `macros/call-guard/bypass.js:46` | Q07; Q97, Q98 of a run with `active` |
+| Prompt Response has { FeedbackId, OptionId } (the option number) | `macros/call-guard/bypass.js:148` | Q86, Q87 (and Q12 for the Prompt Display parameters) |
 | Macros Macro Activate and Deactivate take { Name } | `macros/macro-manager/device.js:48` | Q114, Q115 (F, new, documentation only) |
 | All macros together may use about 2 MB | `macros/macro-manager/config.js:19` | device test (Q76 logs the total characters, the limit itself is not readable) |
 | All macros together may use about 2 MB (the same limit as Macro_Manager, for the storage alert, `storage.limitKb`) | `macros/health-monitor/config.js:72` | device test (Q76 logs the total characters, the limit itself is not readable) |
@@ -204,12 +205,12 @@ numbers and the count sentence. Rows are matched to markers by file and order, s
 | Video Input Connector n Connected is `True` or `False` | `macros/health-monitor/inputs.js:7` | Q118 (F, new) |
 | SystemUnit Uptime is the number of seconds since the start | `macros/health-monitor/reboot.js:12` | Q67 |
 | A status list without entries (Diagnostics Message, Peripherals ConnectedDevice) answers "No match on address expression" instead of an empty list | `macros/health-monitor/watch.js:13` | device test (clear the messages or disconnect every peripheral and read the status; Q28 to Q31 show the text of the error) |
-| Prompt Response, TextInput Response, Prompt Cleared and TextInput Clear fields | `macros/help-button/button.js:27` | Q84 to Q87 |
+| Prompt Response, TextInput Response, Prompt Cleared and TextInput Clear fields | `macros/help-button/button.js:28` | Q84 to Q87 |
 | Status Call is a list of { id, Status } (an error "No match on address expression" without a call), Status `Connected` / `OnHold` once up, ended calls come as { id, ghost: 'True' } | `macros/call-feedback/calls.js:10` | Q109 (F, new; the error text without a call), Q133 (G, new; `ghost` entries) |
 | CallIds are not reused within an uptime of the device | `macros/call-feedback/calls.js:14` | device test (Call_Feedback README, device tests 2 and 11) |
 | Event CallDisconnect has { CallId, Duration } with Duration in seconds | `macros/call-feedback/calls.js:18` | Q126, Q139 (G, new; end a call in the event window) |
-| Status Standby State is `Off`, `Halfwake` or `Standby` (only `Off` allows a question) | `macros/call-feedback/ask.js:130` | Q106 (F, new); Q93 (events) |
-| Prompt Response has { FeedbackId, OptionId } and Prompt Cleared has { FeedbackId } on dismissal or when the Duration is over | `macros/call-feedback/main.js:54` | Q86, Q87 (answer a prompt and let one run out in the event window) |
+| Status Standby State is `Off`, `Halfwake` or `Standby` (only `Off` allows a question) | `macros/call-feedback/ask.js:134` | Q106 (F, new); Q93 (events) |
+| Prompt Response has { FeedbackId, OptionId } and Prompt Cleared has { FeedbackId } on dismissal or when the Duration is over | `macros/call-feedback/main.js:49` | Q86, Q87 (answer a prompt and let one run out in the event window) |
 | Diagnostics Message is a list of { Description, Level, Type } | `macros/help-button/context.js:8` | Q66 |
 | RoomAnalytics PeoplePresence is `Yes` or `No` | `macros/room-usage/sensors.js:8` | Q63, Q64 |
 | RoomAnalytics PeopleCount Current is a number as text, -1 or empty when unknown | `macros/room-usage/sensors.js:18` | Q63 |
@@ -218,23 +219,27 @@ numbers and the count sentence. Rows are matched to markers by file and order, s
 | The statuses of presence, people count and active calls report changes as status events | `macros/room-usage/sensors.js:77` | Q131, Q134, Q135 (G, new; walk in and out of the room during the event window) |
 | Presentation Start takes ConnectorId and SendingMode `LocalRemote` (local and remote) or `LocalOnly` | `macros/room-control/commands.js:37` | Q127 (G, new, documentation only) |
 | LocalInstance is an empty list when nothing is shared, and an event of it is about one instance (the list is read again) | `macros/room-control/live.js:20` | Q98, Q137 (G, new; share and stop sharing in the event window) |
-| Without a local presentation Status Conference Presentation LocalInstance may be missing ("No match on address expression"), which counts as nothing shared | `macros/room-control/live.js:26` | Q98 (shows the answer) |
+| Without a local presentation Status Conference Presentation LocalInstance may be missing ("No match on address expression"), which counts as nothing shared | `macros/room-control/live.js:28` | Q98 (shows the answer) |
 | A setting documented without the camera index (`Cameras Camera <setting> Level` on a Desk Pro) is also the path to get and set | `macros/image-tuning/settings.js:44` | Q38 (the configuration tree), Q39 to Q44 (the doc with and without the index); the get and set on that path: device test (Image_Tuning README, device test 13) |
 | A level is named `<setting> DefaultLevel` (Room series: Brightness), `<setting> Level` or `<setting>`; Backlight DefaultMode is a Literal with On and Off | `macros/image-tuning/settings.js:45` | Q141 (G, new; the doc of `DefaultLevel` and `DefaultMode`), Q38 (the configuration tree), Q39 to Q44 (the doc of `Level`, `Mode` and the bare name); Backlight compensation itself: device test (Image_Tuning README, device test 6) |
 | A Mode with Auto and Manual next to a Level (or DefaultLevel) decides whether the Level has an effect | `macros/image-tuning/settings.js:100` | Q39 to Q43 (the doc of `<setting> Mode`), Q141 (G, new; `DefaultLevel`); the effect on the Level: device test (Image_Tuning README, device test 5) |
-| A press of a Spinner sends Widget Action Type `clicked` with Value `increment` or `decrement` | `macros/image-tuning/ui.js:227` | device test (Image_Tuning README, device tests 3 and 15; Q83 shows the Widget Action events of other widgets in the event window) |
+| A press of a Spinner sends Widget Action Type `clicked` with Value `increment` or `decrement` | `macros/image-tuning/ui.js:248` | device test (Image_Tuning README, device tests 3 and 15; Q83 shows the Widget Action events of other widgets in the event window) |
 | A connector setting exists for exactly the n whose path xapi.doc documents, and each setting has its own range of n (Room 55: Microphone 2..3 Level, 1..3 Mode) | `macros/audio-tuning/discovery.js:37` | Q142 (G, new; the doc for n = 1 to 3) |
 | Status Audio Microphones NoiseRemoval is On or Off; the commands NoiseRemoval Activate / Deactivate switch it while the NoiseRemoval Mode is not Disabled | `macros/audio-tuning/discovery.js:56` | Q142 (G, new; the doc of the status); the commands and their effect: device test (Audio_Tuning README, device test 5) |
-| The answer of Audio Equalizer List is not documented, so the bands are not read from the device | `macros/audio-tuning/discovery.js:70` | Q143 (G, new; the shape of the answer) |
-| Audio Equalizer Update takes Frequency, Gain and Q as texts and Enabled as `True` / `False` | `macros/audio-tuning/discovery.js:71` | Q143 (G, new; only the list); the update itself: device test (Audio_Tuning README, device test 9) |
-| Music mode only works in a call; outside a call (NumberOfActiveCalls 0) switching it on writes nothing (off always sends Stop) | `macros/audio-tuning/ui.js:197` | Q142 (G, new; the doc of the status), Q96 (NumberOfActiveCalls); Start outside a call: device test (Audio_Tuning README, device test 6) |
+| The answer of Audio Equalizer List is not documented, so the bands are not read from the device | `macros/audio-tuning/discovery.js:109` | Q143 (G, new; the shape of the answer) |
+| Audio Equalizer Update takes Frequency, Gain and Q as texts and Enabled as `True` / `False` | `macros/audio-tuning/discovery.js:110` | Q143 (G, new; only the list); the update itself: device test (Audio_Tuning README, device test 9) |
+| Music mode only works in a call; outside a call (NumberOfActiveCalls 0) switching it on writes nothing (off always sends Stop) | `macros/audio-tuning/ui.js:198` | Q142 (G, new; the doc of the status), Q96 (NumberOfActiveCalls); Start outside a call: device test (Audio_Tuning README, device test 6) |
+| Order sorts the buttons of one location, the smallest first, also across macros | `macros/shared/panelOrder.js:3` | device test |
+| UserInterface Extensions List gives Order, Location, Icon, Color and Name of a panel | `macros/usb-mode/ui.js:60` | Q75 to Q77 (names, locations); device test |
 
 ## Device checklist for the event window
 
-Do these after `[probe] Done` and before `[probe] Events end` (30 minutes by default):
+Do these after `[probe] Done` and before `[probe] Events end` (30 minutes by default). A step about a macro that is not
+installed yet is left out; in a first session on an empty device only the probe's own panel (`active: true`) is there, so
+run the probe again when the macros are installed:
 
-1. Open and close the panel of every other macro on the touch panel (Soft_Mute, Language_Selector, Room_Control,
-   Camera_Control, Settings_Pro). With `active: true`, open and close the `Probe` panel as well (PageOpened / PageClosed).
+1. Open and close the panel of every installed macro that has one (Language_Selector, Room_Control, Camera_Control,
+   Settings_Pro, ...). With `active: true`, open and close the `Probe` panel as well (PageOpened / PageClosed).
 2. Press a few buttons and change a slider: Widget Action and Panel Clicked events.
 3. In Settings_Pro, trigger one PIN prompt and answer it with a throwaway value, not a real PIN.
    Never log a real PIN, even though the probe logs only its length. Answer the probe's text input (`active` only) with a few

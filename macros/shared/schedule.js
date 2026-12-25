@@ -6,6 +6,7 @@ const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 const WEEKDAYS = [1, 2, 3, 4, 5];
 //A clock that went back by more than this is noticed after a sleep
 const CLOCK_BACK_MS = 60000;
+const DAY_MS = 86400000;
 
 //'07:30' -> { hours: 7, minutes: 30 }, null for anything else
 export function parseTime(text) {
@@ -79,6 +80,10 @@ export function createScheduler({ log = createLogger('Scheduler'), maxSleepMs = 
     let lastRun = -Infinity;   // the target time that was handled last; a target never runs twice
     //The first occurrence after from that has not run yet
     const plan = (from) => {
+      //More than a day ahead of now: that run was in a wrong future, before the clock was corrected
+      if (lastRun - from.getTime() > DAY_MS) {
+        lastRun = -Infinity;
+      }
       let next = nextOccurrence(from, time, days);
       while (next && next.getTime() <= lastRun) {
         next = nextOccurrence(next, time, days);
@@ -102,7 +107,8 @@ export function createScheduler({ log = createLogger('Scheduler'), maxSleepMs = 
 
     const arm = () => {
       const remaining = target.getTime() - Date.now();
-      const sleep = Math.max(1, Math.min(remaining, maxSleepMs));
+      //Half the grace period at most: a clock that is corrected meanwhile (after a boot) is noticed before the run counts as missed
+      const sleep = Math.max(1, Math.min(remaining, maxSleepMs, graceMs / 2));
       expected = Math.max(0, remaining - sleep);
       timer = setTimeout(check, sleep);
     };

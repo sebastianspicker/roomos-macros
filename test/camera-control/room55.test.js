@@ -31,7 +31,7 @@ test('Room 55 with composite enabled still has no selector and no composite', as
 test('the German device language names the panel Kamera', async () => {
   const { mock } = await boot({ config: { 'UserInterface Language': 'German' } });
   assert.match(xmlOf(mock), /<Name>Kamera<\/Name>/);
-  assert.match(xmlOf(mock), /<Name>Steuern<\/Name>/);
+  assert.match(xmlOf(mock), /<Name>Manuell<\/Name>/);
 });
 
 test('the D-pad ramps camera 1 with the speed and a release stops it', async () => {
@@ -91,7 +91,6 @@ test('a release without a press sends nothing, an unknown D-pad value is ignored
   await advance(run, 60000);
   assert.deepEqual(ramps(run.mock), []);
   assert.deepEqual(resets(run.mock), []);
-  assert.equal(run.mock.commandsOf('camera ramp').length, 0, 'no command was sent');
   assert.equal(run.mock.commandsOf('camera positionreset').length, 0);
 });
 

@@ -48,6 +48,7 @@ not counted.
 | `samples`, `observedMinutes` | | The number of samples and the minutes they stand for (less than the interval after a restart or a downtime) |
 | `occupiedMinutes`, `occupiedSamples` | `Status RoomAnalytics PeoplePresence`, `PeopleCount Current`, `SystemUnit State NumberOfActiveCalls` | Minutes with a person present (presence `Yes`, a people count above 0, or a call), and the samples that knew. A sample counts as empty only when presence or the people count is known and says empty. A call can only prove that somebody is there, so a device with calls only has no `occupiedMinutes` for samples without a call. Only the sources whose `metrics` option is on count |
 | `peopleMax`, `peopleAvg`, `peopleSamples` | `Status RoomAnalytics PeopleCount Current` | The most people seen (also between two samples), the average (1 decimal) and the samples that knew |
+| `peopleBelow` | same | Instead of the three above when at least one but fewer than `metrics.minPeople` people were seen |
 | `noiseAvg`, `noiseMax`, `noiseSamples` | `Status RoomAnalytics AmbientNoise Level A` | Ambient noise in dBA (1 decimal) |
 | `inCallMinutes`, `inCallSamples` | `Status SystemUnit State NumberOfActiveCalls` | Minutes with a call |
 | `bookedMinutes`, `bookedSamples` | `Bookings List` | Minutes inside a booking |
@@ -79,7 +80,8 @@ as it is (with `to` = the end of what it observed). Otherwise it is dropped with
 went back, a new interval starts and the old one is not sent.
 
 Undelivered messages stay in the outbox (`Room_Usage_Storage`), and the macro sends them again later: after 5, 15 and
-then every 60 minutes. A message older than 24 hours is dropped. The outbox keeps at most 20 messages. A message is
+then every 60 minutes. A message older than 24 hours is dropped. The outbox keeps at most 20 messages. Each target has its
+own queue, so one that is down does not hold up the others. A message is
 queued before the state is stored. A crash in between can therefore repeat a message but never loses one, so
 deduplicate on `intervalId`.
 
@@ -129,6 +131,7 @@ The macro creates its storage macro `Room_Usage_Storage` itself. It has no panel
 | `intervalMinutes` | `15` | 5, 10, 12, 15, 20, 30 or 60 (a divisor of 60, so the intervals stay on the clock across a daylight saving change) |
 | `metrics.presence` | `true` | Presence counts for `occupiedMinutes` |
 | `metrics.peopleCount` | `true` | `peopleMax`, `peopleAvg` (and the people count counts for `occupiedMinutes`) |
+| `metrics.minPeople` | `0` | 0 to 10. A count of one or two can point to a single person. With `3`, an interval with at most two people says `peopleBelow: 3` instead of the figures. An empty room is still reported as 0 |
 | `metrics.ambientNoise` | `true` | `noiseAvg`, `noiseMax` |
 | `metrics.inCall` | `true` | `inCallMinutes` (and a call counts for `occupiedMinutes`) |
 | `metrics.booked` | `true` | `bookedMinutes` |

@@ -5,6 +5,7 @@ import { listen } from '../shared/listen.js';
 import { config } from './config.js';
 import { PANEL_JOIN, PAGE_JOIN, PAGE_PERSONAL, OWN_PAGES, W, ROLE_PARTICIPANT, ROLE_HOST } from './constants.js';
 import { maskSecret } from './rules.js';
+import { PANEL_ORDER } from '../shared/panelOrder.js';
 
 export function createUi({ kit, widgets, storage, i18n, log, form, personal }) {
   const t = i18n.t;
@@ -50,7 +51,7 @@ export function createUi({ kit, widgets, storage, i18n, log, form, personal }) {
             kit.row({ name: t('rowPersonalStart'), widgets: [kit.button({ id: W.personalStart, text: t('personalStart'), size: 4 })] }),
             kit.row({
               name: t('rowPersonalStatus'),
-              widgets: [kit.text({ id: W.personalInfo, text: t('personalInfo', personal.info()), size: 4, fontSize: 'small', align: 'center' })]
+              widgets: [kit.text({ id: W.personalInfo, text: t('personalInfo', personal.emptyInfo()), size: 4, fontSize: 'small', align: 'center' })]
             }),
             kit.row({
               name: t('rowPersonalUpdate'),
@@ -63,7 +64,7 @@ export function createUi({ kit, widgets, storage, i18n, log, form, personal }) {
         }));
       }
     }
-    return kit.panel({ id: PANEL_JOIN, name: t('panelName'), location: config.location, icon: config.icon, pages });
+    return kit.panel({ id: PANEL_JOIN, name: t('panelName'), location: config.location, icon: config.icon, order: PANEL_ORDER.JOIN_ZOOM, pages });
   }
 
   //*****[Sync]***************************/

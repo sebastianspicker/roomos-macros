@@ -44,6 +44,12 @@ export function currentBooking(bookings, now) {
   return found;
 }
 
+//The booking that holds the room after current: the one that starts first and ends later than current (it may overlap with it). A longer
+//booking that began before current is no next one: it is running already
+export function followingBooking(bookings, current) {
+  return nextBooking(bookings.filter((booking) => booking !== current && booking.end > current.end), current.start);
+}
+
 //The booking that starts first at or after from
 export function nextBooking(bookings, from) {
   let found;
@@ -59,7 +65,7 @@ export function nextBooking(bookings, from) {
 //regular look (at most pollMs later), what was set before stays. The no-calendar line is logged once per outage: a successful look
 //ends the outage, so a later one is logged again.
 //onChange({ bookings, current, next, now }) runs after every successful look (the booking that contains now, and the one that
-//starts at or after its end, or after now when none is current); an error of onChange is logged.
+//holds the room after it, see followingBooking(), or that starts after now when none is current); an error of onChange is logged.
 //days: how many days of bookings to ask for; maxSleepMs: the longest a timer sleeps; pollMs: the look that does not depend on events
 export function createBookings({
   log, onChange, days = 1, maxSleepMs = HOUR_MS, pollMs = POLL_MS, timeoutMs = COMMAND_TIMEOUT_MS,
@@ -110,7 +116,7 @@ export function createBookings({
     noted = false;
     const now = Date.now();
     const current = currentBooking(bookings, now);
-    const next = nextBooking(bookings, current !== undefined ? current.end : now);
+    const next = current !== undefined ? followingBooking(bookings, current) : nextBooking(bookings, now);
     const wake = current !== undefined ? current.end : (next !== undefined ? next.start : undefined);
     wakeTimer = sleep(mine, wake === undefined ? maxSleepMs : wake - now);
     pollTimer = sleep(mine, pollMs);

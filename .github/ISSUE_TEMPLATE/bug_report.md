@@ -10,7 +10,8 @@ What did you do, what happened, and what did you expect instead? When did it hap
 ## Device and macro
 - Device model (for example Room 55):
 - RoomOS version:
-- Macro and version (second line of the macro in the Macro Editor, for example `Join_Zoom 1-0-3`):
+- Macro and version (second line of the macro in the Macro Editor, for example `Join_Zoom 1-1-0`;
+  USB_Mode_Version_2 has it in the `Version:` line of its header):
 
 ## Steps to reproduce
 1.

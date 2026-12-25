@@ -2,7 +2,7 @@
 export const texts = {
   en: {
     ratingTitle: 'How was the call?',
-    ratingText: 'Please rate the audio and video quality. Your answer is sent without your name or any call details.',
+    ratingText: 'Please rate the audio and video quality. Your answer is sent with the room, the time and the length of the call, without names or numbers.',
     rating1: '1 – very poor',
     rating2: '2 – poor',
     rating3: '3 – okay',
@@ -21,7 +21,7 @@ export const texts = {
   },
   de: {
     ratingTitle: 'Wie war der Anruf?',
-    ratingText: 'Bitte bewerten Sie die Audio- und Videoqualität. Ihre Antwort wird ohne Ihren Namen und ohne Anrufdetails gesendet.',
+    ratingText: 'Bitte bewerten Sie die Audio- und Videoqualität. Gesendet werden auch Raum, Uhrzeit und Dauer des Anrufs, aber keine Namen oder Nummern.',
     rating1: '1 – sehr schlecht',
     rating2: '2 – schlecht',
     rating3: '3 – mittelmäßig',

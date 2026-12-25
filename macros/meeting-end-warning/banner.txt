@@ -1,5 +1,5 @@
 /********************************************************
-Meeting_End_Warning 1-0-2
+Meeting_End_Warning 1-1-0
 
 Warns the people in a Cisco RoomOS room before the current booking ends: an alert on the screen ("This meeting ends in 5
 minutes (at 14:00).") at the configured times, optionally with a sound and a note that the room is booked again right after.
@@ -8,6 +8,10 @@ when the room is in use (a call, a presentation or people present), as configure
 English and German texts.
 
 Changelog
+1-1-0  The file holds no comments any more outside this header and the settings (smaller); A device that does not
+       answer the language read no longer stops the start; The warning also mentions a next booking that overlaps; The
+       question at the end offers "Keep call" first; A longer booking that runs already is not announced as the next
+       one
 1-0-2  The configuration check and the alert use the shared helpers (no change in behaviour)
 1-0-1  A failing async handler of the bookings is logged;
        a configuration block that lacks a setting no longer stops the macro (the default is used)

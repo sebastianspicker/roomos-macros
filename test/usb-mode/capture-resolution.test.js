@@ -1,7 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cleanup, until, quiesce, click, usbState, bootEnabled, replaceIn, editAll, configSets, savedDefaults, assertNoUnexpectedLogs,
+  boot, settle, cleanup, until, quiesce, click, usbState, bootEnabled, replaceIn, editAll, configSets, savedDefaults, assertNoUnexpectedLogs,
   bootProfile,
   ENABLE, DISABLE
 } from './harness.js';
@@ -123,4 +123,15 @@ test('captureOutputResolution that is invalid is ignored with a warning', T, asy
     assert.equal(savedDefaults(mock).outputResolution_capture, undefined, `${value} not saved`);
     assert.equal(mock.getConfig(resolution(2)), '3840_2160_30');
   }
+});
+
+test('captureOutputResolution taken out of the configuration during USB mode: the resolution is still restored', T, async () => {
+  const first = await bootEnabled({ config: { [resolution(2)]: '3840_2160_30' }, edit: withResolution('1920_1080_60') });
+  const config = Object.fromEntries([resolution(2), 'Video Monitors', 'Audio Output Line 1 Mode', 'Audio Output Line 1 OutputType', 'Audio Output HDMI 2 Mode', 'UserInterface Features HideAll'].map((path) => [path, first.getConfig(path)]));
+  const mock = await boot({ config, macros: Object.fromEntries(first.macros), status: { 'Conference Presentation LocalInstance': [{ Source: '2' }] } });
+  await settle(mock);
+  click(mock, DISABLE);
+  await until(() => usbState(mock) === false, { message: 'USB mode off' });
+  await quiesce(mock);
+  assert.equal(mock.getConfig(resolution(2)), '3840_2160_30');
 });

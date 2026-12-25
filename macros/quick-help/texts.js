@@ -1,13 +1,13 @@
 //Default texts; single texts can be overridden in config.texts
 export const texts = {
   en: {
-    panelName: 'Room guide',
-    openGuide: 'Open guide',
-    closeGuide: 'Close guide'
+    panelName: 'Instructions',
+    openGuide: 'Open web page',
+    closeGuide: 'Close web page'
   },
   de: {
-    panelName: 'Raumhilfe',
-    openGuide: 'Anleitung öffnen',
-    closeGuide: 'Anleitung schließen'
+    panelName: 'Anleitung',
+    openGuide: 'Webseite öffnen',
+    closeGuide: 'Webseite schließen'
   }
 };

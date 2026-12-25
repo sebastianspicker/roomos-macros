@@ -64,6 +64,7 @@ function checkConfig() {
   }
   checkAllowedHosts();
   config.showUiDuringCalls = config.showUiDuringCalls === true;
+  config.restoreUiOnStandby = config.restoreUiOnStandby === true;
   return checkPanelPin(config.pin, log);
 }
 

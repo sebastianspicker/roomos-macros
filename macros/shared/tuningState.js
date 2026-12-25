@@ -9,7 +9,8 @@ import { createWriter } from './configWriter.js';
 //get and set). storage: undefined keeps the baseline for this run only. onChange(id) after a value changed; messages: { standby(id,
 //count), readFailed }. hooks (optional; ops [{ path, value, ahead? }]): pathsOf(setting) [{ path, space, read?, write? }] in read
 //order, levelOps / entryOps(setting, value, valueOf), captureValue(setting, valueOf), resetOps(setting, baselineOf(path)),
-//remembered(id, path) (a baseline value instead of the current one), beforeBaseline(), onHandChange(id, setting), onReset(id, count)
+//remembered(id, path) (a baseline value instead of the current one), skipBaseline(path) (true: its value says nothing now, no baseline is
+//taken), beforeBaseline(), onHandChange(id, setting), onReset(id, count)
 export function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onChange, onWriteFailed, messages, hooks = {} }) {
   const pathsOf = hooks.pathsOf || ((setting) => [setting]);
   const levelOps = hooks.levelOps || ((setting, value) => [{ path: setting.path, value }]);
@@ -30,13 +31,14 @@ export function createTuningState({ groups, storage, log, timeoutMs, baselineKey
   //true after a baseline read failed (not NOT_FOUND): the baseline of this run holds current values, a reset reads it again first
   let baselineUnsure = false;
 
-  for (const group of groups) {
+  function register(group) {
     for (const setting of group.settings) {
       for (const { path, space, read, write } of pathsOf(setting)) {
         entries.set(path, { space, owner: group.id, read, write });
       }
     }
   }
+  groups.forEach(register);
 
   const valueOf = (path) => values.get(path);
   const groupOf = (id) => groups.find((group) => group.id === id);
@@ -190,7 +192,7 @@ export function createTuningState({ groups, storage, log, timeoutMs, baselineKey
 
   //The value of every path without one in the baseline is kept, also in the storage; a value that is kept already is never replaced,
   //and a path that cannot be read is taken at the next start
-  async function captureBaseline() {
+  async function captureBaseline(list = groups) {
     let stored = {};
     let canStore = Boolean(storage);
     if (storage) {
@@ -207,19 +209,19 @@ export function createTuningState({ groups, storage, log, timeoutMs, baselineKey
         }
       }
     }
-    await mergeBaseline(stored, canStore);
+    await mergeBaseline(stored, canStore, list);
   }
 
-  async function mergeBaseline(stored, canStore) {
+  async function mergeBaseline(stored, canStore, list = groups) {
     let added = 0;
-    const next = { ...stored };
-    for (const group of groups) {
+    const next = { ...baseline, ...stored };
+    for (const group of list) {
       //The baseline of this run seeds it (after a failed read: the startup values); stored values win
       const kept = isPlainObject(stored[group.id]) ? stored[group.id] : {};
       const own = { ...baseline[group.id], ...kept };
       for (const path of groupPaths(group)) {
         const remembered = call('remembered', group.id, path);
-        if (!hasOwn(own, path) && (remembered !== undefined || values.has(path))) {
+        if (!hasOwn(own, path) && !call('skipBaseline', path) && (remembered !== undefined || values.has(path))) {
           own[path] = remembered !== undefined ? remembered : values.get(path);
         }
         if (hasOwn(own, path) && !hasOwn(kept, path)) {
@@ -314,7 +316,17 @@ export function createTuningState({ groups, storage, log, timeoutMs, baselineKey
     await captureBaseline();
   }
 
-  return { start, readGroup, apply, step, set, applyEntries, capture, reset, onStandby, settingOf, baselineOf, value: valueOf };
+  //A group that appeared after the start (a camera that was connected late). Resolves when its values and its baseline are known
+  //beforeBaseline as in the hooks, for this group only
+  async function addGroup(group, beforeBaseline = () => {}) {
+    register(group);
+    groups.push(group);
+    await readGroup(group.id);
+    await beforeBaseline();
+    await captureBaseline([group]);
+  }
+
+  return { start, addGroup, readGroup, apply, step, set, applyEntries, capture, reset, onStandby, settingOf, baselineOf, value: valueOf };
 }
 
 //*****[User looks]*********************/

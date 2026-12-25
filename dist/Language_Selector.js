@@ -1,5 +1,5 @@
 /********************************************************
-Language_Selector 1-0-3
+Language_Selector 1-1-0
 
 Adds a button to the home screen that lists the languages of the device in their own language and switches the
 UI language (Config UserInterface Language) with one tap. Optional: a confirmation, closing the panel after the
@@ -7,6 +7,10 @@ selection, and a revert to a default language on standby, halfwake, at the end o
 the last selection. English and German texts.
 
 Changelog
+1-1-0  The file holds no comments any more outside this header and the settings (smaller); The log says how to repair
+       a damaged storage macro; A device that does not answer the language read no longer stops the start; the storage
+       is also created when the list of macros failed at the start; a panel is saved again when its hash could not be
+       stored; The button is named in both languages; a fixed place among the buttons
 1-0-3  A due afterMinutes revert is tried again when the language cannot be read
 1-0-2  The panel is saved again when its stored hash cannot be read
 1-0-1  A stored revert deadline is cleared while afterMinutes is 0, so switching it on later does not revert at once;
@@ -45,7 +49,6 @@ Script Dependencies:
 ********************************************************/
 import xapi from 'xapi';
 
-//Configuration that is edited on the device
 //[Language_Selector Configuration Start]************************/
 const config = {
   // The languages offered, in this order. Values are the RoomOS enum values of "UserInterface Language"
@@ -85,16 +88,10 @@ const config = {
 };
 //[Language_Selector Configuration End]************************/
 
-//DO NOT EDIT below this LINE. You do so at your own risk :)
 
-//Tree-shaking would inline unchanged values of the object above, so a value edited on the device would have no effect.
-//Rollup must see config passed to a call that may change it. The object stays extensible (not sealed), so the macro can add
-//a default for a key that an older block lacks
 Object.assign(config, {});
 
-//Generic helpers around the xAPI, shared by the bundled macros: sleep, key paths, safe config access and the transition queue
 
-//*****[Helpers]************************/
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -111,7 +108,8 @@ function hasOwn(obj, key) {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-//The deadline is a chain of short timers rather than one long one, so it also holds when timers fire early
+const GET_TIMEOUT_MS = 15000;
+
 const TIMEOUT_TICK_MS = 500;
 
 function withTimeout(promise, ms, label) {
@@ -138,12 +136,10 @@ function withTimeout(promise, ms, label) {
   });
 }
 
-//'Video Output Connector 2 MonitorRole' -> xapi.Config.Video.Output.Connector[2].MonitorRole
 function configNode(path) {
   return path.split(' ').reduce((node, part) => node[part], xapi.Config);
 }
 
-//Runs one xAPI call; a failure is logged and resolves undefined so the calling sequence carries on
 async function attempt(context, description, task) {
   try {
     return await task();
@@ -154,11 +150,9 @@ async function attempt(context, description, task) {
 }
 
 function getConfig(path, context) {
-  return attempt(context, `Reading "${path}"`, () => configNode(path).get());
+  return attempt(context, `Reading "${path}"`, () => withTimeout(configNode(path).get(), GET_TIMEOUT_MS, `Configuration ${path}`));
 }
 
-//Runs tasks one at a time. A task that hangs (e.g. an xAPI call that never answers) is given up after timeoutMs
-//so the queue moves on; a failure is logged with logDetails added
 function createTransitionQueue({ timeoutMs, logDetails = {} }) {
   let transitionQueue = Promise.resolve();
 
@@ -176,24 +170,20 @@ function createTransitionQueue({ timeoutMs, logDetails = {} }) {
   return { queueTransition, currentTransition };
 }
 
-//A macro's data in its own storage macro ("var memory = {...}", one entry per macro), and a one-time legacy migration
 
 const STORAGE_MAX_LENGTH = 512 * 1024;
 const STORAGE_TIMEOUT_MS = 15000;
 const STORAGE_WRITE_ATTEMPTS = 3;
 const PARSE_ATTEMPTS = 50;
 const KEY_REGEX = /^[A-Za-z0-9_.$-]{1,128}$/;
-//Object property names that would reach the prototype of the storage object; never used as a macro name
 const RESERVED_NAMES = ['__proto__', 'constructor', 'prototype'];
 
-//code 'NOT_FOUND': the key is not stored; 'STORAGE_ERROR': the storage macro could not be read, parsed or written
 function storageError(message, code = 'STORAGE_ERROR') {
   const error = new Error(message);
   error.code = code;
   return error;
 }
 
-//"var memory = {...}" with or without ";" (Join Zoom writes it); the object ends at one of the last '}' (skips a trailing comment)
 function parseStore(content, name) {
   if (content.length > STORAGE_MAX_LENGTH) {
     throw storageError(`${name} is larger than ${STORAGE_MAX_LENGTH} characters`);
@@ -208,19 +198,16 @@ function parseStore(content, name) {
       }
       break;
     } catch {
-      //Not valid JSON up to this '}', the previous one is tried
     }
     end = content.lastIndexOf('}', end - 1);
   }
   throw storageError(`${name} parse error: no JSON object found`);
 }
 
-//The macro in the answer of a Macros Macro Get; RoomOS may resolve with an empty list for a missing macro
 function hasMacro(answer, name) {
   return Boolean(answer) && [].concat(answer.Macro || []).some(macro => macro && macro.Name === name);
 }
 
-//A key of read and write: a short string of safe characters that is not a reserved name; null when it is fine
 function keyProblem(key) {
   if (typeof key !== 'string' || !KEY_REGEX.test(key) || RESERVED_NAMES.includes(key)) {
     return storageError(`Invalid storage key ${JSON.stringify(String(key)).slice(0, 140)}`, 'STORAGE_ERROR');
@@ -228,8 +215,6 @@ function keyProblem(key) {
   return null;
 }
 
-//storageMacro is created from template when missing; localScript: the key of this macro's entry; legacyStorageMacro: only
-//read, for the migration; logValues: false logs only the key and the length of a written value
 function createStorage({ storageMacro, template, localScript, legacyStorageMacro, logValues = true }) {
   if (RESERVED_NAMES.includes(localScript)) {
     throw new Error(`"${localScript}" cannot be used as a storage key`);
@@ -239,17 +224,17 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     return withTimeout(xapi.Command.Macros.Macro.Get(args), STORAGE_TIMEOUT_MS, `Macros Macro Get ${name}`);
   }
 
-  //Missing only when a listing lacks it and a Get by name fails or lacks it too (a failed listing does not count)
+  let listFailed = false;
+
   async function storageMissing(name = storageMacro) {
     const macros = await getStorageMacro(undefined, name).catch(() => undefined);
+    listFailed = !macros;
     if (!macros || hasMacro(macros, name)) {
       return false;
     }
     return getStorageMacro({ Name: name }, name).then(answer => !hasMacro(answer, name), () => true);
   }
 
-  //Creates the storage macro only when it is missing twice, so existing data is never overwritten; it is read with Macros
-  //Macro Get, so no runtime restart is needed. Then the legacy entry is copied once
   async function memoryInit() {
     await ensureStorage();
     if (legacyStorageMacro) {
@@ -270,7 +255,6 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     await sleep(500);
   }
 
-  //A write replaces the whole storage macro: one read or write at a time, so overlapping writes keep each other's keys
   let memQueue = Promise.resolve();
 
   function memEnqueue(task) {
@@ -291,10 +275,34 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     } catch (e) {
       throw storageError(`${name} could not be read: ${e && e.message}`);
     }
-    return parseStore(content, name);
+    try {
+      return parseStore(content, name);
+    } catch (e) {
+      reportBroken(name, e);
+      throw e;
+    }
   }
 
-  //The entry of this macro, undefined when there is none
+  let brokenReported = false;
+  function reportBroken(name, e) {
+    if (name === storageMacro && !brokenReported) {
+      brokenReported = true;
+      console.error({ 'Error': e, 'Message': `${name} is damaged, so this macro can neither read nor store anything (a PIN stays locked). To repair it, delete ${name} in the Macro Editor and restart the macros; what it stored is lost`, 'Associated_Function': 'memLoadStore()' });
+    }
+  }
+
+  async function loadOwnStore() {
+    if (listFailed) {
+      listFailed = false;
+      await ensureStorage();
+      if (legacyStorageMacro) {
+        await migrateLegacyStorage((task) => task());
+      }
+      listFailed = false;
+    }
+    return memLoadStore();
+  }
+
   function localEntry(store) {
     return hasOwn(store, localScript) ? store[localScript] : undefined;
   }
@@ -305,7 +313,7 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
       return Promise.reject(invalid);
     }
     return memEnqueue(async () => {
-      const store = await memLoadStore();
+      const store = await loadOwnStore();
       const local = localEntry(store);
       if (local !== undefined && !isPlainObject(local)) {
         throw storageError(`The entry of "${localScript}" in '${storageMacro}' is not an object`);
@@ -317,17 +325,15 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     });
   }
 
-  //Read, change(local), save, verify(written) the read-back entry; retried, as a parallel save of another macro can drop it
   async function saveEntry(description, change, verify) {
     let lastError;
     for (let tries = 0; tries < STORAGE_WRITE_ATTEMPTS; tries++) {
       try {
-        const store = await memLoadStore();
+        const store = await loadOwnStore();
         const local = isPlainObject(localEntry(store)) ? localEntry(store) : {};
         change(local);
         store[localScript] = local;
         const content = `var memory = ${JSON.stringify(store, null, 4)}`;
-        //Longer content could be saved but never read again, so nothing is saved and trying again does not help
         if (content.length > STORAGE_MAX_LENGTH) {
           throw Object.assign(storageError(`Writing ${description} to '${storageMacro}' failed: the content (${content.length} characters) exceeds ${STORAGE_MAX_LENGTH}`, 'STORAGE_ERROR'), { final: true });
         }
@@ -352,7 +358,6 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     if (invalid) {
       return Promise.reject(invalid);
     }
-    //The value is copied now: a change by the caller while the write waits or runs must not fail the verification
     const expected = JSON.stringify(value);
     if (expected === undefined) {
       return Promise.reject(storageError(`The value of "${key}" cannot be stored: it has no JSON form`, 'STORAGE_ERROR'));
@@ -368,8 +373,7 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     });
   }
 
-  //Once: without an own entry the legacy entry is copied (an own entry wins, the legacy storage is only read; unreadable: skipped)
-  async function migrateLegacyStorage() {
+  async function migrateLegacyStorage(enqueue = memEnqueue) {
     try {
       const own = await memLoadStore().catch(() => undefined);
       if (!own || localEntry(own) !== undefined) {
@@ -389,8 +393,8 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
         return;
       }
       const expected = JSON.stringify(legacy);
-      await memEnqueue(() => saveEntry('the migrated entry', (local) => {
-        //defineProperty, so a key like "__proto__" becomes a plain property and never reaches the prototype
+      listFailed = false;
+      await enqueue(() => saveEntry('the migrated entry', (local) => {
         for (const name of Object.keys(legacy)) {
           Object.defineProperty(local, name, { value: legacy[name], enumerable: true, writable: true, configurable: true });
         }
@@ -409,10 +413,8 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
   };
 }
 
-//Logger of a macro: every line is an object with the macro name first
 const LEVELS = ['debug', 'info', 'warn', 'error'];
 
-//console[level] is looked up on every call, so a replaced console is honoured
 function createLogger(macro) {
   const logger = {};
   for (const level of LEVELS) {
@@ -424,7 +426,6 @@ function createLogger(macro) {
   return logger;
 }
 
-//Texts of a macro in English and German, with the language following UserInterface Language of the device
 
 const pad = (n) => (n < 10 ? '0' : '') + n;
 
@@ -432,8 +433,6 @@ function pick(table, key) {
   return table && hasOwn(table, key) && typeof table[key] === 'string' ? table[key] : undefined;
 }
 
-//texts: { en: {...}, de: {...} }; overrides (optional, same shape) win over texts;
-//language: 'auto' follows the device, 'en' or 'de' is fixed
 function createI18n({ texts, overrides, language = 'auto' }) {
   const fixed = language === 'en' || language === 'de' ? language : undefined;
   const listeners = [];
@@ -472,7 +471,6 @@ function createI18n({ texts, overrides, language = 'auto' }) {
     return text.replace(/\{(\w+)\}/g, (match, name) => (vars && hasOwn(vars, name) ? String(vars[name]) : match));
   }
 
-  //Reads the language and, for 'auto', follows later changes; resolves the language
   async function init() {
     if (fixed) {
       return current;
@@ -490,13 +488,11 @@ function createI18n({ texts, overrides, language = 'auto' }) {
     return date === undefined ? new Date() : new Date(date);
   }
 
-  //'HH:MM', 24 hours
   function formatTime(date) {
     const d = toDate(date);
     return isNaN(d.getTime()) ? '' : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
-  //de: 'DD.MM.YYYY', en: 'YYYY-MM-DD'
   function formatDate(date) {
     const d = toDate(date);
     if (isNaN(d.getTime())) {
@@ -517,8 +513,6 @@ function createI18n({ texts, overrides, language = 'auto' }) {
   };
 }
 
-//Hash of texts, shared by the panel install and the outbox of notify.js
-//FNV-1a, 32 bit, as 8 hex digits: tells whether a text (e.g. the XML of a panel) changed
 function hashText(text) {
   const str = String(text);
   let hash = 0x811c9dc5;
@@ -529,26 +523,21 @@ function hashText(text) {
   return hash.toString(16).padStart(8, '0');
 }
 
-//Builders for the XML of UI extensions (RoomOS 11, Extensions version 1.11) and the install of a panel
 
 const XML_VERSION = '1.11';
 const LOCATIONS$1 = ['HomeScreen', 'HomeScreenAndCallControls', 'CallControls', 'ControlPanel', 'Hidden'];
 const ID_REGEX = /^[A-Za-z0-9_-]+$/;
-//The values of the Options of a widget (icon, style, align, fontSize, columns, size)
 const OPTION_REGEX = /^[A-Za-z0-9_.#-]+$/;
-//Drops the characters that XML 1.0 does not allow (control characters except tab, newline and carriage return)
 const stripInvalidXml = (value) => Array.from(String(value)).filter((ch) => {
   const code = ch.charCodeAt(0);
   return code >= 0x20 || code === 0x09 || code === 0x0A || code === 0x0D;
 }).join('');
 const COMMAND_TIMEOUT_MS$2 = 15000;
 
-//*****[Builders]***********************/
 const tag = (name, content) => `<${name}>${content}</${name}>`;
 const textTag = (name, value) => tag(name, escapeXml(stripInvalidXml(value)));
 const defined = (value) => value !== undefined && value !== null;
 
-//'size=2;icon=power', keys with an undefined value are left out
 function options(map) {
   return Object.keys(map).filter(key => defined(map[key])).map(key => {
     if (!OPTION_REGEX.test(String(map[key]))) {
@@ -578,7 +567,6 @@ function makeBuilders(checkId) {
   const joined = (items) => (items || []).filter(Boolean).join('');
 
   return {
-    //pages empty: the panel is an action button. icon is a built-in RoomOS icon name (Info, Camera, Help, Language, Microphone, Sliders, ...)
     panel({ id: panelId, name, location = 'HomeScreen', icon = 'Info', color, order, activityType = 'Custom', pages = [] }) {
       if (!LOCATIONS$1.includes(location)) {
         throw new Error(`Invalid panel location "${location}"`);
@@ -606,7 +594,6 @@ function makeBuilders(checkId) {
         hideRowNames ? textTag('Options', 'hideRowNames=1') : ''
       ].join(''));
     },
-    //A row without any widget is left out (an empty row is invalid)
     row({ name, widgets }) {
       const content = joined(widgets);
       return content ? tag('Row', (defined(name) ? textTag('Name', name) : '') + content) : '';
@@ -625,7 +612,6 @@ function makeBuilders(checkId) {
   };
 }
 
-//Builders that also require every id to start with prefix (the prefix of the macro)
 function createPanelKit(prefix) {
   if (!ID_REGEX.test(prefix)) {
     throw new Error(`Invalid prefix "${prefix}"`);
@@ -637,10 +623,8 @@ function createPanelKit(prefix) {
   });
 }
 
-//*****[Install]************************/
 const validId = (value) => ID_REGEX.test(value);
 
-//Every PanelId in an Extensions List answer
 function collectPanelIds(node, ids = []) {
   if (node === null || typeof node !== 'object') {
     return ids;
@@ -659,17 +643,12 @@ function collectPanelIds(node, ids = []) {
   return ids;
 }
 
-//Every PanelId on the device; resolves [] when the list cannot be read
 async function listPanelIds() {
   const ids = await attempt('listPanelIds()', 'Reading the UI extensions', async () => collectPanelIds(
     await withTimeout(xapi.Command.UserInterface.Extensions.List(), COMMAND_TIMEOUT_MS$2, 'UserInterface Extensions List')));
   return ids || [];
 }
 
-//Saves the panel only when it is missing on the device or its XML changed since the last save
-//(the hash is kept in the storage of the macro; without storage only a missing panel is saved).
-//Saving a panel drops its widget values, so callers reset their widget cache after { saved: true }.
-//ok: the panel with this XML is on the device afterwards (saved now, or unchanged); false when it is invalid or the save failed
 async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
   if (!validId(id)) {
     log.error({ 'Message': `Invalid PanelId "${id}", the panel is not saved`, 'Associated_Function': 'installPanel()' });
@@ -688,21 +667,25 @@ async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
 
   let changed = false;
   let unknownHash = false;
+  let replaces = false;
   if (storage) {
     let stored;
     try {
       stored = await storage.read(key);
     } catch (e) {
-      //NOT_FOUND: the panel was never saved with a hash. Another error: the hash is unknown, so the panel is saved again
       if (!e || e.code !== 'NOT_FOUND') {
         unknownHash = true;
         log.warn({ 'Error': e, 'Message': `The hash of the panel "${id}" cannot be read, the panel is saved again`, 'Associated_Function': 'installPanel()' });
       }
     }
     changed = unknownHash || stored !== hash;
+    replaces = Boolean(stored) && stored !== hash;
   }
   if (!missing && !changed) {
     return { saved: false, ok: true };
+  }
+  if (replaces) {
+    await storage.write(key, '').catch((e) => log.warn({ 'Error': e, 'Message': `The old hash of the panel "${id}" cannot be cleared`, 'Associated_Function': 'installPanel()' }));
   }
 
   try {
@@ -721,7 +704,6 @@ async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
   return { saved: true, ok: true };
 }
 
-//Resolves true when the command worked
 function removePanel(id) {
   if (!validId(id)) {
     createLogger('panel').error({ 'Message': `Invalid PanelId "${id}", the panel is not removed`, 'Associated_Function': 'removePanel()' });
@@ -733,12 +715,9 @@ function removePanel(id) {
   }).then(Boolean);
 }
 
-//Widget events and values of UI extensions: dispatch by exact id, cached SetValue and a guard against slider feedback
 
 const COMMAND_TIMEOUT_MS$1 = 5000;
-//After a slider was released the device may still send older status; feedback in that window would snap the slider back
 const RELEASE_WINDOW_MS = 1500;
-//A drag whose 'released' event got lost does not block the widget for good
 const DRAG_STALE_MS = 10000;
 
 function createWidgets({ log = createLogger('widgets') } = {}) {
@@ -759,8 +738,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //'pressed' or a numeric 'changed' (a toggle sends 'on'/'off') starts a drag, 'released' ends it.
-  //Only a widget that sent numeric 'changed' events is a slider and keeps the guard for RELEASE_WINDOW_MS
   function track(event) {
     const id = event.WidgetId;
     const now = Date.now();
@@ -785,7 +762,7 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
       return false;
     }
     const age = Date.now() - state.last;
-    return state.down ? age < DRAG_STALE_MS : state.slider && age < RELEASE_WINDOW_MS;
+    return age >= 0 && (state.down ? age < DRAG_STALE_MS : state.slider && age < RELEASE_WINDOW_MS);
   }
 
   function onAction(event) {
@@ -793,7 +770,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
       return;
     }
     track(event);
-    //The user changed the widget, so the device may no longer show the value that was sent last
     cache.delete(event.WidgetId);
     const handler = handlers.get(event.WidgetId);
     if (handler) {
@@ -808,7 +784,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //One listener per event for all widgets and panels; calling start() again does nothing
   function start() {
     if (started) {
       return;
@@ -822,7 +797,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //Resolves true when the value was sent
   async function set(id, value) {
     const text = String(value);
     if (cache.get(id) === text || dragging(id)) {
@@ -857,25 +831,20 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     onPanel: (panelId, handler) => { panelHandlers.set(panelId, handler); },
     set,
     unset,
-    //After a panel was saved the device has dropped all values
     reset: () => { cache.clear(); },
     start
   };
 }
 
-//Helpers that many macros repeat (not in xapi.js, which USB Mode bundles whole)
 
-//Whether an error says that a path does not exist (pattern: how broad)
 function isMissing(e, pattern = /no match|not found|unknown/i) {
   return pattern.test(String(e && e.message !== undefined ? e.message : e));
 }
 
-//What the device supports, asked through xapi.doc() or, where that is missing, by trying the call
 
 const PROBE_TIMEOUT_MS = 5000;
+const MAX_SECOND_TRIES = 5;
 
-//ASSUMPTION, to verify on a device: xapi.doc(path) resolves with the documentation of the node as an object whose
-//ValueSpace has type 'Literal' (Value: [...]) or 'Integer' (Min, Max as strings), and rejects when the path does not exist
 function doc(path) {
   if (typeof xapi.doc !== 'function') {
     return Promise.reject(new Error('xapi.doc is not available'));
@@ -883,12 +852,27 @@ function doc(path) {
   return withTimeout(Promise.resolve().then(() => xapi.doc(path)), PROBE_TIMEOUT_MS, `doc ${path}`);
 }
 
-//The definitive results are cached per instance, so each path is asked once; a timeout or another error is not cached
 function createCapabilities() {
   const cache = new Map();
+  let secondTries = MAX_SECOND_TRIES;
 
-  //load resolves { value, definitive }; only a definitive result is kept (also while it is still being loaded).
-  //detailed() resolves the whole result, cached() only its value
+  async function docTwice(path) {
+    try {
+      return await doc(path);
+    } catch (e) {
+      if (typeof xapi.doc !== 'function' || isMissing(e) || secondTries <= 0) {
+        throw e;
+      }
+      secondTries--;
+      try {
+        return await doc(path);
+      } catch (again) {
+        secondTries = isMissing(again) ? secondTries : 0;
+        throw again;
+      }
+    }
+  }
+
   function detailed(key, load) {
     if (!cache.has(key)) {
       const promise = load().then((result) => {
@@ -903,22 +887,18 @@ function createCapabilities() {
   }
   const cached = (key, load) => detailed(key, load).then((result) => result.value);
 
-  //doc first; when that fails or does not exist, the path counts if a get resolves.
-  //false is definitive only when doc and get both say the path is missing
   async function probe(docPath, get) {
     let docMissing;
     try {
       await doc(docPath);
       return { value: true, definitive: true };
     } catch (e) {
-      //No doc for the path (or no doc function): try to read it
       docMissing = typeof xapi.doc !== 'function' || isMissing(e);
     }
     try {
       await withTimeout(Promise.resolve().then(get), PROBE_TIMEOUT_MS, `get ${docPath}`);
       return { value: true, definitive: true };
     } catch (e) {
-      //Without xapi.doc a missing path and an empty list answer alike ("No match on address expression"): false, but it is not kept
       return { value: false, definitive: isMissing(e) && docMissing && typeof xapi.doc === 'function' };
     }
   }
@@ -934,7 +914,6 @@ function createCapabilities() {
     return statusProbe(path).then((result) => result.value);
   }
 
-  //Without xapi.doc a command cannot be probed (calling it would run it), so fallback is the answer
   function hasCommand(path, options) {
     return commandProbe(path, options).then((result) => result.value);
   }
@@ -945,7 +924,7 @@ function createCapabilities() {
         return { value: fallback, definitive: true };
       }
       try {
-        await doc(`Command ${path}`);
+        await docTwice(`Command ${path}`);
         return { value: true, definitive: true };
       } catch (e) {
         return { value: false, definitive: isMissing(e) };
@@ -953,21 +932,18 @@ function createCapabilities() {
     });
   }
 
-  //{ type: 'Literal', values: [...] }, { type: 'Integer', min, max } or undefined
   function valueSpace(path) {
     return cached(`valuespace ${path}`, async () => {
       try {
-        const space = (await doc(`Configuration ${path}`)).ValueSpace;
+        const space = (await docTwice(`Configuration ${path}`)).ValueSpace;
         if (space.type === 'Literal') {
           return { value: { type: 'Literal', values: [].concat(space.Value).map(String) }, definitive: true };
         }
         if (space.type === 'Integer' && isFinite(Number(space.Min)) && isFinite(Number(space.Max))) {
           return { value: { type: 'Integer', min: Number(space.Min), max: Number(space.Max) }, definitive: true };
         }
-        //An unexpected shape stays the same
         return { value: undefined, definitive: true };
       } catch (e) {
-        //No doc, or a timeout
         return { value: undefined, definitive: typeof xapi.doc !== 'function' || isMissing(e) };
       }
     });
@@ -985,18 +961,15 @@ function createCapabilities() {
     });
   }
 
-  //probe*: the same questions, resolving { value, definitive }; definitive false means the answer is not known (a timeout ...),
-  //so a caller can keep an earlier answer instead of treating it as missing
   return {
     hasConfig, hasStatus, hasCommand, valueSpace, productPlatform,
     probeConfig: configProbe, probeStatus: statusProbe, probeCommand: commandProbe
   };
 }
 
-//Default texts; single texts can be overridden in config.texts
 const texts = {
   en: {
-    panelName: 'Language',
+    panelName: 'Language / Sprache',
     confirmTitle: 'Change language',
     confirmText: 'Change the language to {language}?',
     ok: 'OK',
@@ -1005,7 +978,7 @@ const texts = {
     failedText: 'The language could not be changed to {language}. This device may not support it.'
   },
   de: {
-    panelName: 'Sprache',
+    panelName: 'Sprache / Language',
     confirmTitle: 'Sprache ändern',
     confirmText: 'Sprache auf {language} umstellen?',
     ok: 'OK',
@@ -1015,30 +988,22 @@ const texts = {
   }
 };
 
-//The name a macro runs under on the device
 
-//RoomOS 11.28+ runs macros as ES modules (QuickJS) without CommonJS globals,
-//so the macro name comes from import.meta.url, falling back to the shipped macro name.
-//The name is the key in the macro's storage, so only plain names are accepted.
-//url is only passed by tests; Rollup bundles this module into the macro, so import.meta.url is the macro's own file
 function detectMacroName(fallback, url) {
-  try {
-    const source = url !== undefined ? url : (typeof import.meta !== 'undefined' ? import.meta.url : undefined);
-    if (source) {
-      const name = decodeURIComponent(String(source).split(/[?#]/)[0].split('/').pop()).replace(/\.m?js$/i, '');
-      if (/^[A-Za-z0-9_.-]{1,64}$/.test(name) && !RESERVED_NAMES.includes(name)) {
-        return name;
-      }
-    }
-  } catch {
-    //Malformed URL, the shipped name is used
-  }
-  return fallback;
+  const name = rawMacroName(url);
+  return name !== undefined && /^[A-Za-z0-9_.-]{1,64}$/.test(name) && !RESERVED_NAMES.includes(name) ? name : fallback;
 }
 
-//Constants shared by the Language_Selector modules
+function rawMacroName(url) {
+  try {
+    const source = url !== undefined ? url : (typeof import.meta !== 'undefined' ? import.meta.url : undefined);
+    return source ? decodeURIComponent(String(source).split(/[?#]/)[0].split('/').pop()).replace(/\.m?js$/i, '') || undefined : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
-//The name is the key in Language_Selector_Storage, so detectMacroName only accepts plain names (else the shipped name is used)
+
 const macroName = detectMacroName('Language_Selector');
 
 const STORAGE_MACRO = 'Language_Selector_Storage';
@@ -1050,34 +1015,26 @@ const PREFIX = 'prjLANG_';
 const PANEL_ID = 'prjLANG_panel';
 const PAGE_ID = 'prjLANG_page';
 const WIDGET_LIST = 'prjLANG_list';
-//The FeedbackId of a confirmation is CONFIRM_FEEDBACK + '_' + the language, so an answer belongs to exactly one question
 const CONFIRM_FEEDBACK = 'prjLANG_confirm';
 
 const DEFAULT_KEY = 'defaultLanguage';
-//The deadline (epoch ms) of the afterMinutes revert, kept so a restart of the macro does not forget it
 const DEADLINE_KEY = 'revertAt';
 const COMMAND_TIMEOUT_MS = 15000;
-//A selection, a revert or a panel install may take a few commands one after the other
 const TRANSITION_TIMEOUT_MS = 60000;
 const CONFIRM_SECONDS = 30;
-//The prompt disappears after CONFIRM_SECONDS; an answer later than this is not accepted
 const CONFIRM_GRACE_SECONDS = 5;
 const INSTALL_RETRY_MS = 60000;
 const REVERT_RETRY_MS = 60000;
 const REVERT_MAX_ATTEMPTS = 3;
-//The highlight is set again this long after it was skipped (the user is pressing the button), at most RESYNC_MAX times
 const RESYNC_MS = 2000;
 const RESYNC_MAX = 8;
-//setTimeout cannot take much more than 24 days
 const MAX_REVERT_MINUTES = 10080;
 const LOCATIONS = ['HomeScreen', 'HomeScreenAndCallControls', 'CallControls', 'ControlPanel', 'Hidden'];
 const ICON_REGEX = /^[A-Za-z0-9_.#-]+$/;
 
-//The languages: native names, the list offered (checked against the device) and reading and setting the UI language
 
 const LANGUAGE_PATH = 'UserInterface Language';
 
-//Native display names of the RoomOS enum values of UserInterface Language; an unknown value is shown as it is
 const NATIVE_NAMES = {
   Arabic: 'العربية',
   Catalan: 'Català',
@@ -1110,11 +1067,8 @@ const NATIVE_NAMES = {
 
 const nativeName = (value) => (hasOwn(NATIVE_NAMES, value) ? NATIVE_NAMES[value] : String(value));
 
-//1 column for up to 4 languages, 2 for more
 const columnsFor = (count) => (count > 4 ? 2 : 1);
 
-//space: the Literal value space of the device, or undefined when it cannot be asked.
-//Returns the configured entries that are strings, once each and (with a value space) supported, in the configured order
 function resolveLanguages(configured, space, log) {
   const list = [];
   for (const entry of Array.isArray(configured) ? configured : []) {
@@ -1131,15 +1085,12 @@ function resolveLanguages(configured, space, log) {
   return list;
 }
 
-//A Literal value space, else undefined
 const literalSpace = (space) => (space && space.type === 'Literal' ? space : undefined);
 
-//Resolves the language, undefined when it cannot be read
 function readLanguage() {
   return attempt('readLanguage()', `Reading "${LANGUAGE_PATH}"`, () => withTimeout(configNode(LANGUAGE_PATH).get(), COMMAND_TIMEOUT_MS, LANGUAGE_PATH));
 }
 
-//Resolves true when the device accepted the language
 function setLanguage(value) {
   return attempt('setLanguage()', `Setting "${LANGUAGE_PATH}" to "${value}"`, async () => {
     await withTimeout(configNode(LANGUAGE_PATH).set(value), COMMAND_TIMEOUT_MS, `Config ${LANGUAGE_PATH}`);
@@ -1147,34 +1098,24 @@ function setLanguage(value) {
   }).then(Boolean);
 }
 
-//The language panel: the list, the highlight of the current language, the selection (with an optional confirmation)
+const PANEL_ORDER = {
+  LANGUAGE: 11};
 
-//The FeedbackId of the question for one language
+
 const confirmFeedback = (language) => `${CONFIRM_FEEDBACK}_${language}`;
 
-//languages: the list offered; queue: the transition queue shared with the revert (a selection, a revert and a re-install of the
-//panel never overlap); onSelected(language) runs after a language was set through the panel;
-//onLanguage(value) runs for every UserInterface Language event
 function createSelector({ widgets, kit, storage, i18n, languages, queue, onSelected, onLanguage, log }) {
-  //The language of the device. It comes only from the events and from the first read, so an older result can never overwrite a newer event
   let current;
-  //true only after the panel was saved, or found on the device with the same XML
   let installed = false;
-  //true while the page of this macro is the open one
   let ownPageOpen = false;
-  //The panel is saved again as soon as its page is not open; saving it while it is open can close it on the device
   let panelDirty = false;
   let installTimer;
-  //The language that waits for the answer of the confirmation, and the timer that forgets it
   let pending;
   let pendingTimer;
-  //Every tap takes a number; a selection that is not the newest one when its turn comes is dropped
   let selectionTicket = 0;
-  //What the highlight shows, and the retries of a highlight that was skipped
   let shown;
   let resyncTimer;
   let resyncTries = 0;
-  //Syncs and installs run one at a time, in the order they were asked for
   let queueTail = Promise.resolve();
 
   function enqueue(task) {
@@ -1194,12 +1135,11 @@ function createSelector({ widgets, kit, storage, i18n, languages, queue, onSelec
       name,
       location: config.location,
       icon: config.icon,
+      order: PANEL_ORDER.LANGUAGE,
       pages: [kit.page({ id: PAGE_ID, name, rows: [kit.row({ widgets: [list] })] })]
     });
   }
 
-  //The current language is highlighted; a language that is not in the list leaves the list without a highlight.
-  //widgets.set skips the value while the user is pressing the button, so it is tried again a little later
   async function showCurrent() {
     let done = true;
     if (current !== undefined && languages.includes(current)) {
@@ -1223,7 +1163,6 @@ function createSelector({ widgets, kit, storage, i18n, languages, queue, onSelec
     }
   }
 
-  //A panel that is not installed gets no widget values
   function sync() {
     return enqueue(async () => {
       if (installed) {
@@ -1232,7 +1171,6 @@ function createSelector({ widgets, kit, storage, i18n, languages, queue, onSelec
     });
   }
 
-  //Saves the panel when needed (it drops the widget values, so they are sent again); a failure is tried again later
   async function installNow() {
     const panelXml = xml();
     const { saved, ok } = await installPanel({ id: PANEL_ID, xml: panelXml, storage, log });
@@ -1252,7 +1190,6 @@ function createSelector({ widgets, kit, storage, i18n, languages, queue, onSelec
     await showCurrent();
   }
 
-  //While the page of this macro is open the panel is never saved: the request waits until the page is closed or another page opens
   function install() {
     if (ownPageOpen) {
       panelDirty = true;
@@ -1280,7 +1217,6 @@ function createSelector({ widgets, kit, storage, i18n, languages, queue, onSelec
     }), COMMAND_TIMEOUT_MS, 'Alert Display'));
   }
 
-  //Closes the panel only while the page of this macro is the open one (Panel Close itself closes whatever panel is open)
   async function closeOwnPanel() {
     if (!ownPageOpen) {
       return;
@@ -1290,7 +1226,6 @@ function createSelector({ widgets, kit, storage, i18n, languages, queue, onSelec
     flushDirty();
   }
 
-  //Runs in the transition queue; ticket is the number of the tap, a newer tap makes this one obsolete
   async function choose(language, ticket) {
     if (ticket !== selectionTicket) {
       return;
@@ -1324,8 +1259,6 @@ function createSelector({ widgets, kit, storage, i18n, languages, queue, onSelec
     }
   }
 
-  //A GroupButton sends 'pressed' and 'released' with the key as Value; only 'released' counts, so the highlight that follows is not held back
-  //by the drag guard of the widgets module while the button is down
   async function onList(event) {
     if (event.Type !== 'released') {
       return;
@@ -1343,12 +1276,10 @@ function createSelector({ widgets, kit, storage, i18n, languages, queue, onSelec
         }
       }
     } finally {
-      //The button shows what was tapped; the highlight goes back to the current language
       await sync();
     }
   }
 
-  //Only the answer to the question that is open now counts; an older question, or one that timed out or was cancelled by a revert, does nothing
   function onPrompt(event) {
     if (!event || pending === undefined || event.FeedbackId !== confirmFeedback(pending)) {
       return;
@@ -1361,7 +1292,6 @@ function createSelector({ widgets, kit, storage, i18n, languages, queue, onSelec
     }
   }
 
-  //Registers a listener; an unknown path must never stop the start
   function listen(root, path, handler) {
     try {
       path.reduce((node, part) => node[part], root).on(handler);
@@ -1370,7 +1300,6 @@ function createSelector({ widgets, kit, storage, i18n, languages, queue, onSelec
     }
   }
 
-  //Listeners first, then the language is read; the panel is installed by install()
   async function start() {
     widgets.on(WIDGET_LIST, onList);
     let languageSeen = false;
@@ -1405,9 +1334,7 @@ function createSelector({ widgets, kit, storage, i18n, languages, queue, onSelec
   return { start, install, getCurrent: () => current, cancelPending: clearPending };
 }
 
-//The default language and the revert to it (standby, halfwake, end of a call, minutes after the last selection)
 
-//The language in a stored default: the old format is the plain name, the new one is { language, capturedAt }
 function storedLanguage(stored) {
   if (typeof stored === 'string' && stored !== '') {
     return stored;
@@ -1415,7 +1342,6 @@ function storedLanguage(stored) {
   return isPlainObject(stored) && typeof stored.language === 'string' && stored.language !== '' ? stored.language : undefined;
 }
 
-//Stores the language as the default, with the time it was captured; a failure is logged and never thrown
 function storeDefault({ language, storage, log }) {
   return storage.write(DEFAULT_KEY, { language, capturedAt: Date.now() }).then(
     () => log.info({ 'Message': `The default language "${language}" is stored` }),
@@ -1423,12 +1349,6 @@ function storeDefault({ language, storage, log }) {
   );
 }
 
-//The language a revert goes back to: { language, capture }. language undefined switches reverting off.
-//capture says that the language is not known yet and is taken from the first UserInterface Language event:
-//'store' also stores it as the default, 'run' only uses it for this run (the storage could not be read, so a stored default must not be overwritten).
-//An explicit config.defaultLanguage must be supported by the device (space: the Literal value space, undefined when unknown).
-//'auto' is the language that was active when the macro first started on this device: it is stored once and kept after that.
-//A stored default that the device does not support is replaced by the current language
 async function resolveDefault({ current, space, storage, log }) {
   const supported = (language) => !space || space.values.includes(language);
   const using = (language, how) => {
@@ -1470,9 +1390,6 @@ async function resolveDefault({ current, space, storage, log }) {
   return { language: current };
 }
 
-//getCurrent() -> Promise of the language now, setLanguage(value) -> Promise<boolean>; queue: the transition queue.
-//noteSelection() starts the afterMinutes timer; its deadline is stored (key revertAt), so a restart of the macro keeps it.
-//onTrigger() runs when a revert is asked for, before the language is looked at
 function createRevert({ defaultLanguage, getCurrent, setLanguage, queue, storage, onTrigger, log }) {
   const state = { calls: 0, standby: undefined };
   let target = defaultLanguage;
@@ -1500,12 +1417,9 @@ function createRevert({ defaultLanguage, getCurrent, setLanguage, queue, storage
     storage.write(DEADLINE_KEY, null).catch((e) => log.warn({ 'Error': e, 'Message': 'The revert deadline could not be cleared', 'Associated_Function': 'forgetDeadline()' }));
   }
 
-  //Runs in the transition queue. The timers are cleared only when there is something to revert.
-  //byDeadline: the afterMinutes time is over, so its stored deadline is done in any case
   async function attemptRevert(reason, tryNumber, byDeadline) {
     const language = target;
     const current = language === undefined ? undefined : await getCurrent();
-    //An unknown language (a failed read) is tried again like a failed set, so a due deadline is not lost
     if (language === undefined || current === language || (current === undefined && !byDeadline)) {
       if (byDeadline) {
         postponed = false;
@@ -1526,13 +1440,11 @@ function createRevert({ defaultLanguage, getCurrent, setLanguage, queue, storage
     }
   }
 
-  //Never rejects: it is called from events and timers
   function run(reason, tryNumber, byDeadline) {
     return queue.queueTransition('Reverting the language', () => attemptRevert(reason, tryNumber, byDeadline))
       .catch((e) => log.error({ 'Error': e, 'Message': 'The revert failed', 'Associated_Function': 'revert()' }));
   }
 
-  //A new trigger starts over: an earlier retry is dropped
   function trigger(reason, byDeadline = false) {
     clearTimeout(retryTimer);
     retryTimer = undefined;
@@ -1584,7 +1496,6 @@ function createRevert({ defaultLanguage, getCurrent, setLanguage, queue, storage
 
   function noteSelection() {
     clearTimer();
-    //A revert that waits for its retry is not wanted any more, the user chose a language
     clearTimeout(retryTimer);
     retryTimer = undefined;
     const minutes = config.revert.afterMinutes;
@@ -1596,7 +1507,6 @@ function createRevert({ defaultLanguage, getCurrent, setLanguage, queue, storage
     storeDeadline(at);
   }
 
-  //afterMinutes is 0: a deadline stored while it was on must not revert at some later start when it is switched on again
   async function dropStoredDeadline() {
     try {
       if (typeof await storage.read(DEADLINE_KEY) === 'number') {
@@ -1609,7 +1519,6 @@ function createRevert({ defaultLanguage, getCurrent, setLanguage, queue, storage
     }
   }
 
-  //A deadline of an earlier run: in the past it reverts now (after the call when one is active), else the timer is armed again
   async function restoreDeadline() {
     let at;
     try {
@@ -1624,7 +1533,6 @@ function createRevert({ defaultLanguage, getCurrent, setLanguage, queue, storage
       return;
     }
     deadlineStored = true;
-    //The time may have been shortened in the configuration since
     at = Math.min(at, Date.now() + config.revert.afterMinutes * 60000);
     if (at > Date.now()) {
       arm(at);
@@ -1635,7 +1543,6 @@ function createRevert({ defaultLanguage, getCurrent, setLanguage, queue, storage
     }
   }
 
-  //Registers a listener; an unknown path must never stop the start
   function listen(path, handler) {
     try {
       path.reduce((node, part) => node[part], xapi.Status).on(handler);
@@ -1644,7 +1551,6 @@ function createRevert({ defaultLanguage, getCurrent, setLanguage, queue, storage
     }
   }
 
-  //Each listener comes before its first read; an event that arrives while the value is read is newer and wins
   async function start() {
     if (config.revert.onStandby || config.revert.onHalfwake) {
       let seen = false;
@@ -1678,11 +1584,9 @@ function createRevert({ defaultLanguage, getCurrent, setLanguage, queue, storage
   return { start, noteSelection, setDefault: (language) => { target = language; } };
 }
 
-//Entry point: a panel with the languages of the device, and the revert to the default language
 
 const log = createLogger(macroName);
 
-//A wrong value in the configuration falls back to the default instead of breaking the panel
 function checkConfig() {
   if (!LOCATIONS.includes(config.location)) {
     log.warn({ 'Message': `location "${config.location}" is not valid, 'HomeScreen' is used`, 'Associated_Function': 'checkConfig()' });
@@ -1728,18 +1632,14 @@ async function init() {
   const languages = resolveLanguages(config.languages, space, log);
   if (languages.length === 0) {
     log.error({ 'Message': 'No language is left in "languages", so no panel is installed', 'Associated_Function': 'init()' });
-    //A panel saved by an earlier start would offer languages the configuration no longer allows
     if ((await listPanelIds()).includes(PANEL_ID)) {
       await removePanel(PANEL_ID);
     }
     return;
   }
 
-  //A selection, a revert and the re-install of the panel run one at a time
   const queue = createTransitionQueue({ timeoutMs: TRANSITION_TIMEOUT_MS, logDetails: { 'Macro': macroName, 'Associated_Function': 'queueTransition()' } });
-  //let: a listener may read it before it is assigned (a const would throw)
   let revert = undefined;
-  //Set while the default language waits for the first language event ('store': keep it, 'run': use it for this run only)
   let capture;
 
   function adopt(language) {
@@ -1762,7 +1662,6 @@ async function init() {
   });
   await selector.start();
   const resolved = await resolveDefault({ current: selector.getCurrent(), space, storage, log });
-  //The language of the device now (a revert must not rely on an event that may still be on its way)
   const getCurrent = async () => (await readLanguage()) ?? selector.getCurrent();
   revert = createRevert({ defaultLanguage: resolved.language, getCurrent, setLanguage, queue, storage, onTrigger: selector.cancelPending, log });
   capture = resolved.capture;

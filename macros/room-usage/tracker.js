@@ -41,6 +41,8 @@ export function createTracker({ storage, delivery, i18n, sensors, bus, device, r
   let writeFailing = false;
   let judgeNoted = false;
   let forceWrite = false;
+  //After the end of an interval, until the sample that closes it: the last count before that end, and the highest one since
+  let late;
 
   //lastSeen: the time of the last sample, 0 when there is none to measure from
   function freshState(now) {
@@ -61,7 +63,7 @@ export function createTracker({ storage, delivery, i18n, sensors, bus, device, r
   }
 
   function sendUsage(agg) {
-    const fields = toFields(agg);
+    const fields = toFields(agg, config.metrics.minPeople);
     return send({
       title: i18n.t('usageTitle'),
       text: i18n.t('usageText', { from: clock(agg.from), to: clock(agg.end), samples: fields.samples }),
@@ -256,6 +258,7 @@ export function createTracker({ storage, delivery, i18n, sensors, bus, device, r
 
   async function tick() {
     const now = Date.now();
+    const known = latest;
     latest = await sensors.read();
     noteEvidence(now);
     //A clock that went back starts a new interval without sending the old one
@@ -271,12 +274,19 @@ export function createTracker({ storage, delivery, i18n, sensors, bus, device, r
     if (now >= boundary) {
       //The sample stands for the time before it: the part before the boundary belongs to the closed interval, the rest to the new one
       closed = state.agg;
-      addSample(closed, sample, clamp(boundary - (now - weight), 0, weight), Math.min(boundary, now));
+      //Who came after the end counts for the new interval only
+      const people = late ? late.before : known.people;
+      const before = config.metrics.peopleCount && Number.isFinite(people) ? { ...sample, people } : sample;
+      addSample(closed, before, clamp(boundary - (now - weight), 0, weight), Math.min(boundary, now));
       state.agg = newAggregate(intervalStart(now, intervalMs));
+      if (late && config.metrics.peopleCount) {
+        notePeak(state.agg, late.peak);
+      }
       addSample(state.agg, sample, clamp(now - state.agg.from, 0, weight), now);
     } else {
       addSample(state.agg, sample, clamp(now - state.agg.from, 0, weight), now);
     }
+    late = undefined;
     const sending = closed && closed.samples > 0 ? sendUsage(closed) : undefined;
     await checkNoShow(now);
     updateOccupied();
@@ -289,11 +299,16 @@ export function createTracker({ storage, delivery, i18n, sensors, bus, device, r
 
   //A change reported by the device between two samples
   function onEvent(name, value) {
-    latest = { ...latest, [name]: value };
-    noteEvidence(Date.now());
-    if (name === 'people' && config.metrics.peopleCount) {
-      notePeak(state.agg, value);
+    const now = Date.now();
+    if (name === 'people') {
+      if (now >= state.agg.from + intervalMs) {
+        late = { before: late ? late.before : latest.people, peak: Math.max(late ? late.peak : -1, Number.isFinite(value) ? value : -1) };
+      } else if (config.metrics.peopleCount) {
+        notePeak(state.agg, value);
+      }
     }
+    latest = { ...latest, [name]: value };
+    noteEvidence(now);
     updateOccupied();
   }
 

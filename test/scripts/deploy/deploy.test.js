@@ -277,6 +277,30 @@ test('restart: exactly once when an active macro changed, never when none is act
   });
 });
 
+test('restart: a run whose restart failed says how to repeat it, and --restart does it although nothing is left to change', async () => {
+  const dist = { A: macroText('A', { code: 'v2' }) };
+  await withTmp(async tmp => {
+    const device = fakeDevice({ A: { active: true, content: macroText('A', { code: 'v1' }) } }, { throwOn: ['Restart', undefined] });
+    const failed = await runCli(['--host', 'r', '--apply', '--backup-dir', path.join(tmp, '1')], { device, dist });
+    assert.equal(failed.code, 1);
+    assert.match(failed.stderr, /add --restart/);
+
+    const saved = fakeDevice({ A: { active: true, content: dist.A } });
+    const dry = await runCli(['--host', 'r', '--restart'], { device: saved, dist });
+    assert.equal(dry.code, 0);
+    assert.match(dry.stdout, /Restart of the macro runtime: yes \(--restart\)/);
+    assert.deepEqual(saved.writes, [], 'a dry run sends nothing');
+    const again = await runCli(['--host', 'r', '--apply', '--restart', '--backup-dir', path.join(tmp, '2')], { device: saved, dist });
+    assert.equal(again.code, 0);
+    assert.deepEqual(saved.writeVerbs(), ['Restart']);
+
+    const skipped = fakeDevice({ A: { active: true, content: macroText('A', { code: 'v1' }) } });
+    const without = await runCli(['--host', 'r', '--apply', '--no-restart', '--backup-dir', path.join(tmp, '3')], { device: skipped, dist });
+    assert.match(without.stdout, /--restart --apply/);
+    assert.equal((await runCli(['--host', 'r', '--restart', '--no-restart'], { device: skipped, dist })).code, 2);
+  });
+});
+
 test('activate: only the named macros, then one restart', async () => {
   const dist = { A: macroText('A'), B: macroText('B'), C: macroText('C') };
   const device = fakeDevice({ C: { active: false, content: dist.C } });
@@ -737,4 +761,35 @@ test('a macro whose content cannot be sent as XML is blocked and nothing is writ
   assert.equal(result.code, 1);
   assert.match(result.stderr, /Blocked, nothing was written/);
   assert.deepEqual(device.writes, []);
+});
+
+test('a macro the device lists without its content is blocked, not backed up as an empty one', async () => {
+  const device = fakeDevice({ Alpha: { content: macroText('Alpha', { code: 'old();' }), active: true } });
+  const { send } = device;
+  device.transport.send = async xml => (await send(xml)).replace(/<Content>[\s\S]*?<\/Content>/g, '');
+  const result = await runCli(['--host', 'room', '--apply'], { device, dist: { Alpha: macroText('Alpha') } });
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /did not send its content/);
+  assert.deepEqual(device.writes, []);
+});
+
+test('restore: a macro that was active and is not any more is named', async () => {
+  await withTmp(async tmp => {
+    const dir = path.join(tmp, 'backup');
+    const dist = { Alpha: macroText('Alpha', { version: '2-0-0' }) };
+    const device = fakeDevice({ Alpha: { content: macroText('Alpha'), active: true } });
+    assert.equal((await runCli(['--host', 'room', '--apply', '--backup-dir', dir], { device, dist })).code, 0);
+    device.store.get('Alpha').active = false;
+    const plan = await runCli(['--host', 'room', '--restore', dir], { device, dist });
+    assert.match(plan.all, /Alpha was active when the backup was made and is not active now/);
+  });
+});
+
+test('the restore hint keeps the option that makes the certificate trusted', async () => {
+  const dist = { Alpha: macroText('Alpha', { version: '2-0-0' }) };
+  for (const [flags, wanted] of [[['--fingerprint', 'ab'.repeat(32)], `--host room --fingerprint ${'ab'.repeat(32)} --restore`], [['--ca', '/my ca.pem'], "--host room --ca '/my ca.pem' --restore"]]) {
+    const device = fakeDevice({ Alpha: { content: macroText('Alpha') } }, { throwOn: ['Save', 'Alpha'] });
+    const result = await runCli(['--host', 'room', '--apply', ...flags], { device, dist });
+    assert.ok(result.stderr.includes(wanted), result.stderr);
+  }
 });

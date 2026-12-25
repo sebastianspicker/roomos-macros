@@ -15,6 +15,8 @@ import { preflightEntry } from './preflight.js';
 import { summarize, printPlan } from './report.js';
 import { oneLine, plural, shellQuote, listKeys, sha256, byteLength, withLf } from './text.js';
 
+const NO_CONTENT = 'the device lists the macro but did not send its content, so it can be neither compared nor backed up';
+
 async function defaultReadDist(name) {
   return readFile(`${root}dist/${name}.js`, 'utf8');
 }
@@ -55,12 +57,16 @@ export function createDeploy({
         err(`Possibly activated, state unknown: ${progress.activating}`);
       }
       err(progress.restartSent ? 'The macro runtime may have restarted (the restart request was sent).' : 'The macro runtime was not restarted.');
+      if (progress.saved.length || progress.pending || progress.activated.length || progress.activating) {
+        err('Active macros may still run the old code, and the next deploy finds nothing left to change: add --restart to it.');
+      }
       if (!progress.requestSent) {
         err('No request that changes the device was sent.');
       }
       if (progress.backupDir) {
         err(`Backup of the overwritten macros: ${progress.backupDir}`);
-        err(`To go back: npm run deploy -- --host ${shellQuote(options.host.includes(':') ? `[${options.host}]:${options.port}` : label)} --restore ${shellQuote(progress.backupDir)}`);
+        const trust = options.fingerprint ? ` --fingerprint ${options.fingerprint}` : options.ca ? ` --ca ${shellQuote(options.ca)}` : '';
+        err(`To go back: npm run deploy -- --host ${shellQuote(options.host.includes(':') ? `[${options.host}]:${options.port}` : label)}${trust} --restore ${shellQuote(progress.backupDir)}`);
         err('That is a dry run; add --apply to put the backed-up macros back (macros that this run created are not removed).');
       }
       return { code: 1, written: progress.saved.length };
@@ -85,7 +91,7 @@ export function createDeploy({
         if (entry.action === 'update') {
           //Somebody may have edited the macro since the plan was made; the backup would not hold that edit
           const current = await readMacro(send, entry.name, options.timeoutMs);
-          if (!current || sha256(current.content) !== sha256(device.get(entry.name).content)) {
+          if (!current || current.content === undefined || sha256(current.content) !== sha256(device.get(entry.name).content)) {
             throw new Error(`${entry.name} changed on the device since the plan, run again`);
           }
         }
@@ -102,8 +108,8 @@ export function createDeploy({
           throw error;
         }
         const back = await readMacro(send, entry.name, options.timeoutMs);
-        if (!back) {
-          throw new Error(`${entry.name} is not on the device after saving it`);
+        if (!back || back.content === undefined) {
+          throw new Error(`${entry.name} could not be read back from the device after saving it`);
         }
         if (sha256(back.content) !== sha256(entry.content)) {
           throw new Error(`${entry.name} on the device differs from what was sent (SHA-256 mismatch after saving)`);
@@ -139,14 +145,14 @@ export function createDeploy({
         progress.activated.push(name);
         out(`Activated ${name}`);
       }
-      const needsRestart = activated > 0 || written.some(entry => state.get(entry.name));
+      const needsRestart = options.restart || activated > 0 || written.some(entry => state.get(entry.name));
       if (needsRestart && !options.noRestart) {
         progress.restartSent = true;
         progress.requestSent = true;
         await restartRuntime(send, options.timeoutMs);
         out('Restarted the macro runtime');
       } else if (needsRestart) {
-        out('Not restarted (--no-restart): restart the macro runtime yourself for active macros to run the new code');
+        out('Not restarted (--no-restart): active macros still run the old code. Restart the macro runtime yourself, or run the deploy again with --restart --apply');
       }
       const unchanged = entries.filter(entry => entry.action === 'unchanged').length;
       out(`Summary: ${written.filter(e => e.action === 'create').length} created, ${written.filter(e => e.action === 'update').length} updated, ${unchanged} unchanged, ${activated} activated`);
@@ -209,6 +215,11 @@ export function createDeploy({
       }
       const old = device.get(name);
       let content = dist;
+      if (old && old.content === undefined) {
+        Object.assign(entry, { action: 'blocked', reason: NO_CONTENT });
+        continue;
+      }
+      let otherCode = false;
       if (old) {
         entry.oldBytes = old.bytes;
         entry.deviceActive = old.active;
@@ -221,13 +232,15 @@ export function createDeploy({
             continue;
           }
           ({ content } = merged);
+          //With the settings of the device both are the same file, or somebody changed the code
+          otherCode = withLf(content) !== withLf(old.content);
           entry.kept = merged.kept;
           entry.warnings.push(...merged.warnings);
         }
       }
       const settings = options.roomConfig?.[name];
       if (settings && Object.keys(settings).length) {
-        const set = applyRoomSettings(name, content, settings);
+        const set = applyRoomSettings(name, content, settings, dist);
         if (set.blocked) {
           Object.assign(entry, { action: 'blocked', reason: set.blocked, newBytes: byteLength(content) });
           continue;
@@ -245,6 +258,9 @@ export function createDeploy({
       if (old) {
         entry.deviceVersion = parseVersion(old.content);
         const order = entry.action === 'update' ? compareVersions(entry.repoVersion, entry.deviceVersion) : 0;
+        if (entry.action === 'update' && order === 0 && otherCode) {
+          entry.warnings.push(`${name}: the device has the same version ${entry.deviceVersion} with other code outside the settings (edited on the device, or built from another state); it is replaced, the backup keeps it`);
+        }
         if (order === -1) {
           const downgrade = `${name}: DOWNGRADE, dist/ has ${entry.repoVersion} but the device has ${entry.deviceVersion} (the repository is older than the device)`;
           if (options.allowDowngrade) {
@@ -294,8 +310,13 @@ export function createDeploy({
       .map(macro => {
         const old = device.get(macro.name);
         const newBytes = byteLength(macro.content);
+        if (old && old.content === undefined) {
+          return { name: macro.name, warnings: [], kept: 0, newBytes, oldBytes: 0, deviceActive: old.active, action: 'blocked', reason: NO_CONTENT };
+        }
+        const warnings = macro.active && !old?.active
+          ? [`${macro.name} was active when the backup was made and is not active now; a restore does not activate it, do that in the Macro Editor`] : [];
         return {
-          name: macro.name, warnings: [], kept: 0, content: macro.content, newBytes, oldBytes: old?.bytes ?? 0, deviceActive: old?.active ?? false,
+          name: macro.name, warnings, kept: 0, content: macro.content, newBytes, oldBytes: old?.bytes ?? 0, deviceActive: old?.active ?? false,
           action: !old ? 'create' : sha256(withLf(old.content)) === sha256(withLf(macro.content)) ? 'unchanged' : 'update'
         };
       });

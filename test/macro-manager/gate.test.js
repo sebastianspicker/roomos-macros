@@ -1,7 +1,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  boot, cleanupAll, advance, press, enterPin, cancelPin, open, openReady, setValues, pinPrompts, prompts, alerts, sizeReads, switches, restarts,
+  boot, restart, cleanupAll, advance, press, enterPin, cancelPin, open, openReady, setValues, pinPrompts, prompts, alerts, sizeReads, switches, restarts,
   OPENED, CLOSED, STORAGE_NAME, W, macroId, MINUTE
 } from './helpers.js';
 
@@ -156,4 +156,17 @@ test('a reading that started before the panel was locked is not joined by the ne
   hold.release();
   await advance(run, 500);
   assert.match(run.mock.widgets.get(W.count), /of/, 'the new reading is shown, not the dropped one');
+});
+
+test('a toggle after a cancelled PIN: the PIN is asked, the list is read and the change is staged', async () => {
+  const first = await boot();
+  await openReady(first);
+  const run = await restart(first);
+  await open(run, { pin: undefined });
+  await cancelPin(run);
+  await press(run, macroId(0), 'changed', 'off');
+  await enterPin(run);
+  await advance(run, 1000);
+  assert.equal(run.mock.widgets.get(W.pending), '1 change pending');
+  assert.equal(run.mock.widgets.get(macroId(0)), 'off');
 });

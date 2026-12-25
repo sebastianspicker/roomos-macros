@@ -40,7 +40,7 @@ test('the button opens meeting ID, role, passcode, host key and the confirmation
   assert.match(confirm.Text, /Passcode: ••••••/);
   assert.equal(JSON.stringify(confirm).includes('424242') || JSON.stringify(confirm).includes('13579246'), false);
   assert.deepEqual([1, 2, 3, 4, 5].map((n) => confirm[`Option.${n}`]), [
-    'Correct! Connect me to Zoom!', 'Change meeting ID', 'Change passcode', 'Change host key', 'Dismiss'
+    'Connect to Zoom', 'Change meeting ID', 'Change passcode', 'Change host key', 'Cancel'
   ]);
   assert.deepEqual(dials(run.mock), []);
   await choose(run, FB.confirm, 1);
@@ -56,7 +56,7 @@ test('a participant is asked for the meeting ID, role and passcode, no host key,
   assert.equal(confirm.FeedbackId, FB.confirm);
   assert.equal(inputs(run.mock).some((i) => i.FeedbackId === FB.hostKey), false);
   assert.match(confirm.Text, /Role: Participant/);
-  assert.equal(confirm['Option.4'], 'Dismiss');
+  assert.equal(confirm['Option.4'], 'Cancel');
   assert.equal(confirm['Option.5'], undefined);
   await choose(run, FB.confirm, 1);
   assert.deepEqual(dials(run.mock), ['123456789.4242.504@zoomcrc.com']);
@@ -92,7 +92,7 @@ test('an invalid entry in "Change ..." is asked again, then the confirmation ret
   await promptsUntilConfirm(run);
   await choose(run, FB.confirm, 3);
   await answer(run, FB.passcode, 'abc');
-  assert.match(lastInput(run.mock).Text, /passcode criteria/);
+  assert.match(lastInput(run.mock).Text, /passcode is not valid/);
   await answer(run, FB.passcode, '77');
   assert.equal(lastPrompt(run.mock).FeedbackId, FB.confirm);
 });

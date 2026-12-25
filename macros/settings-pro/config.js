@@ -21,12 +21,16 @@ export const config = {
   // and {q} must come after the host (after the first '/', '?' or '#'); no user:password@ in it
   searchUrl: 'https://duckduckgo.com/?q={q}',
 
-  // Empty: any http(s) address can be opened. Otherwise only these hosts: 'example.com' (exactly that host) or '.example.com'
+  // Empty: any http(s) address can be opened. Otherwise the panel opens only these hosts (links inside a page are not limited): 'example.com' (exactly that host) or '.example.com'
   // (every host below it, not example.com itself). Text that is searched needs the host of searchUrl in the list as well
   webAllowedHosts: [],
 
   // true: when a call starts and "Hide all UI" is on, it is switched off for the call and switched on again when the call ends
   showUiDuringCalls: false,
+
+  // true: a user interface that was hidden with "Hide all UI" of this panel is shown again when the device goes into standby.
+  // Without it the only way back is the web interface or the API
+  restoreUiOnStandby: false,
 
   // 'auto' follows the device UI language (German -> 'de', anything else -> 'en'); 'en' or 'de' forces one
   language: 'auto',

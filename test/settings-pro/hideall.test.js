@@ -1,6 +1,6 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, restart, cleanupAll, advance, press, pressWithPin, enterPin, pinPrompts, configSets, STORAGE_NAME, W } from './helpers.js';
+import { boot, restart, cleanupAll, advance, answerHide, hideAll, press, pressWithPin, enterPin, pinPrompts, configSets, STORAGE_NAME, W } from './helpers.js';
 
 afterEach(cleanupAll);
 
@@ -102,7 +102,7 @@ test('and it is not switched off again within the same call', async () => {
 test('a change in the panel during the call is respected', async () => {
   const run = await boot(withUi);
   await call(run, 1);
-  await pressWithPin(run, W.hideAll, 'changed', 'on');
+  await hideAll(run);
   assert.deepEqual(values(run.mock), ['False', 'True']);
   await call(run, 0);
   assert.deepEqual(values(run.mock), ['False', 'True']);
@@ -138,7 +138,7 @@ test('a failed write of the user keeps the pending restore: the call end still r
   await call(run, 1);
   assert.equal(store(run.mock).hideAllDuringCall, true);
   run.mock.failConfigSet(HIDE, new Error('busy'), { times: 1 });
-  await pressWithPin(run, W.hideAll, 'changed', 'on');
+  await hideAll(run);
   assert.equal(run.mock.getConfig(HIDE), 'False', 'the user write failed');
   assert.equal(store(run.mock).hideAllDuringCall, true, 'the flag is only cleared after a write that worked');
   await call(run, 0);
@@ -149,7 +149,7 @@ test('a failed write of the user keeps the pending restore: the call end still r
 test('a write of the user that worked clears the flag, so the call end changes nothing', async () => {
   const run = await boot(withUi);
   await call(run, 1);
-  await pressWithPin(run, W.hideAll, 'changed', 'on');
+  await hideAll(run);
   assert.equal(store(run.mock).hideAllDuringCall, false);
   const writes = values(run.mock).length;
   await call(run, 0);
@@ -207,7 +207,7 @@ test('a call that starts while the PIN prompt for switching HideAll on is open l
   await call(run, 1);
   assert.deepEqual(values(run.mock), []);
   await enterPin(run);
-  await advance(run, 100);
+  await answerHide(run);
   assert.deepEqual(values(run.mock), ['True']);
   await call(run, 0);
   assert.deepEqual(values(run.mock), ['True']);
@@ -243,4 +243,58 @@ test('a failed switch-off of HideAll is tried again at the next change of the ca
   await advance(run, 100);
   assert.equal(run.mock.getConfig(HIDE), 'True');
   assert.equal(W.hideAll, 'prjSP_hideall');
+});
+
+test('HideAll that an administrator switches on during a call stays on when a second call joins', async () => {
+  const run = await boot({ overrides: { showUiDuringCalls: true }, config: { [HIDE]: 'False' } });
+  await call(run, 1);
+  run.mock.setConfig(HIDE, 'True');
+  await advance(run, 100);
+  await call(run, 2);
+  assert.deepEqual(values(run.mock), []);
+  await call(run, 0);
+  assert.equal(run.mock.getConfig(HIDE), 'True');
+  await call(run, 1);
+  assert.deepEqual(values(run.mock), ['False'], 'the next call shows the user interface again');
+});
+
+test('restoreUiOnStandby: standby shows what the toggle of the panel hid, also after a restart', async () => {
+  const overrides = { restoreUiOnStandby: true };
+  const first = await boot({ overrides });
+  await hideAll(first);
+  assert.equal(first.mock.getConfig(HIDE), 'True');
+  first.mock.setStatus('Standby State', 'Halfwake');
+  await advance(first, 100);
+  assert.equal(first.mock.getConfig(HIDE), 'True', 'halfwake changes nothing');
+  const second = await restart(first);
+  second.mock.setStatus('Standby State', 'Standby');
+  await advance(second, 1000);
+  assert.equal(second.mock.getConfig(HIDE), 'False');
+  assert.equal(store(second.mock).hideAllByPanel, false);
+});
+
+test('restoreUiOnStandby leaves alone what somebody else hid, and is off by default', async () => {
+  const run = await boot({ overrides: { restoreUiOnStandby: true }, config: { [HIDE]: 'True' } });
+  run.mock.setStatus('Standby State', 'Standby');
+  await advance(run, 1000);
+  assert.equal(run.mock.getConfig(HIDE), 'True');
+  cleanupAll();
+  const off = await boot();
+  await hideAll(off);
+  off.mock.setStatus('Standby State', 'Standby');
+  await advance(off, 1000);
+  assert.equal(off.mock.getConfig(HIDE), 'True');
+});
+
+test('restoreUiOnStandby: shown again while the macro was off, then hidden by somebody else: standby leaves it hidden', async () => {
+  const first = await boot({ overrides: { restoreUiOnStandby: true } });
+  await hideAll(first);
+  const second = await restart(first, { config: { [HIDE]: 'False' } });
+  await advance(second, 100);
+  assert.equal(store(second.mock).hideAllByPanel, false);
+  second.mock.setConfig(HIDE, 'True');
+  await advance(second, 100);
+  second.mock.setStatus('Standby State', 'Standby');
+  await advance(second, 1000);
+  assert.equal(second.mock.getConfig(HIDE), 'True');
 });

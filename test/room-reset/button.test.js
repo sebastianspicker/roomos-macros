@@ -60,8 +60,8 @@ test('a click asks for a confirmation with Reset and Cancel, nothing happens bef
   await advance(run);
   const [prompt] = prompts(run.mock);
   assert.equal(prompt.args.FeedbackId, FEEDBACK);
-  assert.equal(prompt.args['Option.1'], 'Reset');
-  assert.equal(prompt.args['Option.2'], 'Cancel');
+  assert.equal(prompt.args['Option.1'], 'Cancel');
+  assert.equal(prompt.args['Option.2'], 'Reset');
   assert.equal(prompts(run.mock).length, 1);
   await advance(run, 60000);
   assert.deepEqual(actionKeys(run.mock), []);
@@ -78,21 +78,21 @@ test('a click on another panel does not ask', async () => {
 
 test('Reset runs the reset at once, without the debounce', async () => {
   const run = await boot({ overrides: { ...BUTTON, debounceSeconds: 300 }, status: DIRTY });
-  promptResponse(run.mock, FEEDBACK, '1');
+  promptResponse(run.mock, FEEDBACK, '2');
   await advance(run, 100);
   assert.deepEqual(resets(run.mock).map((m) => m.data.trigger), ['button']);
   assert.equal(run.mock.getStatus('Audio Microphones Mute'), 'Off');
   //a second press right after: the button is not held back by the debounce either
-  promptResponse(run.mock, FEEDBACK, '1');
+  promptResponse(run.mock, FEEDBACK, '2');
   await advance(run, 100);
   assert.equal(resets(run.mock).length, 2);
 });
 
 test('Cancel and other answers do nothing', async () => {
   const run = await boot({ overrides: BUTTON, status: DIRTY });
-  promptResponse(run.mock, FEEDBACK, '2');
-  promptResponse(run.mock, 'prjRR_fb_confirm2', '1');
-  promptResponse(run.mock, 'other_feedback', '1');
+  promptResponse(run.mock, FEEDBACK, '1');
+  promptResponse(run.mock, 'prjRR_fb_confirm2', '2');
+  promptResponse(run.mock, 'other_feedback', '2');
   promptResponse(run.mock, FEEDBACK, '3');
   await advance(run, 1000);
   assert.equal(resets(run.mock).length, 0);
@@ -101,7 +101,7 @@ test('Cancel and other answers do nothing', async () => {
 
 test('Reset in a call does nothing', async () => {
   const run = await boot({ overrides: BUTTON, status: { ...DIRTY, [CALLS]: '1' } });
-  promptResponse(run.mock, FEEDBACK, '1');
+  promptResponse(run.mock, FEEDBACK, '2');
   await advance(run, 1000);
   assert.equal(resets(run.mock).length, 0);
   assert.match(infoLines(run.mock).join('\n'), /Room reset \(button\) skipped: a call is running/);
@@ -111,7 +111,7 @@ test('Reset during USB mode does nothing', async () => {
   const run = await boot({ overrides: BUTTON, status: DIRTY });
   fromPeer(run.mock, 'usb-mode/state', { active: true });
   await advance(run);
-  promptResponse(run.mock, FEEDBACK, '1');
+  promptResponse(run.mock, FEEDBACK, '2');
   await advance(run, 1000);
   assert.equal(resets(run.mock).length, 0);
 });
@@ -133,3 +133,26 @@ for (const profile of Object.keys(PROFILES)) {
     assertNoPanelResave(first.mock, second.mock);
   });
 }
+
+test('the button says how the reset ended; the other triggers stay silent', async () => {
+  const alertTexts = (mock) => mock.ui.filter((entry) => entry.kind === 'alert display').map((entry) => entry.args.Text);
+  const run = await boot({ overrides: BUTTON, status: DIRTY });
+  promptResponse(run.mock, FEEDBACK, '2');
+  await advance(run, 1000);
+  assert.equal(resets(run.mock).length, 1);
+  assert.deepEqual(alertTexts(run.mock), ['The room has been reset.']);
+  cleanupAll();
+
+  const partly = await boot({ overrides: BUTTON, status: DIRTY });
+  partly.mock.failCommand('video selfview set');
+  promptResponse(partly.mock, FEEDBACK, '2');
+  await advance(partly, 1000);
+  assert.deepEqual(alertTexts(partly.mock), ['Some settings could not be reset. Please call AV/IT support.']);
+  cleanupAll();
+
+  const standby = await boot({ overrides: BUTTON, status: DIRTY });
+  standby.mock.setStatus('Standby State', 'Halfwake');
+  await advance(standby, 1000);
+  assert.equal(resets(standby.mock).length, 1);
+  assert.deepEqual(alertTexts(standby.mock), []);
+});

@@ -11,23 +11,23 @@ import { ID_REGEX, TARGETS, MAX_TOPICS, MAX_LINES, MAX_LINE_LENGTH, MAX_URL_LENG
 const BUILT_IN = [
   {
     id: 'usbmode', needs: 'USB_Mode_Version_2', panels: ['prjUSB_widget_disabled', 'prjUSB_widget_enabled'],
-    title: { en: 'USB mode / laptop as camera', de: 'USB-Modus / Laptop als Kamera' },
+    title: { en: 'Meeting on my laptop', de: 'Meeting am Laptop' },
     lines: {
       en: [
-        'Tap \'Enable USB Mode\' on the home screen.',
+        'Connect your laptop to the HDMI and USB cable of the room, then tap \'Meeting on my laptop\' on the home screen.',
         'In the app on your laptop (Zoom, Teams, ...) choose the USB camera and the USB microphone of the room. The sound plays on the room display.',
-        'When you are done, tap \'Disable USB Mode\'.'
+        'When you are done, tap \'End laptop mode\'.'
       ],
       de: [
-        'Tippen Sie auf dem Startbildschirm auf \'USB-Modus aktivieren\'.',
+        'Verbinden Sie Ihren Laptop mit dem HDMI- und dem USB-Kabel des Raums und tippen Sie auf dem Startbildschirm auf \'Meeting am Laptop\'.',
         'Wählen Sie in der App auf Ihrem Laptop (Zoom, Teams, ...) die USB-Kamera und das USB-Mikrofon des Raums. Der Ton kommt über das Raumdisplay.',
-        'Zum Beenden tippen Sie auf \'USB-Modus beenden\'.'
+        'Zum Beenden tippen Sie auf \'Laptop-Modus beenden\'.'
       ]
     }
   },
   {
     id: 'zoom', needs: 'Join_Zoom', panels: ['prjZOOM_join'],
-    title: { en: 'Join a Zoom meeting', de: 'Zoom-Besprechung beitreten' },
+    title: { en: 'Join a Zoom meeting', de: 'Zoom-Meeting beitreten' },
     lines: {
       en: [
         'Tap \'Join Zoom\' on the home screen.',
@@ -43,16 +43,16 @@ const BUILT_IN = [
   },
   {
     id: 'sip', needs: 'SIP_Join', panels: ['prjSIP_join'],
-    title: { en: 'Join a video conference', de: 'Videokonferenz beitreten' },
+    title: { en: 'Join a SIP meeting', de: 'SIP-Meeting beitreten' },
     lines: {
       en: [
-        "Tap 'Video conference' on the home screen and choose the service if you are asked (e.g. DFNconf).",
+        "Tap 'Other meeting (SIP)' on the home screen and choose the service if you are asked (e.g. DFNconf).",
         'Enter the meeting number from your invitation.',
         'Enter the PIN if you have one, or leave it empty. It is sent by itself once the call is connected.'
       ],
       de: [
-        "Tippen Sie auf dem Startbildschirm auf 'Videokonferenz' und wählen Sie den Dienst, falls gefragt (z. B. DFNconf).",
-        'Geben Sie die Konferenznummer aus Ihrer Einladung ein.',
+        "Tippen Sie auf dem Startbildschirm auf 'Anderes Meeting (SIP)' und wählen Sie den Dienst, falls gefragt (z. B. DFNconf).",
+        'Geben Sie die Meeting-Nummer aus Ihrer Einladung ein.',
         'Geben Sie die PIN ein, falls Sie eine haben, oder lassen Sie das Feld leer. Sie wird nach dem Verbindungsaufbau automatisch gesendet.'
       ]
     }
@@ -62,18 +62,18 @@ const BUILT_IN = [
     title: { en: 'Report a problem', de: 'Problem melden' },
     lines: {
       en: [
-        'If something does not work, tap \'Help\' on the home screen.',
+        'If something does not work, tap \'Request help\' on the home screen.',
         'Choose what is wrong and send the request.'
       ],
       de: [
-        'Wenn etwas nicht funktioniert, tippen Sie auf dem Startbildschirm auf \'Hilfe\'.',
+        'Wenn etwas nicht funktioniert, tippen Sie auf dem Startbildschirm auf \'Hilfe anfordern\'.',
         'Wählen Sie aus, was nicht funktioniert, und senden Sie die Meldung ab.'
       ]
     }
   },
   {
     id: 'reset', needs: 'Room_Reset',
-    title: { en: 'After the meeting', de: 'Nach der Besprechung' },
+    title: { en: 'After the meeting', de: 'Nach dem Meeting' },
     lines: {
       en: [
         'End the call and unplug your laptop.',
@@ -81,7 +81,7 @@ const BUILT_IN = [
       ],
       de: [
         'Beenden Sie den Anruf und trennen Sie Ihren Laptop.',
-        'Der Raum setzt sich nach der Besprechung selbst zurück.'
+        'Der Raum setzt sich nach dem Meeting selbst zurück.'
       ]
     },
     extra: {
@@ -301,9 +301,11 @@ export function buildTopics({ config, prepared, installed, log, quiet = false })
   //An admin topic with the id of a built-in one takes its place
   const replaced = builtIn.map((topic) => admin.find((own) => own.id === topic.id) || topic);
   const added = admin.filter((own) => !builtIn.some((topic) => topic.id === own.id));
-  const room = MAX_TOPICS - added.length;
-  if (replaced.length > room && !quiet) {
+  //Own topics always stay, also one that took the place of a built-in one: only built-in topics make room
+  const room = MAX_TOPICS - admin.length;
+  if (replaced.length + added.length > MAX_TOPICS && !quiet) {
     log.warn({ 'Message': `At most ${MAX_TOPICS} topics fit, only the first ${room} built-in topics are shown`, 'Associated_Function': 'buildTopics()' });
   }
-  return replaced.slice(0, room).concat(added);
+  let free = room;
+  return replaced.filter((topic) => admin.includes(topic) || free-- > 0).concat(added);
 }

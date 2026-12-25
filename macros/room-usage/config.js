@@ -24,6 +24,9 @@ export const config = {
     presence: true,
     // peopleMax and peopleAvg: needs people counting on the device
     peopleCount: true,
+    // 0 to 10. A count of one or two can point to a single person. With 3, an interval with at most 2 people says "peopleBelow: 3"
+    // instead of the figures. 0 = always the figures
+    minPeople: 0,
     // noiseAvg and noiseMax in dBA
     ambientNoise: true,
     // inCallMinutes

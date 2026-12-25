@@ -161,6 +161,7 @@ export async function installPanel({ id, xml, storage, log = createLogger('panel
 
   let changed = false;
   let unknownHash = false;
+  let replaces = false;
   if (storage) {
     let stored;
     try {
@@ -173,9 +174,15 @@ export async function installPanel({ id, xml, storage, log = createLogger('panel
       }
     }
     changed = unknownHash || stored !== hash;
+    replaces = Boolean(stored) && stored !== hash;
   }
   if (!missing && !changed) {
     return { saved: false, ok: true };
+  }
+  if (replaces) {
+    //From here the device may show another panel than the stored hash says, so the old hash goes first: when the new one cannot be
+    //stored, the next start saves the panel again
+    await storage.write(key, '').catch((e) => log.warn({ 'Error': e, 'Message': `The old hash of the panel "${id}" cannot be cleared`, 'Associated_Function': 'installPanel()' }));
   }
 
   try {

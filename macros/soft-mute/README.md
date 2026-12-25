@@ -1,6 +1,6 @@
 # Soft_Mute
 
-A button on the home screen mutes and unmutes the microphones of a Cisco device **outside calls**. Its name and colour always show the live state: red "Microphone off", green "Microphone on". Options: keep the microphones muted after a call, mute when the device wakes up, and a privacy mode.
+A button on the home screen mutes and unmutes the microphones of a Cisco device **outside calls**. Its name and colour always show the live state: red "Mic is off", green "Mic is on". Options: keep the microphones muted after a call, mute when the device wakes up, and a privacy mode.
 
 Rewrite of the "Soft Mute" sample from [CiscoDevNet/roomdevices-macros-samples](https://github.com/CiscoDevNet/roomdevices-macros-samples) by Tore Bjolseth (MIT License, Copyright (c) 2018 Cisco Systems). The macro's banner holds the licence text. Unlike the sample, it reads the state from the device instead of hardcoding it, and uses the value of the status event, so a change needs no extra read. It awaits button updates and runs them one at a time. It has texts in English and German, and the options below.
 
@@ -24,12 +24,12 @@ The settings are at the top of the macro. Changes on the device take effect when
 | `colors` | `{ muted: '#d43b52', unmuted: '#148579' }` | Button colours as `#RRGGBB`; an invalid value falls back to the default with a warning |
 | `keepMutedAfterCall` | `false` | Mute again after a call that ended with the microphones muted |
 | `muteOnWake` | `false` | Mute when the device wakes up from standby or halfwake |
-| `privacy` | `{ enabled: false, muteVideo: true, doNotDisturb: true }` | Privacy mode, see below |
+| `privacy` | `{ enabled: false, muteVideo: true, doNotDisturb: true, endOnStandby: true }` | Privacy mode, see below |
 | `muteOnCallStart` | `false` | Mute when a call connects, unless the microphones are muted already (for example by privacy mode) |
 | `muteGuard` | `{ enabled: false, onlyInCall: true, levelThreshold: 30, holdSeconds: 2, cooldownSeconds: 30, connectors: 'auto', offerUnmute: true }` | Mute_Guard, see below |
 | `removeUpstreamPanel` | `true` | At start, remove the button `soft-mute` of the upstream sample (only this exact PanelId) |
 | `language` | `'auto'` | `'auto'` follows the device language (German gives German, anything else English); `'en'` or `'de'` forces one |
-| `texts` | `{ en: {}, de: {} }` | Overrides of single texts: `muted`, `unmuted`, `privacyOn`, `privacyOff`, `alertTitle`, `muteFailedText`, `inCallOnlyText`, `privacyFailedText`, `guardText`, `guardUnmute` |
+| `texts` | `{ en: {}, de: {} }` | Overrides of single texts: `muted`, `unmuted`, `privacyOn`, `privacyOff`, `alertTitle`, `muteFailedText`, `inCallOnlyText`, `privacyFailedText`, `privacyNoMicText`, `guardText`, `guardStay`, `guardUnmute` |
 
 If the upstream sample is still installed as a macro, deactivate it, because it saves its button again at every start.
 
@@ -57,23 +57,29 @@ muteOnWake sends `Audio Microphones Mute` when `Standby State` changes from `Sta
 
 ## Privacy mode
 
-`privacy.enabled: true` adds a second button, `prjMUTE_privacy` ("Privacy" / "Privacy on").
+`privacy.enabled: true` adds a second button, `prjMUTE_privacy` ("Privacy is off" / "Privacy is on").
 
 Privacy on mutes the microphones, mutes the video with `muteVideo` (`Video Input MainVideo Mute`), and with `doNotDisturb` activates Do Not Disturb for 24 hours (`Conference DoNotDisturb Activate`). While privacy stays on, the macro sends the Activate again every 23 hours, so Do Not Disturb does not run out.
 
+Muting the microphones is not optional. If they cannot be muted, nothing else is switched, the button stays off and an alert says so.
+
 A status that cannot be read counts as not set: the step is sent. A missing `muteVideo` or `doNotDisturb` is `true`.
 
-Privacy off undoes only what privacy changed itself. A Do Not Disturb that was already active, or microphones already muted, stay as they were. If a step cannot be undone, the alert says so, and privacy stays on for that step only while the rest is undone. The next tap tries again.
+Privacy off undoes only what privacy changed itself. A Do Not Disturb that was already active, or microphones already muted, stay as they were. If a step cannot be undone, the rest still is, and an alert says so. The button shows off as soon as the microphones are live, even when the video or Do Not Disturb is still set; the macro tries to undo those again after 10 seconds, 1 minute and 5 minutes and at the next start. Only while the microphones could not be unmuted does the button stay on, and the next tap tries again.
+
+With `endOnStandby: true` (the default) privacy also ends when the device goes into standby (not in halfwake, where people may still sit in the room). With `false`, privacy that somebody forgot stays on overnight: the next person starts with muted microphones, and Room_Reset leaves the room alone.
 
 `Soft_Mute_Storage` (key `privacy`) keeps the state and what privacy changed, so privacy still ends correctly after a restart of the macros.
 
 ### Restart
 
-If privacy was active, the start reapplies each step privacy owns that the device no longer shows: it mutes the microphones, sends Video Mute, or activates Do Not Disturb (24 hours). This also covers a restart in the middle of switching privacy on.
+If privacy was active, the start reapplies each step privacy owns that the device no longer shows: it mutes the microphones, or sends Video Mute. Do Not Disturb is always activated again, so its 24 hours start anew. This also covers a restart in the middle of switching privacy on.
 
 ### While privacy is active
 
-Any unmute of the microphones, also with the mute button, ends privacy. The macro undoes the video mute and Do Not Disturb that privacy set (info log), and the privacy button shows off.
+When somebody unmutes the microphones, privacy ends. The macro undoes the video mute and Do Not Disturb that privacy set (info log), and the privacy button shows off.
+
+When the device unmutes them because a call ended (`Conference MicUnmuteOnDisconnect Mode: On`), privacy stays on and the macro mutes them again. It can't see who unmuted, so it goes by the time: an unmute within 8 seconds after the end of a call, or within 3 seconds before it, counts as one of the device. That is why privacy ends 3 seconds late when somebody unmutes with the button of the device during a call. The mute button of this macro always ends privacy at once.
 
 If Do Not Disturb ends (for example because someone switches it off), or someone unmutes the video from outside, only that step is cleared. Privacy leaves it alone when it ends, and stays on for the other steps.
 
@@ -81,7 +87,7 @@ If Do Not Disturb ends (for example because someone switches it off), or someone
 
 The macro publishes the state on the bus as `privacy/state`, `{ active }`, retained, so another macro such as Room_Reset can query it. It is published again when privacy ends, whoever ends it.
 
-If a step fails, the microphones included, the others still run, the failed step is not undone later, and an alert is shown.
+If the microphones cannot be muted, privacy stays off and nothing else is switched. If another step fails, the others still run and the failed step is not undone later. Both show an alert. After a restart of the macros, privacy that was on mutes the microphones again; if that fails three times it ends, camera and Do Not Disturb included, with an alert.
 
 With `privacy.enabled: false` the macro ends a privacy mode that is still active, removes the button `prjMUTE_privacy` and publishes `{ active: false }` once. If undoing fails, it keeps the stored state for the next start to try again, logs an error and shows the alert. The button goes anyway.
 
@@ -91,7 +97,7 @@ With `privacy.enabled: false` the macro ends a privacy mode that is still active
 
 Set `muteGuard.enabled: true`. Mute_Guard runs while the microphones are muted (`Audio Microphones Mute` is `On`) and, with `onlyInCall`, a call is active. It then starts `Audio VuMeter Start` (`ConnectorType: Microphone`) on the chosen connectors and listens to the level events.
 
-When the level stays at or above `levelThreshold` for `holdSeconds`, the macro shows the prompt "Your microphone is muted" ("Ihr Mikrofon ist stummgeschaltet"), at most once per `cooldownSeconds`. Its option "Unmute" ("Stummschaltung aufheben") unmutes. With `offerUnmute: false` the macro shows an alert without the option.
+When the level stays at or above `levelThreshold` for `holdSeconds`, the macro shows the prompt "Your microphone is muted" ("Ihr Mikrofon ist stummgeschaltet"), at most once per `cooldownSeconds`. Its first option "Stay muted" ("Stumm bleiben") changes nothing, "Unmute" ("Stummschaltung aufheben") unmutes. With `offerUnmute: false` the macro shows an alert without the option.
 
 ### levelThreshold
 
@@ -133,33 +139,33 @@ The VuMeter event path and fields, the connector list and the behaviour of a rep
 
 | # | Check | Expected | Result |
 |---|---|---|---|
-| 1 | Install and enable the macro | Button "Microphone on" (green) on the home screen; `Soft_Mute_Storage` exists | |
-| 2 | Tap the button | Microphones muted, button "Microphone off" (red), mute LED/touch panel shows mute | |
+| 1 | Install and enable the macro | Button "Mic is on" (green) on the home screen; `Soft_Mute_Storage` exists | |
+| 2 | Tap the button | Microphones muted, button "Mic is off" (red), mute LED/touch panel shows mute | |
 | 3 | Tap again | Unmuted, button green | |
 | 4 | Mute with the touch panel / remote | Button follows within a second | |
 | 5 | Restart the macros while muted | Button red, no second button, no log warnings | |
 | 6 | `Audio Microphones Mute Enabled: InCallOnly`, restart the macro | One warning in the log, configuration unchanged | |
-| 7 | Device language German / change it live | Button "Mikrofon an" / "Mikrofon aus"; changes without restart | |
+| 7 | Device language German / change it live | Button "Mikrofon ist an" / "Mikrofon ist aus"; changes without restart | |
 | 8 | `keepMutedAfterCall: true`: mute in a call, end the call | Device unmutes, macro mutes again within a few seconds (log) | |
 | 9 | `keepMutedAfterCall: true`: unmuted at call end | Stays unmuted | |
 | 10 | `muteOnWake: true`: standby, wake with the touch panel | Microphones muted after waking | |
 | 11 | Upstream macro installed, button `soft-mute` present, start `Soft_Mute` | Button `soft-mute` removed (log), other buttons such as `panel_1` untouched | |
-| 12 | `privacy.enabled: true`: tap "Privacy" | Microphones muted, video muted, Do Not Disturb active, button "Privacy on" | |
+| 12 | `privacy.enabled: true`: tap "Privacy is off" | Microphones muted, video muted, Do Not Disturb active, button "Privacy is on" | |
 | 13 | Tap again | All undone; both buttons green | |
 | 14 | Do Not Disturb active before privacy, then privacy on/off | Do Not Disturb still active afterwards | |
-| 15 | Privacy on, restart the macros, privacy off | Button stayed "Privacy on"; everything undone | |
+| 15 | Privacy on, restart the macros, privacy off | Button stayed "Privacy is on"; everything undone | |
 | 16 | Old RoomOS build where Panel Update does not accept Name: tap the button | One warning, the button is saved again and still follows the state | |
 | 17 | `Audio Microphones Mute Enabled: InCallOnly`, tap the button outside a call | Alert "Muting outside calls is disabled on this device.", no mute; in a call the tap toggles | |
 | 18 | `keepMutedAfterCall: true`: mute in a call, end the call; repeat and watch whether the device unmutes before or after the call ends (log timestamps) | Muted again within a few seconds in both orders; one `Audio Microphones Mute` | |
 | 19 | `keepMutedAfterCall: true`: unmuted during the whole call, end the call | Stays unmuted, no mute command | |
 | 20 | `location: 'HomeScreenAndCallControls'`, start a call | Button also visible in the call controls | |
 | 21 | `privacy.muteVideo: false` / `doNotDisturb: false`, privacy on and off | Only the microphones (and the other enabled step) change | |
-| 22 | Make a privacy step fail (for example `Conference DoNotDisturb Activate` rejected), privacy on and off | Alert; the other steps run; the failed step is not undone | |
+| 22 | Make a privacy step fail (for example `Conference DoNotDisturb Activate` rejected), privacy on and off | Alert; the other steps run; the failed step is not undone. If it is the microphones that fail: alert, nothing else is switched, the button stays off | |
 | 23 | Privacy on / off, watch the message bus (`Message Send` events) | `privacy/state` with `{ active: true }` / `{ active: false }` | |
 | 24 | Privacy on, set `privacy.enabled: false`, save the macro | Privacy ended (everything undone), button removed, one `{ active: false }` message | |
 | 25 | Privacy on, tap the mute button | Microphones unmuted, video and Do Not Disturb undone, privacy button shows off | |
 | 26 | Privacy on, end Do Not Disturb manually | Privacy stays on; ending privacy does not call Deactivate | |
-| 27 | Stop the macro runtime while privacy is on, change a step by hand (unmute / unmute video / end Do Not Disturb), start it | The missing steps are applied again, button "Privacy on" | |
+| 27 | Stop the macro runtime while privacy is on, change a step by hand (unmute / unmute video / end Do Not Disturb), start it | The missing steps are applied again, button "Privacy is on" | |
 | 28 | `muteOnWake: true`: halfwake, then wake with the touch panel | Muted after Halfwake -> Off | |
 | 29 | `muteGuard.enabled: true`, join a call, mute, speak for 3 seconds | Prompt "Your microphone is muted" with "Unmute"; log shows `Audio VuMeter Start` per microphone connector | |
 | 30 | Same, but clap once or cough briefly | No prompt | |
@@ -174,7 +180,7 @@ The VuMeter event path and fields, the connector list and the behaviour of a rep
 | 39 | Mute_Guard on, no USB_Mode macro installed | One warning "USB mode did not answer"; meters only on the microphone connectors other than 2 | |
 | 40 | Mute_Guard on, muted in a call, no speech for 30 seconds | A second `Audio VuMeter Start` after 10 seconds and one warning after 20 seconds only if no level event arrives at all | |
 | 41 | `muteOnWake: true`, USB mode on, let the device go to halfwake and wake it | The microphones stay unmuted (log: "The device woke up during USB mode") | |
-| 42 | Privacy on while `Status Video Input MainVideoMute` cannot be read (busy device) | Video still muted and Do Not Disturb active; no false "Privacy on" with a live camera | |
+| 42 | Privacy on while `Status Video Input MainVideoMute` cannot be read (busy device) | Video still muted and Do Not Disturb active; no false "Privacy is on" with a live camera | |
 | 43 | `muteOnWake: 'false'` (text) | Warning "muteOnWake must be true or false"; the device does not mute on wake | |
 | 44 | Mute_Guard on, `Audio VuMeter Start` rejected at the mute, accepted later | The Start is sent again after 60 seconds | |
 | 45 | Privacy on, wait 23 hours (or set the device clock forward) | `Conference DoNotDisturb Activate` sent again, Do Not Disturb still active after 24 hours | |

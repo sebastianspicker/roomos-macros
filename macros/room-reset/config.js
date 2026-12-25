@@ -50,7 +50,7 @@ export const config = {
   // 'auto' follows the device UI language (German -> 'de', anything else -> 'en'); 'en' or 'de' forces one
   language: 'auto',
 
-  // Overrides of single texts (keys: panelName, confirmTitle, confirmText, optionReset, optionCancel), e.g.
+  // Overrides of single texts (keys: see the README of the macro), e.g.
   // texts: { en: { panelName: 'Tidy up' }, de: { panelName: 'Aufräumen' } }
   texts: { en: {}, de: {} }
 };

@@ -26,7 +26,7 @@ The options are at the top of the macro. Edits on the device take effect when yo
 | Option | Default | Meaning |
 |---|---|---|
 | `triggers.callEnded` | `true` | Reset `debounceSeconds` after the last call ended |
-| `triggers.standby` | `'Halfwake'` | `'Halfwake'`: reset on halfwake and on standby. `'Standby'`: on standby only. `'Off'`: never |
+| `triggers.standby` | `'Halfwake'` | `'Halfwake'`: reset on halfwake (not on the way up from standby) and on standby. `'Standby'`: on standby only. `'Off'`: never |
 | `triggers.bookingEnded` | `false` | Reset when the booking that contains now has ended (Bookings List), if nobody is in a call |
 | `triggers.idleMinutes` | `0` | `0` = off, else 1 to 1440. Reset once when nobody has been in the room and no call has run for this many minutes |
 | `triggers.button` | `false` | The home screen button "Reset room" with a confirmation prompt |
@@ -34,7 +34,7 @@ The options are at the top of the macro. Edits on the device take effect when yo
 | `debounceSeconds` | `10` | 0 to 300. Triggers within this time give one reset |
 | `actions.volume` | `50` | 0 to 100, or `null` to leave the volume alone |
 | `actions.unmuteMicrophones` | `true` | `Audio Microphones Unmute` when muted |
-| `actions.stopPresentation` | `true` | `Presentation Stop` when a local presentation runs |
+| `actions.stopPresentation` | `true` | `Presentation Stop` when a local presentation runs. At the end of a call or booking a presentation stays while somebody is in the room (`RoomAnalytics PeoplePresence` is `Yes`): a guest who hangs up must not take the slides away from a lecture |
 | `actions.doNotDisturbOff` | `true` | `Conference DoNotDisturb Deactivate` when active |
 | `actions.selfviewOff` | `true` | `Video Selfview Set Mode: Off` when on |
 | `actions.unmuteMainVideo` | `true` | `Video Input MainVideo Unmute` when muted |
@@ -44,7 +44,7 @@ The options are at the top of the macro. Edits on the device take effect when yo
 | `skipDuringUsbMode` | `true` | No reset while USB mode is on (bus topic `usb-mode/state`) |
 | `skipDuringPrivacy` | `true` | No reset while the privacy mode of Soft_Mute is on (bus topic `privacy/state`) |
 | `language` | `'auto'` | `'auto'` follows the device language: German for German, English otherwise. `'en'` / `'de'` forces one |
-| `texts` | `{ en: {}, de: {} }` | Overrides of single texts: `panelName`, `confirmTitle`, `confirmText`, `optionReset`, `optionCancel`, `alertTitle`, `alertCall`, `alertUsb`, `alertPrivacy`, `alertRunning`, `alertUnknown`, `alertStopped` |
+| `texts` | `{ en: {}, de: {} }` | Overrides of single texts: `panelName`, `confirmTitle`, `confirmText`, `optionReset`, `optionCancel`, `alertTitle`, `alertDone`, `alertPartly`, `alertCall`, `alertUsb`, `alertPrivacy`, `alertRunning`, `alertUnknown`, `alertStopped` |
 
 ## Triggers
 
@@ -74,7 +74,7 @@ After any reset, the next idle reset needs presence to have been `Yes` in the me
 
 ### button
 
-The panel `prjRR_panel` on the home screen ("Reset room" / "Raum zurücksetzen"). A tap shows a prompt (FeedbackId `prjRR_fb_confirm`) with "Reset" and "Cancel". "Reset" runs the reset at once, without the debounce, but still never in a call.
+The panel `prjRR_panel` on the home screen ("Reset room" / "Raum zurücksetzen"). A tap shows a prompt (FeedbackId `prjRR_fb_confirm`) with "Cancel" and "Reset". "Reset" runs the reset at once, without the debounce, but still never in a call. Afterwards an alert says that the room has been reset, or that some settings could not be reset.
 
 If the confirmed reset doesn't happen (a call is running, USB mode or privacy is on, a reset is already running, the calls can't be read, or the run was stopped, see below), an alert shows the reason for 5 seconds, in German or English. Automatic triggers never show an alert.
 
@@ -88,7 +88,7 @@ At most one request is accepted per 60 seconds, measured with `Date.now()`. A cl
 
 The trigger name is `request:<reason>` (or `request`), as shown in the info line of the reset and in `room-reset/done`. A request during a call resets nothing and isn't repeated. `triggers.callEnded` resets the room after the call, if it is on.
 
-The macro doesn't check the sender of a bus message, and any xAPI user can send `Message Send`. So a request is no more powerful than the button: the worst case is one reset, with the checks above, at most once a minute. With `triggers.request: false` the macro doesn't listen to the topic.
+The macro doesn't check the sender of a bus message, and any xAPI user can send `Message Send`. So a request is no more powerful than the button: the worst case is one reset, with the checks above, at most once a minute (see "USB mode and privacy" for messages that claim a state is over). With `triggers.request: false` the macro doesn't listen to the topic.
 
 ### Debounce and coalescing
 
@@ -107,6 +107,8 @@ The steps that already ran stay done. They are all harmless: the room just isn't
 ## Deferred reset after USB mode or privacy
 
 A reset skipped or stopped because USB mode or privacy is active is remembered: only the latest one, and never the button. When the bus then reports that the last active one has ended (`{ active: false }`), the macro asks for that trigger again after `debounceSeconds`. The delay gives USB Mode time to restore the room after it left USB mode. The checks (no call, nothing active) are made again when the reset starts.
+
+If USB mode or privacy lasted longer than 10 minutes after the trigger, the room may be in use again. The reset then runs only when the device reports nobody in the room (`RoomAnalytics PeoplePresence` is `No`) and no local presentation. Otherwise it is dropped with an info line.
 
 The remembered trigger is forgotten once a reset has run, whichever trigger started it. If nothing was skipped, the end of USB mode or privacy resets nothing.
 
@@ -141,9 +143,9 @@ Both macros publish their state on the macro bus (`Message Send` with a small JS
 
 At start, Room_Reset queries both states, waiting at most 2 seconds for each, and then follows the updates. No answer counts as "not active": the other macro isn't installed or hasn't started. Only `{ active: true | false }` is accepted. Anything else is ignored with a debug line.
 
-While one of them is active, a reset is skipped with an info line, and the trigger is not remembered: the next trigger decides again. With `skipDuringUsbMode` / `skipDuringPrivacy` set to `false`, the macro neither asks for nor follows the topic.
+While one of them is active, a reset is skipped with an info line, and the trigger is remembered (see "Deferred reset" above). With `skipDuringUsbMode` / `skipDuringPrivacy` set to `false`, the macro neither asks for nor follows the topic.
 
-The sender name in a bus message isn't checked, so any macro can publish these topics, and the data is validated. The worst case is a skipped (or an allowed) reset.
+The sender name in a bus message isn't checked, so any macro can publish these topics, and the data is validated. Right before a reset, Room_Reset therefore asks the owner of the state again. A message that only claims that USB mode or privacy is over changes nothing as long as the owner answers. If the owner doesn't answer within 2 seconds, the last message counts, and a reset would unmute the microphones and the camera. If that matters in your room, set `actions.unmuteMicrophones` and `actions.unmuteMainVideo` to `false`.
 
 ## ASSUMPTIONS, to verify on a device
 
@@ -174,7 +176,7 @@ Everything below is a guess from documentation and hasn't been seen on a Room 55
 | 7 | Reset while the room is in order | Only `webviews` (if the command exists) is done; no volume, mute or presentation command | |
 | 8 | `triggers.button: true`, save the macro | Button "Reset room" (German: "Raum zurücksetzen") on the home screen | |
 | 9 | Tap the button, choose Cancel | Nothing happens | |
-| 10 | Tap the button, choose Reset | Reset at once | |
+| 10 | Tap the button, choose Reset | Reset at once, then "The room has been reset." | |
 | 11 | `triggers.button: false`, save the macro | The button is removed | |
 | 12 | Enable USB mode, dirty the room, send the device to halfwake | Info line "skipped: USB mode is active", nothing changed; after you disable USB mode, the skipped reset runs by itself after `debounceSeconds`, once USB Mode has restored the room | |
 | 13 | `Soft_Mute` with privacy on, halfwake | Info line "skipped: privacy mode is active"; the microphones stay muted | |

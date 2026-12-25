@@ -102,3 +102,16 @@ test('a baseline that cannot be read at the reset either: nothing is written, th
   await advance(run, 100);
   assert.deepEqual(writes(run.mock, from), []);
 });
+
+test('while noise removal is Disabled its Off is no start value; the next start with it takes one', async () => {
+  const MODE = 'Audio Microphones NoiseRemoval Mode';
+  const first = await boot({ config: { [MODE]: 'Disabled' } });
+  assert.equal(entryOf(first.mock).baseline.device['command:NoiseRemoval'], undefined);
+  first.mock.setConfig(MODE, 'Manual');
+  await advance(first, 100);
+  await toggle(first, id('NoiseRemoval'), true);
+  await click(first, W.reset);
+  assert.equal(commands(first.mock, 'audio microphones noiseremoval deactivate').length, 0, 'a reset leaves it on');
+  const second = await restart(first);
+  assert.equal(entryOf(second.mock).baseline.device['command:NoiseRemoval'], 'On');
+});

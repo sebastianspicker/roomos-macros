@@ -1,5 +1,5 @@
 /********************************************************
-Audio_Tuning 1-0-3
+Audio_Tuning 1-1-0
 
 A panel for the audio settings of the device: default and ring volume, the levels of the microphones, inputs and outputs per
 connector, noise reduction, dereverberation, noise removal, music mode (in a call), the equalizer of a connector and an optional
@@ -8,6 +8,13 @@ and an optional reset on standby. Every setting is found on the device (xapi.doc
 control, phantom power, ultrasound, ...) are offered only with a PIN, and every change of them asks for it. English and German texts.
 
 Changelog
+1-1-0  The file holds no comments any more outside this header and the settings (smaller); The log says how to repair
+       a damaged storage macro; A device that does not answer the language read no longer stops the start; the storage
+       is also created when the list of macros failed at the start; a panel is saved again when its hash could not be
+       stored; A PIN prompt that is gone is shown again with the next tap; No start value, look or saved look for
+       noise removal while its mode is Disabled; the bands are kept per equalizer and section; A setting whose lookup
+       is slow at the start is looked up once more; The page "My settings" with numbered memories; the icon Media; a
+       fixed place among the buttons; The baseline of the equalizer belongs to the equalizer and its section
 1-0-3  A value whose write and read-back both failed shows as unknown and can be set again
 1-0-2  A failed first panel save is tried again after a minute; after a baseline read error Reset reads it again (or says it failed)
 1-0-1  When xapi.doc does not answer, the panel of an earlier start is kept and the settings are looked up again
@@ -45,14 +52,13 @@ Script Dependencies:
 ********************************************************/
 import xapi from 'xapi';
 
-//Configuration that is edited on the device
 //[Audio_Tuning Configuration Start]************************/
 const config = {
   // Where the panel button is shown: 'HomeScreen', 'HomeScreenAndCallControls', 'CallControls', 'ControlPanel' or 'Hidden'
   location: 'ControlPanel',
 
   // Icon of the panel button. The name must be an icon that RoomOS has built in (for example 'Volume', 'Microphone', 'Sliders')
-  icon: 'Volume',
+  icon: 'Media',
 
   // The settings on the panel, in this order. A setting the device does not have is left out. Everyday settings:
   // 'DefaultVolume', 'RingVolume', 'LineLevel', 'OutputHdmiLevel', 'MicLevel', 'MicNoiseReduction', 'MicDereverberation',
@@ -73,7 +79,8 @@ const config = {
   // Connector settings are looked for on the connectors 1 to maxConnectors (1 to 16)
   maxConnectors: 8,
 
-  // The connectors to offer per type, e.g. { Microphone: [2, 3] }; [] means all that were found. HDMI is the HDMI input, Line the line
+  // The connectors to offer per type; [] means all that were found. Keep every type in the list (the deploy tool compares it), e.g.
+  // connectors: { Microphone: [2, 3], USBMicrophone: [], HDMI: [], Line: [], OutputHDMI: [], USBC: [] }. HDMI is the HDMI input, Line the line
   // out, OutputHDMI the HDMI output, USBC the USB-C input
   connectors: { Microphone: [], USBMicrophone: [], HDMI: [], Line: [], OutputHDMI: [], USBC: [] },
 
@@ -84,7 +91,7 @@ const config = {
   // written to the sections given. 0 = off. Use an equalizer that the Audio Console does not use
   eqEditor: { equalizerId: 0, sections: [1, 2, 3] },
 
-  // Looks of the administrator, at most 6, each with a button on the page "Profiles", e.g.
+  // Looks of the administrator, at most 6, each with a button on the page "My settings", e.g.
   // looks: [{ name: { en: 'Lecture', de: 'Vortrag' }, values: { DefaultVolume: 60, 'MicLevel.2': 18, NoiseRemoval: 'On' } }]
   looks: [],
 
@@ -103,16 +110,10 @@ const config = {
 };
 //[Audio_Tuning Configuration End]************************/
 
-//DO NOT EDIT below this LINE. You do so at your own risk :)
 
-//Tree-shaking would inline unchanged values of the object above, so a value edited on the device would have no effect.
-//Rollup must see config passed to a call that may change it. The object stays extensible (not sealed), so the macro can add
-//a default for a key that an older block lacks
 Object.assign(config, {});
 
-//Generic helpers around the xAPI, shared by the bundled macros: sleep, key paths, safe config access and the transition queue
 
-//*****[Helpers]************************/
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -129,7 +130,8 @@ function hasOwn(obj, key) {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-//The deadline is a chain of short timers rather than one long one, so it also holds when timers fire early
+const GET_TIMEOUT_MS = 15000;
+
 const TIMEOUT_TICK_MS = 500;
 
 function withTimeout(promise, ms, label) {
@@ -156,12 +158,10 @@ function withTimeout(promise, ms, label) {
   });
 }
 
-//'Video Output Connector 2 MonitorRole' -> xapi.Config.Video.Output.Connector[2].MonitorRole
 function configNode(path) {
   return path.split(' ').reduce((node, part) => node[part], xapi.Config);
 }
 
-//Runs one xAPI call; a failure is logged and resolves undefined so the calling sequence carries on
 async function attempt(context, description, task) {
   try {
     return await task();
@@ -172,27 +172,23 @@ async function attempt(context, description, task) {
 }
 
 function getConfig(path, context) {
-  return attempt(context, `Reading "${path}"`, () => configNode(path).get());
+  return attempt(context, `Reading "${path}"`, () => withTimeout(configNode(path).get(), GET_TIMEOUT_MS, `Configuration ${path}`));
 }
 
-//A macro's data in its own storage macro ("var memory = {...}", one entry per macro), and a one-time legacy migration
 
 const STORAGE_MAX_LENGTH = 512 * 1024;
 const STORAGE_TIMEOUT_MS = 15000;
 const STORAGE_WRITE_ATTEMPTS = 3;
 const PARSE_ATTEMPTS = 50;
 const KEY_REGEX = /^[A-Za-z0-9_.$-]{1,128}$/;
-//Object property names that would reach the prototype of the storage object; never used as a macro name
 const RESERVED_NAMES = ['__proto__', 'constructor', 'prototype'];
 
-//code 'NOT_FOUND': the key is not stored; 'STORAGE_ERROR': the storage macro could not be read, parsed or written
 function storageError(message, code = 'STORAGE_ERROR') {
   const error = new Error(message);
   error.code = code;
   return error;
 }
 
-//"var memory = {...}" with or without ";" (Join Zoom writes it); the object ends at one of the last '}' (skips a trailing comment)
 function parseStore(content, name) {
   if (content.length > STORAGE_MAX_LENGTH) {
     throw storageError(`${name} is larger than ${STORAGE_MAX_LENGTH} characters`);
@@ -207,19 +203,16 @@ function parseStore(content, name) {
       }
       break;
     } catch {
-      //Not valid JSON up to this '}', the previous one is tried
     }
     end = content.lastIndexOf('}', end - 1);
   }
   throw storageError(`${name} parse error: no JSON object found`);
 }
 
-//The macro in the answer of a Macros Macro Get; RoomOS may resolve with an empty list for a missing macro
 function hasMacro(answer, name) {
   return Boolean(answer) && [].concat(answer.Macro || []).some(macro => macro && macro.Name === name);
 }
 
-//A key of read and write: a short string of safe characters that is not a reserved name; null when it is fine
 function keyProblem(key) {
   if (typeof key !== 'string' || !KEY_REGEX.test(key) || RESERVED_NAMES.includes(key)) {
     return storageError(`Invalid storage key ${JSON.stringify(String(key)).slice(0, 140)}`, 'STORAGE_ERROR');
@@ -227,8 +220,6 @@ function keyProblem(key) {
   return null;
 }
 
-//storageMacro is created from template when missing; localScript: the key of this macro's entry; legacyStorageMacro: only
-//read, for the migration; logValues: false logs only the key and the length of a written value
 function createStorage({ storageMacro, template, localScript, legacyStorageMacro, logValues = true }) {
   if (RESERVED_NAMES.includes(localScript)) {
     throw new Error(`"${localScript}" cannot be used as a storage key`);
@@ -238,17 +229,17 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     return withTimeout(xapi.Command.Macros.Macro.Get(args), STORAGE_TIMEOUT_MS, `Macros Macro Get ${name}`);
   }
 
-  //Missing only when a listing lacks it and a Get by name fails or lacks it too (a failed listing does not count)
+  let listFailed = false;
+
   async function storageMissing(name = storageMacro) {
     const macros = await getStorageMacro(undefined, name).catch(() => undefined);
+    listFailed = !macros;
     if (!macros || hasMacro(macros, name)) {
       return false;
     }
     return getStorageMacro({ Name: name }, name).then(answer => !hasMacro(answer, name), () => true);
   }
 
-  //Creates the storage macro only when it is missing twice, so existing data is never overwritten; it is read with Macros
-  //Macro Get, so no runtime restart is needed. Then the legacy entry is copied once
   async function memoryInit() {
     await ensureStorage();
     if (legacyStorageMacro) {
@@ -269,7 +260,6 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     await sleep(500);
   }
 
-  //A write replaces the whole storage macro: one read or write at a time, so overlapping writes keep each other's keys
   let memQueue = Promise.resolve();
 
   function memEnqueue(task) {
@@ -290,10 +280,34 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     } catch (e) {
       throw storageError(`${name} could not be read: ${e && e.message}`);
     }
-    return parseStore(content, name);
+    try {
+      return parseStore(content, name);
+    } catch (e) {
+      reportBroken(name, e);
+      throw e;
+    }
   }
 
-  //The entry of this macro, undefined when there is none
+  let brokenReported = false;
+  function reportBroken(name, e) {
+    if (name === storageMacro && !brokenReported) {
+      brokenReported = true;
+      console.error({ 'Error': e, 'Message': `${name} is damaged, so this macro can neither read nor store anything (a PIN stays locked). To repair it, delete ${name} in the Macro Editor and restart the macros; what it stored is lost`, 'Associated_Function': 'memLoadStore()' });
+    }
+  }
+
+  async function loadOwnStore() {
+    if (listFailed) {
+      listFailed = false;
+      await ensureStorage();
+      if (legacyStorageMacro) {
+        await migrateLegacyStorage((task) => task());
+      }
+      listFailed = false;
+    }
+    return memLoadStore();
+  }
+
   function localEntry(store) {
     return hasOwn(store, localScript) ? store[localScript] : undefined;
   }
@@ -304,7 +318,7 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
       return Promise.reject(invalid);
     }
     return memEnqueue(async () => {
-      const store = await memLoadStore();
+      const store = await loadOwnStore();
       const local = localEntry(store);
       if (local !== undefined && !isPlainObject(local)) {
         throw storageError(`The entry of "${localScript}" in '${storageMacro}' is not an object`);
@@ -316,17 +330,15 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     });
   }
 
-  //Read, change(local), save, verify(written) the read-back entry; retried, as a parallel save of another macro can drop it
   async function saveEntry(description, change, verify) {
     let lastError;
     for (let tries = 0; tries < STORAGE_WRITE_ATTEMPTS; tries++) {
       try {
-        const store = await memLoadStore();
+        const store = await loadOwnStore();
         const local = isPlainObject(localEntry(store)) ? localEntry(store) : {};
         change(local);
         store[localScript] = local;
         const content = `var memory = ${JSON.stringify(store, null, 4)}`;
-        //Longer content could be saved but never read again, so nothing is saved and trying again does not help
         if (content.length > STORAGE_MAX_LENGTH) {
           throw Object.assign(storageError(`Writing ${description} to '${storageMacro}' failed: the content (${content.length} characters) exceeds ${STORAGE_MAX_LENGTH}`, 'STORAGE_ERROR'), { final: true });
         }
@@ -351,7 +363,6 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     if (invalid) {
       return Promise.reject(invalid);
     }
-    //The value is copied now: a change by the caller while the write waits or runs must not fail the verification
     const expected = JSON.stringify(value);
     if (expected === undefined) {
       return Promise.reject(storageError(`The value of "${key}" cannot be stored: it has no JSON form`, 'STORAGE_ERROR'));
@@ -367,8 +378,7 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     });
   }
 
-  //Once: without an own entry the legacy entry is copied (an own entry wins, the legacy storage is only read; unreadable: skipped)
-  async function migrateLegacyStorage() {
+  async function migrateLegacyStorage(enqueue = memEnqueue) {
     try {
       const own = await memLoadStore().catch(() => undefined);
       if (!own || localEntry(own) !== undefined) {
@@ -388,8 +398,8 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
         return;
       }
       const expected = JSON.stringify(legacy);
-      await memEnqueue(() => saveEntry('the migrated entry', (local) => {
-        //defineProperty, so a key like "__proto__" becomes a plain property and never reaches the prototype
+      listFailed = false;
+      await enqueue(() => saveEntry('the migrated entry', (local) => {
         for (const name of Object.keys(legacy)) {
           Object.defineProperty(local, name, { value: legacy[name], enumerable: true, writable: true, configurable: true });
         }
@@ -408,10 +418,8 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
   };
 }
 
-//Logger of a macro: every line is an object with the macro name first
 const LEVELS = ['debug', 'info', 'warn', 'error'];
 
-//console[level] is looked up on every call, so a replaced console is honoured
 function createLogger(macro) {
   const logger = {};
   for (const level of LEVELS) {
@@ -423,7 +431,6 @@ function createLogger(macro) {
   return logger;
 }
 
-//Texts of a macro in English and German, with the language following UserInterface Language of the device
 
 const pad = (n) => (n < 10 ? '0' : '') + n;
 
@@ -431,8 +438,6 @@ function pick(table, key) {
   return table && hasOwn(table, key) && typeof table[key] === 'string' ? table[key] : undefined;
 }
 
-//texts: { en: {...}, de: {...} }; overrides (optional, same shape) win over texts;
-//language: 'auto' follows the device, 'en' or 'de' is fixed
 function createI18n({ texts, overrides, language = 'auto' }) {
   const fixed = language === 'en' || language === 'de' ? language : undefined;
   const listeners = [];
@@ -471,7 +476,6 @@ function createI18n({ texts, overrides, language = 'auto' }) {
     return text.replace(/\{(\w+)\}/g, (match, name) => (vars && hasOwn(vars, name) ? String(vars[name]) : match));
   }
 
-  //Reads the language and, for 'auto', follows later changes; resolves the language
   async function init() {
     if (fixed) {
       return current;
@@ -489,13 +493,11 @@ function createI18n({ texts, overrides, language = 'auto' }) {
     return date === undefined ? new Date() : new Date(date);
   }
 
-  //'HH:MM', 24 hours
   function formatTime(date) {
     const d = toDate(date);
     return isNaN(d.getTime()) ? '' : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
-  //de: 'DD.MM.YYYY', en: 'YYYY-MM-DD'
   function formatDate(date) {
     const d = toDate(date);
     if (isNaN(d.getTime())) {
@@ -516,8 +518,6 @@ function createI18n({ texts, overrides, language = 'auto' }) {
   };
 }
 
-//Hash of texts, shared by the panel install and the outbox of notify.js
-//FNV-1a, 32 bit, as 8 hex digits: tells whether a text (e.g. the XML of a panel) changed
 function hashText(text) {
   const str = String(text);
   let hash = 0x811c9dc5;
@@ -528,26 +528,21 @@ function hashText(text) {
   return hash.toString(16).padStart(8, '0');
 }
 
-//Builders for the XML of UI extensions (RoomOS 11, Extensions version 1.11) and the install of a panel
 
 const XML_VERSION = '1.11';
 const LOCATIONS$1 = ['HomeScreen', 'HomeScreenAndCallControls', 'CallControls', 'ControlPanel', 'Hidden'];
 const ID_REGEX = /^[A-Za-z0-9_-]+$/;
-//The values of the Options of a widget (icon, style, align, fontSize, columns, size)
 const OPTION_REGEX = /^[A-Za-z0-9_.#-]+$/;
-//Drops the characters that XML 1.0 does not allow (control characters except tab, newline and carriage return)
 const stripInvalidXml = (value) => Array.from(String(value)).filter((ch) => {
   const code = ch.charCodeAt(0);
   return code >= 0x20 || code === 0x09 || code === 0x0A || code === 0x0D;
 }).join('');
 const COMMAND_TIMEOUT_MS$3 = 15000;
 
-//*****[Builders]***********************/
 const tag = (name, content) => `<${name}>${content}</${name}>`;
 const textTag = (name, value) => tag(name, escapeXml(stripInvalidXml(value)));
 const defined = (value) => value !== undefined && value !== null;
 
-//'size=2;icon=power', keys with an undefined value are left out
 function options(map) {
   return Object.keys(map).filter(key => defined(map[key])).map(key => {
     if (!OPTION_REGEX.test(String(map[key]))) {
@@ -577,7 +572,6 @@ function makeBuilders(checkId) {
   const joined = (items) => (items || []).filter(Boolean).join('');
 
   return {
-    //pages empty: the panel is an action button. icon is a built-in RoomOS icon name (Info, Camera, Help, Language, Microphone, Sliders, ...)
     panel({ id: panelId, name, location = 'HomeScreen', icon = 'Info', color, order, activityType = 'Custom', pages = [] }) {
       if (!LOCATIONS$1.includes(location)) {
         throw new Error(`Invalid panel location "${location}"`);
@@ -605,7 +599,6 @@ function makeBuilders(checkId) {
         hideRowNames ? textTag('Options', 'hideRowNames=1') : ''
       ].join(''));
     },
-    //A row without any widget is left out (an empty row is invalid)
     row({ name, widgets }) {
       const content = joined(widgets);
       return content ? tag('Row', (defined(name) ? textTag('Name', name) : '') + content) : '';
@@ -624,7 +617,6 @@ function makeBuilders(checkId) {
   };
 }
 
-//Builders that also require every id to start with prefix (the prefix of the macro)
 function createPanelKit(prefix) {
   if (!ID_REGEX.test(prefix)) {
     throw new Error(`Invalid prefix "${prefix}"`);
@@ -636,10 +628,8 @@ function createPanelKit(prefix) {
   });
 }
 
-//*****[Install]************************/
 const validId = (value) => ID_REGEX.test(value);
 
-//Every PanelId in an Extensions List answer
 function collectPanelIds(node, ids = []) {
   if (node === null || typeof node !== 'object') {
     return ids;
@@ -658,17 +648,12 @@ function collectPanelIds(node, ids = []) {
   return ids;
 }
 
-//Every PanelId on the device; resolves [] when the list cannot be read
 async function listPanelIds() {
   const ids = await attempt('listPanelIds()', 'Reading the UI extensions', async () => collectPanelIds(
     await withTimeout(xapi.Command.UserInterface.Extensions.List(), COMMAND_TIMEOUT_MS$3, 'UserInterface Extensions List')));
   return ids || [];
 }
 
-//Saves the panel only when it is missing on the device or its XML changed since the last save
-//(the hash is kept in the storage of the macro; without storage only a missing panel is saved).
-//Saving a panel drops its widget values, so callers reset their widget cache after { saved: true }.
-//ok: the panel with this XML is on the device afterwards (saved now, or unchanged); false when it is invalid or the save failed
 async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
   if (!validId(id)) {
     log.error({ 'Message': `Invalid PanelId "${id}", the panel is not saved`, 'Associated_Function': 'installPanel()' });
@@ -687,21 +672,25 @@ async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
 
   let changed = false;
   let unknownHash = false;
+  let replaces = false;
   if (storage) {
     let stored;
     try {
       stored = await storage.read(key);
     } catch (e) {
-      //NOT_FOUND: the panel was never saved with a hash. Another error: the hash is unknown, so the panel is saved again
       if (!e || e.code !== 'NOT_FOUND') {
         unknownHash = true;
         log.warn({ 'Error': e, 'Message': `The hash of the panel "${id}" cannot be read, the panel is saved again`, 'Associated_Function': 'installPanel()' });
       }
     }
     changed = unknownHash || stored !== hash;
+    replaces = Boolean(stored) && stored !== hash;
   }
   if (!missing && !changed) {
     return { saved: false, ok: true };
+  }
+  if (replaces) {
+    await storage.write(key, '').catch((e) => log.warn({ 'Error': e, 'Message': `The old hash of the panel "${id}" cannot be cleared`, 'Associated_Function': 'installPanel()' }));
   }
 
   try {
@@ -720,7 +709,6 @@ async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
   return { saved: true, ok: true };
 }
 
-//Resolves true when the command worked
 function removePanel(id) {
   if (!validId(id)) {
     createLogger('panel').error({ 'Message': `Invalid PanelId "${id}", the panel is not removed`, 'Associated_Function': 'removePanel()' });
@@ -732,12 +720,9 @@ function removePanel(id) {
   }).then(Boolean);
 }
 
-//Widget events and values of UI extensions: dispatch by exact id, cached SetValue and a guard against slider feedback
 
 const COMMAND_TIMEOUT_MS$2 = 5000;
-//After a slider was released the device may still send older status; feedback in that window would snap the slider back
 const RELEASE_WINDOW_MS = 1500;
-//A drag whose 'released' event got lost does not block the widget for good
 const DRAG_STALE_MS = 10000;
 
 function createWidgets({ log = createLogger('widgets') } = {}) {
@@ -758,8 +743,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //'pressed' or a numeric 'changed' (a toggle sends 'on'/'off') starts a drag, 'released' ends it.
-  //Only a widget that sent numeric 'changed' events is a slider and keeps the guard for RELEASE_WINDOW_MS
   function track(event) {
     const id = event.WidgetId;
     const now = Date.now();
@@ -784,7 +767,7 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
       return false;
     }
     const age = Date.now() - state.last;
-    return state.down ? age < DRAG_STALE_MS : state.slider && age < RELEASE_WINDOW_MS;
+    return age >= 0 && (state.down ? age < DRAG_STALE_MS : state.slider && age < RELEASE_WINDOW_MS);
   }
 
   function onAction(event) {
@@ -792,7 +775,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
       return;
     }
     track(event);
-    //The user changed the widget, so the device may no longer show the value that was sent last
     cache.delete(event.WidgetId);
     const handler = handlers.get(event.WidgetId);
     if (handler) {
@@ -807,7 +789,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //One listener per event for all widgets and panels; calling start() again does nothing
   function start() {
     if (started) {
       return;
@@ -821,7 +802,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //Resolves true when the value was sent
   async function set(id, value) {
     const text = String(value);
     if (cache.get(id) === text || dragging(id)) {
@@ -856,7 +836,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     onPanel: (panelId, handler) => { panelHandlers.set(panelId, handler); },
     set,
     unset,
-    //After a panel was saved the device has dropped all values
     reset: () => { cache.clear(); },
     start
   };
@@ -868,9 +847,7 @@ function onOff(bool) {
   return bool ? 'on' : 'off';
 }
 
-//Helpers that many macros repeat (not in xapi.js, which USB Mode bundles whole)
 
-//Resolves true when the command worked, false after a logged failure; label is what a timeout says
 function runCommand(description, task, { context = 'runCommand()', timeoutMs = 15000, label = description } = {}) {
   return attempt(context, description, async () => {
     await withTimeout(task(), timeoutMs, label);
@@ -878,17 +855,14 @@ function runCommand(description, task, { context = 'runCommand()', timeoutMs = 1
   }).then(Boolean);
 }
 
-//Whether an error says that a path does not exist (pattern: how broad)
 function isMissing(e, pattern = /no match|not found|unknown/i) {
   return pattern.test(String(e && e.message !== undefined ? e.message : e));
 }
 
-//What the device supports, asked through xapi.doc() or, where that is missing, by trying the call
 
 const PROBE_TIMEOUT_MS = 5000;
+const MAX_SECOND_TRIES = 5;
 
-//ASSUMPTION, to verify on a device: xapi.doc(path) resolves with the documentation of the node as an object whose
-//ValueSpace has type 'Literal' (Value: [...]) or 'Integer' (Min, Max as strings), and rejects when the path does not exist
 function doc(path) {
   if (typeof xapi.doc !== 'function') {
     return Promise.reject(new Error('xapi.doc is not available'));
@@ -896,7 +870,6 @@ function doc(path) {
   return withTimeout(Promise.resolve().then(() => xapi.doc(path)), PROBE_TIMEOUT_MS, `doc ${path}`);
 }
 
-//Whether xapi.doc answers at all (asked with a path every device has); a doc error other than "no such path" or a timeout means no
 async function docUsable() {
   if (typeof xapi.doc !== 'function') {
     return false;
@@ -909,12 +882,27 @@ async function docUsable() {
   }
 }
 
-//The definitive results are cached per instance, so each path is asked once; a timeout or another error is not cached
 function createCapabilities() {
   const cache = new Map();
+  let secondTries = MAX_SECOND_TRIES;
 
-  //load resolves { value, definitive }; only a definitive result is kept (also while it is still being loaded).
-  //detailed() resolves the whole result, cached() only its value
+  async function docTwice(path) {
+    try {
+      return await doc(path);
+    } catch (e) {
+      if (typeof xapi.doc !== 'function' || isMissing(e) || secondTries <= 0) {
+        throw e;
+      }
+      secondTries--;
+      try {
+        return await doc(path);
+      } catch (again) {
+        secondTries = isMissing(again) ? secondTries : 0;
+        throw again;
+      }
+    }
+  }
+
   function detailed(key, load) {
     if (!cache.has(key)) {
       const promise = load().then((result) => {
@@ -929,22 +917,18 @@ function createCapabilities() {
   }
   const cached = (key, load) => detailed(key, load).then((result) => result.value);
 
-  //doc first; when that fails or does not exist, the path counts if a get resolves.
-  //false is definitive only when doc and get both say the path is missing
   async function probe(docPath, get) {
     let docMissing;
     try {
       await doc(docPath);
       return { value: true, definitive: true };
     } catch (e) {
-      //No doc for the path (or no doc function): try to read it
       docMissing = typeof xapi.doc !== 'function' || isMissing(e);
     }
     try {
       await withTimeout(Promise.resolve().then(get), PROBE_TIMEOUT_MS, `get ${docPath}`);
       return { value: true, definitive: true };
     } catch (e) {
-      //Without xapi.doc a missing path and an empty list answer alike ("No match on address expression"): false, but it is not kept
       return { value: false, definitive: isMissing(e) && docMissing && typeof xapi.doc === 'function' };
     }
   }
@@ -960,7 +944,6 @@ function createCapabilities() {
     return statusProbe(path).then((result) => result.value);
   }
 
-  //Without xapi.doc a command cannot be probed (calling it would run it), so fallback is the answer
   function hasCommand(path, options) {
     return commandProbe(path, options).then((result) => result.value);
   }
@@ -971,7 +954,7 @@ function createCapabilities() {
         return { value: fallback, definitive: true };
       }
       try {
-        await doc(`Command ${path}`);
+        await docTwice(`Command ${path}`);
         return { value: true, definitive: true };
       } catch (e) {
         return { value: false, definitive: isMissing(e) };
@@ -979,21 +962,18 @@ function createCapabilities() {
     });
   }
 
-  //{ type: 'Literal', values: [...] }, { type: 'Integer', min, max } or undefined
   function valueSpace(path) {
     return cached(`valuespace ${path}`, async () => {
       try {
-        const space = (await doc(`Configuration ${path}`)).ValueSpace;
+        const space = (await docTwice(`Configuration ${path}`)).ValueSpace;
         if (space.type === 'Literal') {
           return { value: { type: 'Literal', values: [].concat(space.Value).map(String) }, definitive: true };
         }
         if (space.type === 'Integer' && isFinite(Number(space.Min)) && isFinite(Number(space.Max))) {
           return { value: { type: 'Integer', min: Number(space.Min), max: Number(space.Max) }, definitive: true };
         }
-        //An unexpected shape stays the same
         return { value: undefined, definitive: true };
       } catch (e) {
-        //No doc, or a timeout
         return { value: undefined, definitive: typeof xapi.doc !== 'function' || isMissing(e) };
       }
     });
@@ -1011,28 +991,22 @@ function createCapabilities() {
     });
   }
 
-  //probe*: the same questions, resolving { value, definitive }; definitive false means the answer is not known (a timeout ...),
-  //so a caller can keep an earlier answer instead of treating it as missing
   return {
     hasConfig, hasStatus, hasCommand, valueSpace, productPlatform,
     probeConfig: configProbe, probeStatus: statusProbe, probeCommand: commandProbe
   };
 }
 
-//PIN protection of an action: a TextInput prompt, wrong-entry counting and a lockout that doubles up to a maximum
 
 const PIN_REGEX = /^\d{4,8}$/;
 const COMMAND_TIMEOUT_MS$1 = 15000;
 const ALERT_SECONDS = 10;
-//A Clear event this soon after a PIN was sent (or after this gate displayed a prompt) belongs to the prompt that was just answered, not to the next one
+const SHOW_AGAIN_MS = 1000;
 const CLEAR_ECHO_MS = 500;
-//A prompt that nobody answers or closes is taken down after this long
 const DEFAULT_PROMPT_TIMEOUT_MS = 120000;
 const STATE_KEY = 'pinState';
-//handleEntry() resolves NEXT when the prompt stays open for another entry
 const NEXT = Symbol('next');
 
-//Default texts, to be merged into the texts of the macro: { en: { ...PIN_TEXTS.en, ... }, de: { ...PIN_TEXTS.de, ... } }
 const PIN_TEXTS = {
   en: {
     pinTitle: 'Enter PIN',
@@ -1043,7 +1017,7 @@ const PIN_TEXTS = {
     pinLockedTitle: 'Too many wrong PIN entries',
     pinLockedText: 'Locked after too many wrong PIN entries. Please try again in {time}.',
     pinConfigInvalidTitle: 'PIN not set up correctly',
-    pinConfigInvalidText: 'The PIN is not set up correctly, so this function is not available. Please contact your administrator.'
+    pinConfigInvalidText: 'The PIN is not set up correctly, so this function is not available. Please call AV/IT support.'
   },
   de: {
     pinTitle: 'PIN eingeben',
@@ -1054,11 +1028,10 @@ const PIN_TEXTS = {
     pinLockedTitle: 'Zu viele falsche PIN-Eingaben',
     pinLockedText: 'Nach zu vielen falschen PIN-Eingaben gesperrt. Bitte versuchen Sie es in {time} erneut.',
     pinConfigInvalidTitle: 'PIN nicht korrekt eingerichtet',
-    pinConfigInvalidText: 'Die PIN ist nicht korrekt eingerichtet, daher ist diese Funktion nicht verfügbar. Bitte wenden Sie sich an Ihre Administration.'
+    pinConfigInvalidText: 'Die PIN ist nicht korrekt eingerichtet, daher ist diese Funktion nicht verfügbar. Bitte rufen Sie die Medientechnik an.'
   }
 };
 
-//t(key, vars) returns the text; storage (optional) is the object of createStorage and keeps the lockout over a restart
 function createPinGate({
   feedbackId, pin, t, log = createLogger('pin'), maxAttempts = 5, lockoutMs = 60000, maxLockoutMs = 900000, unlockWindowMs = 0, promptTimeoutMs = DEFAULT_PROMPT_TIMEOUT_MS, storage
 }) {
@@ -1074,20 +1047,17 @@ function createPinGate({
   let unlockedAt;
   let answeredAt = -Infinity;
   let displayedAt = -Infinity;
+  const since = (at) => Math.abs(Date.now() - at);
   let current;   // { resolve, timer } of the prompt on screen
   let pending;   // the promise of request() while a request runs
   let pendingFresh = false;   // the pending request ignores the unlock window
   let pendingInfo;   // { prompted }: the pending request asks (or asked) for the PIN
-  //Counts lock() calls: an answer that belongs to a prompt from before a lock() is ignored
   let generation = 0;
 
-  //Resolves true when the state is known. A storage error other than NOT_FOUND locks the gate for lockoutMs and the
-  //state is read again with the next request
   async function load() {
     if (loaded) {
       return true;
     }
-    //No new read while the last failure is in effect
     if (Date.now() < readFailedUntil) {
       return false;
     }
@@ -1101,7 +1071,6 @@ function createPinGate({
       state = {
         failures: Math.max(0, Number(stored.failures) || 0),
         lockouts: Math.max(0, Number(stored.lockouts) || 0),
-        //A clock that was far ahead when the lockout was stored must not lock for longer than the maximum
         lockedUntil: Math.min(Number(stored.lockedUntil) || 0, now + maxLockoutMs)
       };
     } catch (e) {
@@ -1115,7 +1084,6 @@ function createPinGate({
     return true;
   }
 
-  //Resolves true when the state is stored (or there is no storage)
   async function persist() {
     if (!storage) {
       return true;
@@ -1162,7 +1130,6 @@ function createPinGate({
     handling = true;
     answeredAt = Date.now();
     const prompt = current;
-    //A prompt that timed out meanwhile must not be finished by the answer to an older one
     handleEntry(String(event.Text), generation).then((result) => {
       handling = false;
       if (result !== NEXT && current === prompt) {
@@ -1177,9 +1144,8 @@ function createPinGate({
     });
   }
 
-  //The user closed the prompt
   function onClear(event) {
-    if (current && event && event.FeedbackId === feedbackId && Date.now() - answeredAt > CLEAR_ECHO_MS && Date.now() - displayedAt > CLEAR_ECHO_MS) {
+    if (current && event && event.FeedbackId === feedbackId && since(answeredAt) > CLEAR_ECHO_MS && since(displayedAt) > CLEAR_ECHO_MS) {
       finish(false);
     }
   }
@@ -1197,7 +1163,6 @@ function createPinGate({
     }
   }
 
-  //The ASSUMED fields of the TextInput events: Response { FeedbackId, Text }, Clear { FeedbackId }
   async function showPrompt(titleKey) {
     displayedAt = Date.now();
     const shown = await attempt('showPrompt()', 'TextInput', () => withTimeout(xapi.Command.UserInterface.Message.TextInput.Display({
@@ -1221,7 +1186,6 @@ function createPinGate({
     }), COMMAND_TIMEOUT_MS$1, 'TextInput Clear'));
   }
 
-  //Nobody answered or closed the prompt: take it down and give up
   function expire(prompt) {
     if (current !== prompt) {
       return;
@@ -1231,8 +1195,6 @@ function createPinGate({
     clearPrompt('expire()');
   }
 
-  //Decides on one entry; the prompt stays open (current) while another entry is asked for.
-  //gen: the generation of the prompt; after a lock() the entry is ignored (resolves false, no unlock window, no new prompt)
   async function handleEntry(text, gen) {
     if (PIN_REGEX.test(text) && text === String(pin)) {
       const dirty = state.failures > 0 || state.lockouts > 0 || state.lockedUntil > 0;
@@ -1248,7 +1210,6 @@ function createPinGate({
     }
     log.debug({ 'Message': PIN_REGEX.test(text) ? 'Incorrect PIN entered' : 'The PIN entered is not 4 to 8 digits', 'Associated_Function': 'handleEntry()' });
     state.failures++;
-    //When the failure cannot be stored, the gate locks now instead of accepting attempts that would be forgotten
     if (state.failures < maxAttempts && await persist()) {
       if (gen !== generation) {
         return false;
@@ -1271,18 +1232,16 @@ function createPinGate({
       return false;
     }
     const gen = generation;
-    //A clock that stepped back must not stretch the lockout of a read error
     readFailedUntil = Math.min(readFailedUntil, Date.now() + lockoutMs);
     const known = await load();
-    //A lock() while the state was read ends this request
     if (gen !== generation) {
       return false;
     }
-    //A clock that stepped back (age < 0) does not extend the window
     const age = Date.now() - unlockedAt;
     if (!fresh && known && Date.now() >= readFailedUntil && unlockWindowMs > 0 && unlockedAt !== undefined && age >= 0 && age < unlockWindowMs) {
       return true;
     }
+    state.lockedUntil = Math.min(state.lockedUntil, Date.now() + maxLockoutMs);
     if (!known || Date.now() < Math.max(state.lockedUntil, readFailedUntil)) {
       await showLocked();
       return false;
@@ -1297,12 +1256,14 @@ function createPinGate({
     });
   }
 
-  //Resolves true when the PIN was entered right (or was within unlockWindowMs), false when it was not
-  //(locked, cancelled, too many wrong entries, PIN not valid).
-  //fresh: true always asks, also within the unlock window; a right entry opens (or refreshes) the window as usual
   function request({ fresh = false } = {}) {
+    if (pending && current && !handling && since(displayedAt) > SHOW_AGAIN_MS) {
+      const prompt = current;
+      clearTimeout(prompt.timer);
+      prompt.timer = setTimeout(() => expire(prompt), promptTimeoutMs);
+      showPrompt('pinTitle');
+    }
     if (pending && fresh && !pendingFresh) {
-      //A running request that did not ask is no proof of a fresh entry
       const base = pending;
       const info = pendingInfo;
       return base.then((result) => (result && !info.prompted ? request({ fresh: true }) : result));
@@ -1323,7 +1284,6 @@ function createPinGate({
 
   return {
     request,
-    //Ends the unlock window and cancels a prompt on screen: its request resolves false, a late answer is ignored
     lock: () => {
       unlockedAt = undefined;
       generation++;
@@ -1335,9 +1295,7 @@ function createPinGate({
   };
 }
 
-//Registering listeners so that an unknown path or a failing handler never stops the macro
 
-//root: xapi.Status or xapi.Event, path: ['Standby', 'State']
 function listen(root, path, handler, log) {
   try {
     path.reduce((node, part) => node[part], root).on(handler);
@@ -1346,9 +1304,7 @@ function listen(root, path, handler, log) {
   }
 }
 
-//Values of a value space of xapi.doc (Integer min/max or Literal values): keeping, reading and stepping them
 
-//A value as the macro keeps it: a number for an Integer space, else a text; undefined when there is none
 function normalize(space, value) {
   if (value === undefined || value === null || String(value).trim() === '') {
     return undefined;
@@ -1360,13 +1316,10 @@ function normalize(space, value) {
   return String(value);
 }
 
-//Config <path>, or read() for a setting read elsewhere (a status)
 function readPath(path, timeoutMs, read) {
   return withTimeout(Promise.resolve().then(() => (read ? read() : configNode(path).get())), timeoutMs, read ? path : `Config ${path}`);
 }
 
-//The value one step up (direction 1) or down (-1), at most the limit; undefined when the current value is unknown.
-//Integer: a step of 1 for a span up to 40, else a twentieth of the span; Literal: the next value of the list
 function stepValue(space, value, direction) {
   if (space.type === 'Integer') {
     if (typeof value !== 'number') {
@@ -1380,11 +1333,8 @@ function stepValue(space, value, direction) {
   return at < 0 ? undefined : space.values[clamp(at + direction, 0, space.values.length - 1)];
 }
 
-//One write at a time; a path that still waits gets the newer value in place (it keeps its position), so the last value wins
 
-//onFailure(path) runs after a write failed (the value is not secret, so the path and the value are logged)
 function createWriter({ log, onFailure, timeoutMs }) {
-  //[{ path, value, write }] in write order
   const pending = [];
   let current;
   let running = false;
@@ -1413,8 +1363,6 @@ function createWriter({ log, onFailure, timeoutMs }) {
     running = false;
   }
 
-  //ahead: a waiting path this write must come before (a Mode before its Level); write(value) replaces Config <path> set
-  //(then path is any name, e.g. 'command:NoiseRemoval')
   function enqueue(path, value, ahead, write) {
     const waiting = pending.find((entry) => entry.path === path);
     if (waiting) {
@@ -1429,19 +1377,12 @@ function createWriter({ log, onFailure, timeoutMs }) {
     }
   }
 
-  //true while a write of the path waits or runs: a value read now may be older than the one being written
   const busy = (path) => current === path || pending.some((entry) => entry.path === path);
 
   return { enqueue, busy };
 }
 
-//The engine of a tuning panel: values of groups of settings (a camera), writes, baseline, reset, standby, looks
 
-//groups: [{ id, settings }], a setting { key, kind: 'level' | 'toggle' | 'choice', path, space, read?, write? } (they replace Config
-//get and set). storage: undefined keeps the baseline for this run only. onChange(id) after a value changed; messages: { standby(id,
-//count), readFailed }. hooks (optional; ops [{ path, value, ahead? }]): pathsOf(setting) [{ path, space, read?, write? }] in read
-//order, levelOps / entryOps(setting, value, valueOf), captureValue(setting, valueOf), resetOps(setting, baselineOf(path)),
-//remembered(id, path) (a baseline value instead of the current one), beforeBaseline(), onHandChange(id, setting), onReset(id, count)
 function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onChange, onWriteFailed, messages, hooks = {} }) {
   const pathsOf = hooks.pathsOf || ((setting) => [setting]);
   const levelOps = hooks.levelOps || ((setting, value) => [{ path: setting.path, value }]);
@@ -1453,22 +1394,19 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
   });
   const call = (name, ...args) => (hooks[name] ? hooks[name](...args) : undefined);
 
-  //path -> the value; a change is shown at once, the write follows
   const values = new Map();
-  //path -> { space, owner, read, write }
   const entries = new Map();
-  //group id -> { path: value } of the first start
   let baseline = {};
-  //true after a baseline read failed (not NOT_FOUND): the baseline of this run holds current values, a reset reads it again first
   let baselineUnsure = false;
 
-  for (const group of groups) {
+  function register(group) {
     for (const setting of group.settings) {
       for (const { path, space, read, write } of pathsOf(setting)) {
         entries.set(path, { space, owner: group.id, read, write });
       }
     }
   }
+  groups.forEach(register);
 
   const valueOf = (path) => values.get(path);
   const groupOf = (id) => groups.find((group) => group.id === id);
@@ -1500,7 +1438,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     }
   }
 
-  //Reads one path again, unless a write of it waits (that value is newer). Resolves true when the value changed
   async function refreshPath(path) {
     const value = await readOne(path);
     if (value === undefined || writer.busy(path) || values.get(path) === value) {
@@ -1510,7 +1447,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     return true;
   }
 
-  //Reads every value of the group again (one after the other)
   async function readGroup(id) {
     const group = groupOf(id);
     if (!group) {
@@ -1525,7 +1461,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     }
   }
 
-  //A failed write: the device value is read again and shown
   function onFailure(path) {
     const id = entries.get(path).owner;
     try {
@@ -1536,15 +1471,12 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     if (writer.busy(path)) {
       return;
     }
-    //The value was never written: unknown until the read below gives it
     values.delete(path);
     refreshPath(path).then(() => changed(id), (e) => log.error({ 'Error': e, 'Message': `Reading "${path}" again failed`, 'Associated_Function': 'onFailure()' }));
   }
 
   const writer = createWriter({ log, onFailure, timeoutMs });
 
-  //ops: [{ path, value, ahead }] in the order of the writes; a value the device has already is left out.
-  //The value is changed here at once, so the next press starts from it (no read between press and write)
   function apply(id, ops) {
     let count = 0;
     for (const { path, value, ahead } of ops) {
@@ -1561,8 +1493,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     return count;
   }
 
-  //*****[Changes]************************/
-  //A press of a spinner (a level or a choice); a press beyond the limit changes nothing
   function step(id, key, direction) {
     const setting = settingOf(id, key);
     if (!setting || setting.kind === 'toggle') {
@@ -1582,7 +1512,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     apply(id, levelOps(setting, next, valueOf));
   }
 
-  //A value of a toggle or a choice as it is
   function set(id, key, value) {
     const setting = settingOf(id, key);
     if (setting) {
@@ -1590,7 +1519,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     }
   }
 
-  //entries: [{ key, value }] that are valid for the group (checked by the macro). The values are read first, so only what differs is written
   async function applyEntries(id, list) {
     await readGroup(id);
     const ops = [];
@@ -1604,7 +1532,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     return apply(id, ops);
   }
 
-  //The values of the group for a look: { key: value }
   function capture(id) {
     const group = groupOf(id);
     const result = {};
@@ -1617,12 +1544,9 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     return result;
   }
 
-  //*****[Baseline and reset]*************/
   const baselineOf = (id, path) => (isPlainObject(baseline[id]) && hasOwn(baseline[id], path) ? normalize(entries.get(path).space, baseline[id][path]) : undefined);
 
-  //The value of every path without one in the baseline is kept, also in the storage; a value that is kept already is never replaced,
-  //and a path that cannot be read is taken at the next start
-  async function captureBaseline() {
+  async function captureBaseline(list = groups) {
     let stored = {};
     let canStore = Boolean(storage);
     if (storage) {
@@ -1639,19 +1563,18 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
         }
       }
     }
-    await mergeBaseline(stored, canStore);
+    await mergeBaseline(stored, canStore, list);
   }
 
-  async function mergeBaseline(stored, canStore) {
+  async function mergeBaseline(stored, canStore, list = groups) {
     let added = 0;
-    const next = { ...stored };
-    for (const group of groups) {
-      //The baseline of this run seeds it (after a failed read: the startup values); stored values win
+    const next = { ...baseline, ...stored };
+    for (const group of list) {
       const kept = isPlainObject(stored[group.id]) ? stored[group.id] : {};
       const own = { ...baseline[group.id], ...kept };
       for (const path of groupPaths(group)) {
         const remembered = call('remembered', group.id, path);
-        if (!hasOwn(own, path) && (remembered !== undefined || values.has(path))) {
+        if (!hasOwn(own, path) && !call('skipBaseline', path) && (remembered !== undefined || values.has(path))) {
           own[path] = remembered !== undefined ? remembered : values.get(path);
         }
         if (hasOwn(own, path) && !hasOwn(kept, path)) {
@@ -1671,7 +1594,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     }
   }
 
-  //After a failed read at the start: reads the stored baseline again. Resolves false when that fails again
   async function settleBaseline() {
     if (!baselineUnsure) {
       return true;
@@ -1693,8 +1615,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     return true;
   }
 
-  //Back to the baseline of the group; only values that differ are written. Resolves the number of writes, undefined when
-  //the baseline is unsure and cannot be read (nothing is written)
   async function reset(id) {
     const group = groupOf(id);
     if (!group) {
@@ -1713,11 +1633,9 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     return count;
   }
 
-  //*****[Standby]************************/
   let standby;
   let standbyRun = Promise.resolve();
 
-  //Going into standby resets every group that differs from its baseline, one after the other
   function onStandby(value) {
     const previous = standby;
     standby = value;
@@ -1736,8 +1654,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     }).catch((e) => log.error({ 'Error': e, 'Message': 'The reset on standby failed', 'Associated_Function': 'onStandby()' }));
   }
 
-  //*****[Start]**************************/
-  //Reads every value and keeps the baseline
   async function start() {
     for (const group of groups) {
       await readGroup(group.id);
@@ -1746,11 +1662,17 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     await captureBaseline();
   }
 
-  return { start, readGroup, apply, step, set, applyEntries, capture, reset, onStandby, settingOf, baselineOf, value: valueOf };
+  async function addGroup(group, beforeBaseline = () => {}) {
+    register(group);
+    groups.push(group);
+    await readGroup(group.id);
+    await beforeBaseline();
+    await captureBaseline([group]);
+  }
+
+  return { start, addGroup, readGroup, apply, step, set, applyEntries, capture, reset, onStandby, settingOf, baselineOf, value: valueOf };
 }
 
-//*****[User looks]*********************/
-//count slots under <key>.u<slot>, none without storage. get(slot): the values or undefined; save(slot, values) resolves true when stored
 function createUserLooks({ storage, count, log, key }) {
   const slots = storage ? count : 0;
   const saved = {};
@@ -1784,8 +1706,6 @@ function createUserLooks({ storage, count, log, key }) {
   return { slots, load, save, get: (slot) => (hasOwn(saved, slot) ? saved[slot] : undefined) };
 }
 
-//Waits for xapi.doc to answer (every retryMs, at most retryMax times); without it a missing setting cannot be told from a failed lookup.
-//what: 'camera' or 'audio'
 async function waitForDoc({ log, name, what, retryMs, retryMax }) {
   for (let attempt = 0; ; attempt++) {
     if (await docUsable()) {
@@ -1804,7 +1724,6 @@ async function waitForDoc({ log, name, what, retryMs, retryMax }) {
   }
 }
 
-//Shared checks of the configuration block, one export each (a bundle holds only the ones it uses); keep the comments short, they are bundled
 const ICON_REGEX = /^[A-Za-z0-9_-]+$/;
 
 const configWarn = (log, context = 'checkConfig()') => (message) => log.warn({ 'Message': message, 'Associated_Function': context });
@@ -1819,7 +1738,6 @@ function warnUnknownKeys(config, keys, warn, macro) {
   }
 }
 
-//rows: [[key, fallback], ...]
 function checkFlags(config, rows, warn) {
   for (const [key, fallback] of rows) {
     if (typeof config[key] !== 'boolean') {
@@ -1829,7 +1747,6 @@ function checkFlags(config, rows, warn) {
   }
 }
 
-//rows: [[key, fallback, min, max], ...]
 function checkNumbers(config, rows, warn) {
   for (const [key, fallback, min, max] of rows) {
     if (!isWhole(config[key], min, max)) {
@@ -1864,8 +1781,6 @@ function checkLanguageAndTexts(config, warn) {
   }
 }
 
-//Default texts; single texts can be overridden in config.texts. The PIN texts are merged in from shared/pin.js.
-//A connector row is named '<connector>: <row>', e.g. 'Microphone 2: Level' (at most 30 characters together, see test/audio-tuning)
 
 const texts = {
   en: {
@@ -1875,7 +1790,7 @@ const texts = {
     pageMics: 'Microphones',
     pageInputs: 'Inputs',
     pageEq: 'Equalizer',
-    pageLooks: 'Profiles',
+    pageLooks: 'My settings',
     rowDefaultVolume: 'Default volume',
     rowRingVolume: 'Ring volume',
     rowLineLevel: 'Level',
@@ -1914,16 +1829,16 @@ const texts = {
     connOutputHDMI: 'HDMI out {connector}',
     connUSBC: 'USB-C {connector}',
     pinHint: '(PIN)',
-    look: 'Profile {n}',
+    look: 'Memory {n}',
     apply: 'Apply',
     save: 'Save',
     reset: 'Reset',
-    statusSaved: 'Profile {n} saved',
+    statusSaved: 'Memory {n} saved',
     statusApplied: '{name} applied',
-    statusEmpty: 'Profile {n} is empty',
+    statusEmpty: 'Memory {n} is empty',
     statusReset: 'Reset done',
     statusResetFailed: 'Reset failed, the saved values cannot be read',
-    statusSaveFailed: 'Profile {n} could not be saved',
+    statusSaveFailed: 'Memory {n} could not be saved',
     statusSetFailed: 'A value could not be set',
     statusUnavailable: 'Not available on this device',
     statusCallOnly: 'Only during a call'
@@ -1935,7 +1850,7 @@ const texts = {
     pageMics: 'Mikrofone',
     pageInputs: 'Eingänge',
     pageEq: 'Equalizer',
-    pageLooks: 'Profile',
+    pageLooks: 'Eigene Werte',
     rowDefaultVolume: 'Standardlautstärke',
     rowRingVolume: 'Klingeltonlautstärke',
     rowLineLevel: 'Pegel',
@@ -1974,46 +1889,38 @@ const texts = {
     connOutputHDMI: 'HDMI-Ausgang {connector}',
     connUSBC: 'USB-C {connector}',
     pinHint: '(PIN)',
-    look: 'Profil {n}',
+    look: 'Speicher {n}',
     apply: 'Anwenden',
     save: 'Speichern',
     reset: 'Zurücksetzen',
-    statusSaved: 'Profil {n} gespeichert',
+    statusSaved: 'Speicher {n} belegt',
     statusApplied: '{name} angewendet',
-    statusEmpty: 'Profil {n} ist leer',
+    statusEmpty: 'Speicher {n} ist leer',
     statusReset: 'Zurückgesetzt',
     statusResetFailed: 'Zurücksetzen fehlgeschlagen, die gespeicherten Werte sind nicht lesbar',
-    statusSaveFailed: 'Profil {n} konnte nicht gespeichert werden',
+    statusSaveFailed: 'Speicher {n} konnte nicht belegt werden',
     statusSetFailed: 'Ein Wert konnte nicht gesetzt werden',
     statusUnavailable: 'Auf diesem Gerät nicht verfügbar',
     statusCallOnly: 'Nur während eines Anrufs'
   }
 };
 
-//The name a macro runs under on the device
 
-//RoomOS 11.28+ runs macros as ES modules (QuickJS) without CommonJS globals,
-//so the macro name comes from import.meta.url, falling back to the shipped macro name.
-//The name is the key in the macro's storage, so only plain names are accepted.
-//url is only passed by tests; Rollup bundles this module into the macro, so import.meta.url is the macro's own file
 function detectMacroName(fallback, url) {
-  try {
-    const source = url !== undefined ? url : (typeof import.meta !== 'undefined' ? import.meta.url : undefined);
-    if (source) {
-      const name = decodeURIComponent(String(source).split(/[?#]/)[0].split('/').pop()).replace(/\.m?js$/i, '');
-      if (/^[A-Za-z0-9_.-]{1,64}$/.test(name) && !RESERVED_NAMES.includes(name)) {
-        return name;
-      }
-    }
-  } catch {
-    //Malformed URL, the shipped name is used
-  }
-  return fallback;
+  const name = rawMacroName(url);
+  return name !== undefined && /^[A-Za-z0-9_.-]{1,64}$/.test(name) && !RESERVED_NAMES.includes(name) ? name : fallback;
 }
 
-//Constants shared by the Audio_Tuning modules
+function rawMacroName(url) {
+  try {
+    const source = url !== undefined ? url : (typeof import.meta !== 'undefined' ? import.meta.url : undefined);
+    return source ? decodeURIComponent(String(source).split(/[?#]/)[0].split('/').pop()).replace(/\.m?js$/i, '') || undefined : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
-//The name is the key in Audio_Tuning_Storage, so detectMacroName only accepts plain names (else the shipped name is used)
+
 const macroName = detectMacroName('Audio_Tuning');
 
 const STORAGE_MACRO = 'Audio_Tuning_Storage';
@@ -2024,7 +1931,6 @@ const STORAGE_TEMPLATE = `var memory = {
 const PREFIX = 'prjAUD_';
 const PANEL_ID = 'prjAUD_panel';
 const PIN_FEEDBACK_ID = 'prjAUD_pin';
-//The pages in the order of the panel (a page without rows is left out)
 const PAGES = ['output', 'mics', 'inputs', 'eq'];
 const pageId = (page) => `${PREFIX}page_${page}`;
 const PAGE_LOOKS = pageId('looks');
@@ -2033,38 +1939,29 @@ const W = {
   reset: 'prjAUD_reset',
   status: 'prjAUD_status'
 };
-//The widget of a setting: 'MicLevel.2' -> prjAUD_miclevel_2
 const widgetId = (key) => `${PREFIX}${key.toLowerCase().replace('.', '_')}`;
 const adminLookId = (i) => `${PREFIX}look_a${i}`;
 const userApplyId = (i) => `${PREFIX}look_u${i}_apply`;
 const userSaveId = (i) => `${PREFIX}look_u${i}_save`;
 
-//The group of the tuning engine (one: the device)
 const GROUP = 'device';
 const MUSIC_MODE = 'MusicMode';
 
-//Storage keys: the values of the first start, the user looks (+ '.u' + slot), an equalizer band (+ '.' + band)
 const BASELINE_KEY = 'baseline';
 const LOOKS_KEY = 'looks';
 const EQ_KEY = 'eq';
 
 const COMMAND_TIMEOUT_MS = 15000;
-//When xapi.doc does not answer, the settings are looked up again this often, at most RETRY_MAX times
 const RETRY_MS = 5 * 60000;
 const RETRY_MAX = 12;
-//The panel is saved again this often after a failed save
 const INSTALL_RETRY_MS = 60000;
 const MAX_ROWS = 20;
-//Switching between the pages of the panel closes one page and opens the next: the PIN gate locks only when no page of it opens within this time
 const TAB_SWITCH_MS = 1000;
-//Discovery stops looking for further settings after this long (a device whose xapi.doc hangs)
 const DISCOVERY_MS = 60000;
 const MAX_LOOKS = 6;
 const MAX_USER_LOOKS = 6;
 const LOCATIONS = ['HomeScreen', 'HomeScreenAndCallControls', 'CallControls', 'ControlPanel', 'Hidden'];
 
-//The settings Audio_Tuning knows: key -> { path, page, risky, unit, connector }. {n} in a path is the connector number;
-//connector is the type in config.connectors (and the label of the row). Paths as in the RoomOS 11.5 API reference
 const level = (path, page, extra) => ({ path, page, unit: 'dB', ...extra });
 const risky = (path, page, extra) => ({ path, page, risky: true, ...extra });
 const MIC = 'Audio Input Microphone {n}';
@@ -2072,7 +1969,6 @@ const USB_MIC = 'Audio Input USBMicrophone {n}';
 const LINE = 'Audio Output Line {n}';
 
 const CATALOGUE = {
-  //Everyday
   DefaultVolume: { path: 'Audio DefaultVolume', page: 'output' },
   RingVolume: { path: 'Audio SoundsAndAlerts RingVolume', page: 'output' },
   LineLevel: level(`${LINE} Level`, 'output', { connector: 'Line' }),
@@ -2082,16 +1978,13 @@ const CATALOGUE = {
   MicDereverberation: { path: `${MIC} EchoControl Dereverberation`, page: 'mics', connector: 'Microphone' },
   UsbMicLevel: level(`${USB_MIC} Level`, 'mics', { connector: 'USBMicrophone' }),
   MicrophoneMode: { path: 'Audio Input MicrophoneMode', page: 'mics' },
-  //Runtime: Status Audio Microphones NoiseRemoval, written with the commands Activate / Deactivate (discovery.js)
   NoiseRemoval: { path: 'command:NoiseRemoval', page: 'mics' },
-  //Runtime, outside the engine (no baseline, looks or reset): only in a call
   MusicMode: { page: 'mics' },
   HdmiLevel: level('Audio Input HDMI {n} Level', 'inputs', { connector: 'HDMI' }),
   MicEqualizerMode: { path: `${MIC} Equalizer Mode`, page: 'eq', connector: 'Microphone' },
   MicEqualizerId: { path: `${MIC} Equalizer ID`, page: 'eq', connector: 'Microphone' },
   LineEqualizerMode: { path: `${LINE} Equalizer Mode`, page: 'eq', connector: 'Line' },
   LineEqualizerId: { path: `${LINE} Equalizer ID`, page: 'eq', connector: 'Line' },
-  //Risky: only with a PIN, and each change asks for it
   UltrasoundMaxVolume: risky('Audio Ultrasound MaxVolume', 'output'),
   InternalSpeakerMode: risky('Audio Output InternalSpeaker Mode', 'output'),
   LineMode: risky(`${LINE} Mode`, 'output', { connector: 'Line' }),
@@ -2107,10 +2000,8 @@ const CATALOGUE = {
 
 const KEYS = Object.keys(CATALOGUE);
 const EVERYDAY = KEYS.filter((key) => !CATALOGUE[key].risky);
-//The connector types an admin can filter (config.connectors) and name (config.connectorNames); HDMI is the input, Line the line out
 const CONNECTORS = ['Microphone', 'USBMicrophone', 'HDMI', 'Line', 'OutputHDMI', 'USBC'];
 
-//The bands of the equalizer editor: pseudo-path eq:<band>, one section each of config.eqEditor.sections
 const BANDS = [
   { band: 'bass', key: 'EqBass', FilterType: 'lowshelf', Frequency: '120', Q: '0.7' },
   { band: 'presence', key: 'EqPresence', FilterType: 'peaking', Frequency: '2500', Q: '1.0' },
@@ -2118,8 +2009,6 @@ const BANDS = [
 ];
 const BAND_SPACE = { type: 'Integer', min: -12, max: 12 };
 
-//The settings of the device: every setting of config.settings that xapi.doc documents, per connector where the path has {n},
-//noise removal and music mode (runtime states), and the bands of the equalizer editor
 
 const ON_OFF = { type: 'Literal', values: ['On', 'Off'] };
 const NOISE_REMOVAL = 'Audio Microphones NoiseRemoval';
@@ -2127,7 +2016,6 @@ const NOISE_REMOVAL_MODE = 'Audio Microphones NoiseRemoval Mode';
 
 const run = (label, task) => withTimeout(Promise.resolve().then(task), COMMAND_TIMEOUT_MS, label);
 
-//An Integer is a level, a Literal of exactly On and Off a toggle, any other Literal with two values or more a choice
 function kindOf(space) {
   if (!space) {
     return undefined;
@@ -2141,7 +2029,6 @@ function kindOf(space) {
   return space.values.length === 2 && space.values.includes('On') && space.values.includes('Off') ? 'toggle' : 'choice';
 }
 
-//config.connectors: [] (or a type it does not list) means every connector that was found
 const allowed = (type, n) => !hasOwn(config.connectors, type) || config.connectors[type].length === 0 || config.connectors[type].includes(String(n));
 
 function make(key, base, space, extra) {
@@ -2149,9 +2036,6 @@ function make(key, base, space, extra) {
   return { key, base, kind: kindOf(space), space, page: entry.page, risky: Boolean(entry.risky), unit: entry.unit, ...extra };
 }
 
-//ASSUMPTION, to verify on a device: a connector setting exists for exactly the n whose path xapi.doc documents, and every setting has its own
-//range of n (Room 55: Microphone 2..3 Level but Microphone 1..3 Mode), so each one is asked for n = 1..maxConnectors
-//A connector left out by config.connectors costs no doc call; the connectors of one setting are asked at the same time
 async function resolveConnector(base, caps) {
   const entry = CATALOGUE[base];
   const ns = [];
@@ -2168,8 +2052,6 @@ async function resolveConnector(base, caps) {
   return found.filter(Boolean);
 }
 
-//ASSUMPTION, to verify on a device: Status Audio Microphones NoiseRemoval is On or Off, and the commands Audio Microphones NoiseRemoval Activate and
-//Deactivate switch it (they only take effect while Configuration Audio Microphones NoiseRemoval Mode is not Disabled)
 async function resolveNoiseRemoval(caps) {
   if (!await caps.hasStatus(NOISE_REMOVAL) || !await caps.hasCommand(`${NOISE_REMOVAL} Activate`)) {
     return [];
@@ -2181,25 +2063,64 @@ async function resolveNoiseRemoval(caps) {
   })];
 }
 
-//The bands of the equalizer editor. The value of a band is the one this macro wrote last (storage key eq.<band>), else 0.
-//ASSUMPTION, to verify on a device: the answer of Audio Equalizer List is not documented, so it is not read; a change made in the Audio Console is not seen
-//ASSUMPTION, to verify on a device: Audio Equalizer Update takes Frequency, Gain and Q as texts and Enabled as 'True' / 'False'
+async function migrateBands(storage, keyOf, pathOf, log) {
+  const stored = (key) => storage.read(key).catch((e) => {
+    if (e && e.code === 'NOT_FOUND') {
+      return undefined;
+    }
+    throw e;
+  });
+  for (const [i, { band }] of BANDS.entries()) {
+    const old = `${EQ_KEY}.${band}`;
+    try {
+      const value = await stored(old);
+      if (Number.isInteger(value)) {
+        if (await stored(keyOf(i)) === undefined) {
+          await storage.write(keyOf(i), value);
+        }
+        await storage.write(old, null);
+      }
+    } catch (e) {
+      log.warn({ 'Error': e, 'Message': `The ${band} band of an earlier version could not be taken over`, 'Associated_Function': 'migrateBands()' });
+    }
+  }
+  try {
+    const baseline = await stored(BASELINE_KEY);
+    const own = isPlainObject(baseline) && isPlainObject(baseline[GROUP]) ? { ...baseline[GROUP] } : {};
+    const moved = BANDS.map(({ band }, i) => [`eq:${band}`, pathOf(i)]).filter(([old]) => hasOwn(own, old));
+    for (const [old, path] of moved) {
+      own[path] = hasOwn(own, path) ? own[path] : own[old];
+      delete own[old];
+    }
+    if (moved.length > 0) {
+      await storage.write(BASELINE_KEY, { ...baseline, [GROUP]: own });
+    }
+  } catch (e) {
+    log.warn({ 'Error': e, 'Message': 'The baseline of the equalizer of an earlier version could not be taken over', 'Associated_Function': 'migrateBands()' });
+  }
+}
+
 async function resolveBands(caps, storage, log) {
   const { equalizerId, sections } = config.eqEditor;
   if (equalizerId === 0 || !await caps.hasCommand('Audio Equalizer Update', { fallback: false })) {
     return [];
   }
   const memory = {};
+  const keyOf = (i) => `${EQ_KEY}.${equalizerId}.${sections[i]}`;
+  const pathOf = (i) => `eq:${equalizerId}.${sections[i]}`;
+  if (storage) {
+    await migrateBands(storage, keyOf, pathOf, log);
+  }
   return BANDS.map(({ band, key, FilterType, Frequency, Q }, i) => make(key, key, BAND_SPACE, {
-    path: `eq:${band}`,
+    path: pathOf(i),
     page: 'eq',
     unit: 'dB',
     async read() {
-      if (!storage) {
+      if (hasOwn(memory, band) || !storage) {
         return hasOwn(memory, band) ? memory[band] : 0;
       }
       try {
-        return await storage.read(`${EQ_KEY}.${band}`);
+        return await storage.read(keyOf(i));
       } catch (e) {
         if (e && e.code === 'NOT_FOUND') {
           return 0;
@@ -2207,20 +2128,17 @@ async function resolveBands(caps, storage, log) {
         throw e;
       }
     },
-    //Only the command counts for the write (and its timeout); the value is stored afterwards without waiting for it
     write: (gain) => xapi.command('Audio Equalizer Update', {
       EqualizerId: equalizerId, Section: sections[i], FilterType, Frequency, Gain: String(gain), Q, Enabled: gain !== 0 ? 'True' : 'False'
     }).then(() => {
       memory[band] = gain;
       if (storage) {
-        storage.write(`${EQ_KEY}.${band}`, gain).catch((e) => log.warn({ 'Error': e, 'Message': `The ${band} band could not be stored, it is read as 0 after a restart`, 'Associated_Function': 'write()' }));
+        storage.write(keyOf(i), gain).catch((e) => log.warn({ 'Error': e, 'Message': `The ${band} band could not be stored, it is read as 0 after a restart`, 'Associated_Function': 'write()' }));
       }
     })
   }));
 }
 
-//Resolves { settings, music, noiseRemovalDisabled }: the settings of the engine in the order of config.settings (connectors in order),
-//whether music mode is offered and whether the noise removal mode is Disabled (the row is hidden then)
 async function resolveSettings({ caps, storage, log }) {
   const settings = [];
   let music = false;
@@ -2266,10 +2184,7 @@ async function resolveSettings({ caps, storage, log }) {
   return { settings, music, noiseRemovalDisabled };
 }
 
-//The pure helpers of the looks of Image_Tuning and Audio_Tuning
 
-//Why the value cannot be used for the setting (a text), undefined when it can.
-//A level is a number of the range or a value of the list, or 'Auto' when the setting has a Mode; a toggle is 'On' or 'Off'
 function valueProblem(setting, value) {
   const { space } = setting;
   if (setting.kind === 'toggle') {
@@ -2288,7 +2203,6 @@ function valueProblem(setting, value) {
 
 const textOf = (value) => (typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined);
 
-//A name as a text or { en, de } -> { en, de }, undefined when there is none
 function nameOf(name) {
   if (textOf(name)) {
     return { en: textOf(name), de: textOf(name) };
@@ -2299,7 +2213,6 @@ function nameOf(name) {
   return undefined;
 }
 
-//The looks of the administrator: [{ name: { en, de }, ...extend(look, warn, i) }]; a look without a name or values is skipped with a warning
 function prepareLooks$1(list, log, extend) {
   const looks = [];
   list.forEach((look, i) => {
@@ -2314,13 +2227,9 @@ function prepareLooks$1(list, log, extend) {
   return looks;
 }
 
-//Looks: the ones of the administrator (config.looks, checked against the settings of the device when they are applied) and the
-//entries of a saved user look. A key is a setting key of the panel: 'DefaultVolume', 'MicLevel.2', 'NoiseRemoval', ...
 
-//The looks of the administrator: [{ name: { en, de }, values, i }]; a look without a name or values is skipped with a warning
 const prepareLooks = (list, log) => prepareLooks$1(list, log, (look, warn, i) => ({ values: look.values, i }));
 
-//The entries [{ key, value }] of values that the settings can use; problem(text) is told about every other key
 function entriesOf(settings, values, problem = () => {}) {
   const entries = [];
   for (const key of Object.keys(values)) {
@@ -2335,21 +2244,18 @@ function entriesOf(settings, values, problem = () => {}) {
   return entries;
 }
 
-//The panel: XML, the handlers of the widgets (risky rows ask for the PIN), music mode and the sync of every widget with the values
+const PANEL_ORDER = {
+  AUDIO: 21};
+
 
 const MUSIC = 'Audio Microphones MusicMode';
 const MUSIC_ROW = { key: MUSIC_MODE, base: MUSIC_MODE, kind: 'toggle', page: 'mics' };
 const OWN_PAGES = PAGES.map(pageId).concat(PAGE_LOOKS);
 const readStatus = (path) => withTimeout(Promise.resolve().then(() => xapi.status.get(path)), COMMAND_TIMEOUT_MS, `Status ${path}`);
 
-//settings: of discovery.js; tuning: the engine (shared/tuningState.js); music: music mode is offered; gate: the PIN gate (undefined
-//without risky settings); looks: the prepared looks of the administrator; userLooks: the slots; hidden(setting): the row is left out
 function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, gate, looks, userLooks, hidden }) {
   const t = i18n.t;
-  //Widgets are only written after the panel exists on the device
   let ready = false;
-  //The pages of this panel that are open; the panel is not saved meanwhile (saving can close the page on the device). lockTimer: a page
-  //was closed and the PIN gate locks unless another page of the panel opens (switching pages closes one and opens the next, in either order)
   const openPages = new Set();
   let lockTimer;
   let panelDirty = false;
@@ -2358,7 +2264,6 @@ function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, g
   let reading = Promise.resolve();
   let readQueued = false;
   let musicState;
-  //The rows of the saved panel, and the pages whose cut rows were warned about
   let shown = [];
   const warned = [];
 
@@ -2366,7 +2271,6 @@ function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, g
   const nameIn = (name) => name[i18n.lang()] || name.en;
   const status = (text) => (ready ? widgets.set(W.status, text) : Promise.resolve(false));
 
-  //'Microphone 2: Level', or the name of config.connectorNames
   function rowName(setting) {
     const text = t(`row${setting.base}`);
     if (!setting.connector) {
@@ -2376,7 +2280,6 @@ function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, g
     return `${own ? nameIn(own) : t(`conn${setting.connector}`, { connector: setting.n })}: ${text}`;
   }
 
-  //The rows of a page: the bands of the equalizer editor first, then the order of config.settings; at most MAX_ROWS
   function rowsOf(page) {
     const rows = settings.filter((setting) => setting.page === page && !config.settings.includes(setting.base));
     for (const base of config.settings) {
@@ -2393,7 +2296,6 @@ function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, g
     return rows.slice(0, MAX_ROWS);
   }
 
-  //*****[XML]****************************/
   function buildXml() {
     shown = [];
     const pages = [];
@@ -2401,7 +2303,6 @@ function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, g
       const rows = rowsOf(page);
       shown.push(...rows);
       if (rows.length > 0) {
-        //A risky row has a text '(PIN)' in front of its widget
         const xmlRows = rows.map((row) => kit.row({
           name: rowName(row),
           widgets: [
@@ -2422,11 +2323,9 @@ function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, g
     lookRows.push(kit.row({ name: t('rowReset'), widgets: [kit.button({ id: W.reset, text: t('reset') })] }));
     lookRows.push(kit.row({ widgets: [kit.text({ id: W.status, size: 4, align: 'center' })] }));
     pages.push(kit.page({ id: PAGE_LOOKS, name: t('pageLooks'), rows: lookRows }));
-    return kit.panel({ id: PANEL_ID, name: t('panelName'), location: config.location, icon: config.icon, pages });
+    return kit.panel({ id: PANEL_ID, name: t('panelName'), location: config.location, icon: config.icon, order: PANEL_ORDER.AUDIO, pages });
   }
 
-  //*****[Sync]***************************/
-  //Every widget of the saved panel shows its value: a level with its unit ('14 dB'), a choice as the device names it, a toggle on or off
   function sync() {
     if (!ready) {
       return;
@@ -2448,8 +2347,6 @@ function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, g
     }
   }
 
-  //*****[Install]************************/
-  //Saves the panel when it changed (or is missing); a saved panel has lost its widget values, so everything is written again
   async function install() {
     clearTimeout(installTimer);
     installTimer = undefined;
@@ -2467,8 +2364,6 @@ function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, g
     sync();
   }
 
-  //One install at a time; while a page of this panel is open the panel is never saved: the request waits until the page is
-  //closed or another page opens
   function rebuild() {
     if (ownPageOpen()) {
       panelDirty = true;
@@ -2497,9 +2392,7 @@ function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, g
     }
   }
 
-  //Reads the values again (the panel was opened: someone may have changed them elsewhere); one read at a time
   function refresh() {
-    //A refresh asked for while one waits to start is the same read (a click on the panel button is followed by PageOpened)
     if (readQueued) {
       return reading;
     }
@@ -2510,8 +2403,6 @@ function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, g
     return reading;
   }
 
-  //*****[Changes]************************/
-  //A change of a risky setting needs the PIN (or the unlock window); without it the widget shows the real value again
   async function change(setting, fn) {
     if (!setting.risky || await gate.request()) {
       fn();
@@ -2519,8 +2410,6 @@ function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, g
     sync();
   }
 
-  //ASSUMPTION, to verify on a device: music mode only works in a call (Audio Microphones MusicMode Start outside a call does nothing or fails), so
-  //outside a call (SystemUnit State NumberOfActiveCalls 0) switching it on writes nothing; switching it off always sends Stop
   async function setMusic(on) {
     let calls;
     if (on) {
@@ -2539,9 +2428,8 @@ function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, g
     sync();
   }
 
-  //entries: what the look has for this device. A look that would change a risky setting asks for the PIN once and is applied whole or
-  //not at all; without such a change the risky entries are left out, so a risky value that changes after the check is never written without the PIN
-  async function applyLook(entries, name) {
+  async function applyLook(all, name) {
+    const entries = all.filter(({ key }) => !hidden(settingOf(key)));
     if (entries.length === 0) {
       status(t('statusUnavailable'));
       return;
@@ -2570,29 +2458,28 @@ function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, g
 
   async function saveUser(slot) {
     await tuning.readGroup(GROUP);
-    const ok = await userLooks.save(slot, tuning.capture(GROUP));
+    const values = tuning.capture(GROUP);
+    for (const setting of settings.filter(hidden)) {
+      delete values[setting.key];
+    }
+    const ok = await userLooks.save(slot, values);
     status(t(ok ? 'statusSaved' : 'statusSaveFailed', { n: slot }));
   }
 
-  //Back to the values of the first start (no PIN: it only restores what the device had)
   async function reset() {
     const count = await tuning.reset(GROUP);
     status(t(count === undefined ? 'statusResetFailed' : 'statusReset'));
   }
 
-  //*****[Handlers]***********************/
-  //A toggle sends 'changed' with 'on' or 'off'; a button of a page counts with Type 'clicked'
   const onToggle = (fn) => (event) => (event.Type === 'changed' && (event.Value === 'on' || event.Value === 'off') ? fn(event.Value === 'on') : undefined);
   const onButton = (fn) => (event) => (event.Type === 'clicked' ? fn() : undefined);
 
-  //Every handler belongs to exactly one WidgetId. The handlers of every setting are registered, also of a row that is hidden now
   function registerHandlers() {
     for (const setting of settings) {
       if (setting.kind === 'toggle') {
         widgets.on(widgetId(setting.key), onToggle((on) => change(setting, () => tuning.set(GROUP, setting.key, on ? 'On' : 'Off'))));
       } else {
         widgets.on(widgetId(setting.key), (event) => {
-          //A press of a Spinner sends Type 'clicked' with Value 'increment' or 'decrement' (as in Image_Tuning)
           if (event.Type === 'clicked' && (event.Value === 'increment' || event.Value === 'decrement')) {
             return change(setting, () => tuning.step(GROUP, setting.key, event.Value === 'increment' ? 1 : -1));
           }
@@ -2612,16 +2499,12 @@ function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, g
     widgets.onPanel(PANEL_ID, () => refresh());
   }
 
-  //*****[Lock]***************************/
-  //The PIN gate locks when the panel is left or the device goes to standby: the unlock window ends and an open PIN prompt is cancelled
-  //(its press is not applied, a late PIN is ignored)
   function lock() {
     if (gate) {
       gate.lock();
     }
   }
 
-  //A page of the panel was closed. With no other page of it open the gate locks after TAB_SWITCH_MS, unless a page of it opens first
   function pagesClosed() {
     if (openPages.size > 0) {
       return;
@@ -2636,10 +2519,8 @@ function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, g
     }, TAB_SWITCH_MS);
   }
 
-  //A page of the panel is open, or was closed a moment ago (the user may be switching pages)
   const ownPageOpen = () => openPages.size > 0 || lockTimer !== undefined;
 
-  //The page listeners (PageOpened reads the values again), the lock on standby, music mode, then the panel
   async function start() {
     listen(xapi.Event, ['UserInterface', 'Extensions', 'Event', 'PageOpened'], (event) => {
       if (OWN_PAGES.includes(event && event.PageId)) {
@@ -2648,7 +2529,6 @@ function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, g
         lockTimer = undefined;
         refresh();
       } else if (openPages.size > 0) {
-        //A page of another macro opened, so ours is gone even if its PageClosed got lost
         openPages.clear();
         pagesClosed();
       } else {
@@ -2667,7 +2547,6 @@ function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, g
       }
     }, log);
     if (music) {
-      //Music mode ends with the call
       listen(xapi.Status, ['Audio', 'Microphones', 'MusicMode'], (value) => {
         musicState = String(value);
         sync();
@@ -2680,17 +2559,12 @@ function createUi({ kit, widgets, storage, i18n, log, settings, tuning, music, g
   return { registerHandlers, start, rebuild, sync, writeFailed: () => status(t('statusSetFailed')) };
 }
 
-//Entry point: Audio_Tuning, a panel with the audio settings of the device (volumes, levels per connector, noise reduction and
-//removal, music mode, equalizer), looks, a reset to the values of the first start and an optional reset on standby.
-//Risky settings are offered only with a PIN and every change asks for it
 
 const log = createLogger(macroName);
 
 const OPTIONS = ['location', 'icon', 'settings', 'pin', 'unlockMinutes', 'maxConnectors', 'connectors', 'connectorNames', 'eqEditor', 'looks', 'userLooks',
   'resetOnStandby', 'language', 'texts'];
 
-//The settings to offer, in the order given; unknown ones are dropped, an empty list means the everyday ones. A risky setting needs
-//a valid pin (the value of the pin is never logged)
 function checkSettings(warn) {
   if (!Array.isArray(config.settings)) {
     warn('settings must be a list, the everyday settings are used');
@@ -2714,7 +2588,6 @@ function checkSettings(warn) {
   return list;
 }
 
-//{ Microphone: ['2', '3'], ... }: the connector numbers per type, as texts
 function checkConnectors(warn) {
   const result = {};
   if (!isPlainObject(config.connectors)) {
@@ -2763,12 +2636,11 @@ function checkEqEditor(warn) {
   return { equalizerId: eq.equalizerId, sections: eq.sections.slice() };
 }
 
-//A wrong value in the configuration falls back to the default instead of breaking the panel
 function checkConfig() {
   const warn = configWarn(log);
   warnUnknownKeys(config, OPTIONS, warn, 'Audio_Tuning');
   checkOneOf(config, 'location', LOCATIONS, 'ControlPanel', warn);
-  checkIcon(config, 'Volume', warn);
+  checkIcon(config, 'Media', warn);
   if (config.pin !== undefined && config.pin !== '' && (typeof config.pin !== 'string' || !PIN_REGEX.test(config.pin))) {
     warn('pin must be 4 to 8 digits as text, the risky settings are left out');
   }
@@ -2791,7 +2663,6 @@ function checkConfig() {
 
 async function init() {
   checkConfig();
-  //Widget events are listened to from the start; the handlers are registered before the panel exists
   const widgets = createWidgets({ log });
   widgets.start();
   let storage = createStorage({ storageMacro: STORAGE_MACRO, template: STORAGE_TEMPLATE, localScript: macroName, logValues: false });
@@ -2809,13 +2680,11 @@ async function init() {
   }
   const { settings, music, noiseRemovalDisabled } = await resolveSettings({ caps: createCapabilities(), storage, log });
   if (settings.length === 0 && !music) {
-    //A failed lookup looks like a device without audio settings
     if (!(await docUsable())) {
       log.warn({ 'Message': 'xapi.doc does not answer, so the audio settings cannot be looked up; Audio_Tuning stops until the next start, the panel of an earlier start is kept', 'Associated_Function': 'init()' });
       return;
     }
     log.info({ 'Message': 'The device has no audio setting of the configuration, so no panel is installed' });
-    //A panel saved by an earlier start would offer settings the device does not have
     if ((await listPanelIds()).includes(PANEL_ID)) {
       await removePanel(PANEL_ID);
     }
@@ -2823,16 +2692,14 @@ async function init() {
   }
 
   let disabled = noiseRemovalDisabled;
-  //let: a value may change before the panel exists (a const would throw)
   let ui = undefined;
-  //A reset (also on standby) never touches a risky setting (those change only with the PIN), nor noise removal while its mode is
-  //Disabled (Activate would fail)
   const resetOps = (setting, baselineOf) => {
     const value = setting.risky || (setting.key === 'NoiseRemoval' && disabled) ? undefined : baselineOf(setting.path);
     return value === undefined ? [] : [{ path: setting.path, value }];
   };
   const tuning = createTuningState({
-    groups: [{ id: GROUP, settings }], storage, log, timeoutMs: COMMAND_TIMEOUT_MS, baselineKey: BASELINE_KEY, hooks: { resetOps },
+    groups: [{ id: GROUP, settings }], storage, log, timeoutMs: COMMAND_TIMEOUT_MS, baselineKey: BASELINE_KEY, 
+    hooks: { resetOps, skipBaseline: (path) => disabled && path === CATALOGUE.NoiseRemoval.path },
     onChange: () => ui && ui.sync(), onWriteFailed: () => ui && ui.writeFailed(),
     messages: { standby: (id, count) => `Standby: the audio settings went back to their baseline (${count} values)`, readFailed: 'Reading the audio settings failed' }
   });
@@ -2849,7 +2716,6 @@ async function init() {
   ui.registerHandlers();
   i18n.onChange(() => ui.rebuild());
   if (settings.some((setting) => setting.key === 'NoiseRemoval')) {
-    //Noise removal is hidden while its mode is Disabled
     listen(xapi.Config, NOISE_REMOVAL_MODE.split(' '), (value) => {
       if ((value === 'Disabled') !== disabled) {
         disabled = value === 'Disabled';

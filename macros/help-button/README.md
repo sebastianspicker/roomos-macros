@@ -1,6 +1,6 @@
 # Help_Button
 
-A "Help" button on the home screen of a Cisco RoomOS device. A tap asks for a category, and optionally for a description of the problem and a contact. The macro sends the request as JSON to a webhook, or to Webex or Microsoft Teams, with the room name, software, active calls, diagnostics warnings and the state of USB mode. A request that cannot be delivered is kept and sent again later. A pause between requests and a limit per hour keep the button from being flooded. Texts in English and German.
+A "Request help" button on the home screen of a Cisco RoomOS device. A tap asks for a category, and optionally for a description of the problem and a contact. The macro sends the request as JSON to a webhook, or to Webex or Microsoft Teams, with the room name, software, active calls, diagnostics warnings and the state of USB mode. A request that cannot be delivered is kept and sent again later. A pause between requests and a limit per hour keep the button from being flooded. Texts in English and German.
 
 An original macro (MIT License, Copyright (c) 2026 Sebastian J. Spicker, see the banner). Requires RoomOS 11.28+. Not supported by Cisco TAC.
 
@@ -22,11 +22,11 @@ The macro creates its storage macro `Help_Button_Storage` itself.
 
 ## The flow
 
-1. Someone taps the button "Help" (German: "Hilfe"). If the pause or the hourly limit is not over, an alert says so and nothing else happens.
+1. Someone taps the button "Request help" (German: "Hilfe anfordern"). If the pause or the hourly limit is not over, an alert says so and nothing else happens.
 2. A prompt offers up to four categories and "Cancel". The defaults are Audio/video, Display/laptop, Call/meeting, Other (German: Audio/Video, Bildschirm/Laptop, Anruf/Meeting, Sonstiges). Its FeedbackId is `prjHELP_fb_category_<n>`, where `<n>` is the number of the request. The other steps use `prjHELP_fb_description_<n>` and `prjHELP_fb_contact_<n>`. Only the ids of the current request count, so a late answer to an earlier request is dropped.
 3. With `askDescription` (default on) a text input "Describe the problem" follows (`prjHELP_fb_description_<n>`). The answer may be empty.
 4. With `askContact` (default off) a text input asks for name, phone number or e-mail (`prjHELP_fb_contact_<n>`). The answer may be empty.
-5. The macro sends, and an alert says "Thanks, the request was sent." If the request is kept because it could not be delivered right now, or delivery takes longer than 12 seconds and goes on in the background, it says "Thanks, the request is saved. It will be sent as soon as the connection works." If it was refused for good (for example HTTP 404): "The request could not be sent. Please contact the support directly."
+5. The macro sends, and an alert says "Thanks, the request was sent." If the request is kept because it could not be delivered right now, or delivery takes longer than 12 seconds and goes on in the background, it says "Thanks, the request is saved. It will be sent as soon as the connection works." If it was refused for good (for example HTTP 404): "Not sent. Please call AV/IT support."
 
 A request left without an answer for `flowTimeoutSeconds` (default 300) is dropped, and what it still shows is taken down.
 
@@ -113,7 +113,7 @@ Switching `HttpClient Mode` to On sends the waiting messages at once.
 You can't know beforehand whether a device may reach the endpoint at all (firewall, proxy, DNS), so the macro copes without it:
 
 - At start the log says once what is wrong with the setup, for example `HttpClient Mode is "Off", so no HTTP request is sent. Fix: xConfiguration HttpClient Mode: On`.
-- A request that fails (no connection, timeout, HTTP 429 or 5xx) stays in the outbox in `Help_Button_Storage`. It is tried again after 5 minutes, then after 15, then every 60 minutes, also after a restart of the macro. A retry in the background is a single attempt. The person sees "saved, it will be sent as soon as the connection works", also when delivery takes longer than 12 seconds. While the endpoint is known to be down, a new request is queued without another try.
+- A request that fails (no connection, timeout, HTTP 429 or 5xx) stays in the outbox in `Help_Button_Storage`. It is tried again after 5 minutes, then after 15, then every 60 minutes, also after a restart of the macro. A retry in the background is a single attempt. The person sees "saved, it will be sent as soon as the connection works", also when delivery takes longer than 12 seconds. While the endpoint is known to be down, a new request gets one try, because somebody is waiting for the answer. Each target has its own queue and its own pauses, so one that is down does not hold up the others.
 - **Queued data is kept until it is delivered or until it expires after 24 hours.** An expired request is dropped with one warning in the log (only the count).
 - A request the server refuses for good (other 4xx, for example 404 or 401) is dropped. The outbox logs an error, and the person sees the error alert.
 - The outbox keeps at most 20 requests. When it is full, the oldest are dropped.
@@ -121,7 +121,7 @@ You can't know beforehand whether a device may reach the endpoint at all (firewa
 
 ## Pause and limit
 
-There is a pause of `cooldownSeconds` (default 120) between two requests, and at most `maxPerHour` (default 6) within one hour. The times of the requests are kept in `Help_Button_Storage`, so a restart of the macro doesn't reset them. Every submitted request counts, whether it was sent, queued or refused by the server. A cancelled one doesn't. If the device clock is set back, times in the future count as now. A tap that is not allowed shows an alert instead of the prompt: "A request was just sent, please wait 95 seconds." or "There were too many requests in the last hour, please try again in 12 minutes."
+There is a pause of `cooldownSeconds` (default 120) between two requests, and at most `maxPerHour` (default 6) within one hour. The times of the requests are kept in `Help_Button_Storage`, so a restart of the macro doesn't reset them. Every submitted request counts, whether it was sent, queued or refused by the server. A cancelled one doesn't. If the device clock is set back, times in the future count as now. A tap that is not allowed shows an alert instead of the prompt: "A request was just sent, please wait 95 seconds." or "Please wait about 12 min, then try again. Urgent? Call AV/IT support."
 
 ## Security and privacy
 
@@ -143,7 +143,7 @@ Everything below is a guess from documentation, not seen on a Room 55. The tests
 - `UserInterface Message TextInput Display` accepts `Placeholder`, `SubmitText`, `InputType: SingleLine`, `KeyboardState: Open` and `Duration: 0`, and `Prompt Display` accepts `Duration: 0` and up to five options.
 - `UserInterface Message Prompt Clear` and `TextInput Clear` with a `FeedbackId` take the prompt or the input down.
 - `Status Diagnostics Message` is a list of `{ Type, Level, Description }` with the levels `Info`, `Warning`, `Error`, `Critical`.
-- The built-in icon `Help` exists for the button.
+- The built-in icon `Helpdesk` exists for the button.
 - `HttpClient Post` takes `Url`, `Header`, `AllowInsecureHTTPS`, `Timeout` and `ResultBody` (see the shared HTTP module).
 - The USB mode macro answers a bus query for `usb-mode/state` with `{ active: boolean }`. The real size limit of `Message Send` is unverified.
 
@@ -152,7 +152,7 @@ Everything below is a guess from documentation, not seen on a Room 55. The tests
 | # | Check | Expected | Result |
 |---|---|---|---|
 | 1 | Install and enable the macro without a target | One warning "No notification target is configured, the Help button is not shown"; no button; `Help_Button_Storage` exists | |
-| 2 | Put the webhook into `targets`, save the macro | Button "Help" (German: "Hilfe") on the home screen; no warning | |
+| 2 | Put the webhook into `targets`, save the macro | Button "Request help" (German: "Hilfe anfordern") on the home screen; no warning | |
 | 3 | `HttpClient Mode` is Off, restart the macro | One log line with the fix `xConfiguration HttpClient Mode: On` | |
 | 3a | `HttpClient Mode` is Off, send a request (it is queued), then switch `HttpClient Mode` to On | The request is delivered to the webhook within seconds, not after 5 minutes | |
 | 4 | `HttpClient Mode: On`, tap the button, choose a category | The description input appears | |

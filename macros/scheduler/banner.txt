@@ -1,5 +1,5 @@
 /********************************************************
-Scheduler 1-0-3
+Scheduler 1-1-0
 
 Timed housekeeping for a Cisco RoomOS device, with three jobs that all do nothing until they are configured: a nightly
 reboot inside a time window (only when the room is idle and the device has been up for some hours), standby at fixed
@@ -9,6 +9,11 @@ neither USB mode nor privacy mode is active. A reboot is written to the storage 
 cannot repeat.
 
 Changelog
+1-1-0  The file holds no comments any more outside this header and the settings (smaller); The log says how to repair
+       a damaged storage macro; the storage is also created when the list of macros failed at the start; A job is not
+       lost when the clock is corrected after a boot; A waiting profile leaves a path alone that a later one set;
+       profiles wait for USB mode also with noUsbMode false; an unknown presence is named; A later profile that was
+       skipped holds nothing back; USB mode is asked again before a profile changes one of its settings
 1-0-3  The unused option language and the stored lastProfile are gone (an old block with language gets an unknown-key warning)
 1-0-2  A query for a retained state (USB mode, privacy mode) that comes within a second of the last answer is answered once that second is over
        instead of being dropped, so a macro that starts after another one still learns the state;

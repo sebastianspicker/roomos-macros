@@ -78,12 +78,12 @@ test('the content of a macro is nowhere: not in the log, the prompts, the panel,
   await press(run, macroId(0), 'changed', 'off');
   await press(run, macroId(2), 'changed', 'off');
   await pressApply(run);
-  await answer(run, '1');
+  await answer(run, '2');
   run.mock.failCommand('macros macro deactivate', new Error('refused'));
   await press(run, W.refresh, 'clicked', '');
   await press(run, macroId(2), 'changed', 'off');
   await pressApply(run);
-  await answer(run, '1');
+  await answer(run, '2');
   assert.ok(run.mock.macros.get('Fake_A').includes(MARKER), 'the marker is in the macro');
   assert.ok(run.mock.logs.length > 5);
   assert.ok(prompts(run.mock).length > 0 && alerts(run.mock).length > 0);

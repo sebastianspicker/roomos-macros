@@ -44,6 +44,10 @@ export const COMMAND_TIMEOUT_MS = 15000;
 export const RETRY_MS = 5 * 60000;
 export const RETRY_MAX = 12;
 //The panel is saved again this often after a failed save
+//Switching between the pages of the panel closes one page and opens the next, in either order
+export const TAB_SWITCH_MS = 1000;
+//A camera that is connected reports several values one after the other: it is looked at this long after the last one
+export const CAMERA_SETTLE_MS = 5000;
 export const INSTALL_RETRY_MS = 60000;
 export const MAX_LOOKS = 6;
 export const MAX_USER_LOOKS = 6;

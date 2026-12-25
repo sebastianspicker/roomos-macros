@@ -321,7 +321,7 @@ test('commands: audio, standby, microphones, speaker track and main video write 
     xapi.Status.Standby.State.on((v) => globalThis.__fx.seen.push(['standby', v]));
   `);
   const { xapi: x } = globalThis.__fx;
-  await x.Command.Audio.Volume.Set({ Level: 120 });
+  await x.Command.Audio.Volume.Increase({ Steps: 100 });
   assert.equal(mock.getStatus('Audio Volume'), '100');
   await x.Command.Audio.Volume.Decrease({ Steps: 150 });
   assert.equal(mock.getStatus('Audio Volume'), '0');
@@ -426,3 +426,16 @@ test('strictWidgets: false accepts unknown widgets', async () => {
 function xapi() {
   return globalThis.__fx.xapi;
 }
+
+test('commands: a volume outside 0 to 100, a message over 8192 characters and broken panel XML reject', async () => {
+  const { mock } = await boot();
+  await rejects(mock.command('Audio Volume Set', { Level: 150 }), /0 to 100/);
+  await rejects(mock.command('Audio Volume Set', { Level: 'loud' }), /0 to 100/);
+  await rejects(mock.command('Message Send', { Text: 'x'.repeat(8193) }), /8192/);
+  await mock.command('Message Send', { Text: 'x'.repeat(8192) });
+  const save = (xml) => mock.command('UserInterface Extensions Panel Save', { PanelId: 'p' }, xml);
+  await save('<Extensions><Panel><Name>A &amp; B</Name><Page/></Panel></Extensions>');
+  await rejects(save('<Extensions><Panel><Name>A</Name></Extensions>'), /Invalid panel XML/);
+  await rejects(save('<Extensions><Panel><Name>A & B</Name></Panel></Extensions>'), /bare &/);
+  await rejects(save('<Extensions><Panel><Name>A < B</Name></Panel></Extensions>'), /no tag/);
+});

@@ -8,6 +8,7 @@ import { createPanelKit } from '../shared/panel.js';
 import { createWidgets } from '../shared/widgets.js';
 import { createJoin } from '../shared/join.js';
 import { withTimeout } from '../shared/xapi.js';
+import { createStep } from '../shared/listen.js';
 import { texts } from './texts.js';
 import { macroName, STORAGE_MACRO, STORAGE_TEMPLATE, PREFIX, COMMAND_TIMEOUT_MS } from './constants.js';
 import { checkConfig } from './validate.js';
@@ -17,13 +18,7 @@ import { createButton } from './button.js';
 const log = createLogger(macroName);
 
 //One part that fails to start must not stop the others
-async function step(what, task) {
-  try {
-    await task();
-  } catch (e) {
-    log.error({ 'Error': e, 'Message': `${what} failed to start, the rest keeps working`, 'Associated_Function': 'step()' });
-  }
-}
+const step = createStep(log);
 
 //DFNconf and other bridges do not work over UDP. A setting that cannot be read is no problem (debug only)
 async function checkTransport() {
@@ -56,6 +51,7 @@ async function init() {
 
   await step('The button', () => createButton({ flow, widgets, kit: createPanelKit(PREFIX), storage, i18n, log }).start());
   if (config.providers.length > 0) {
+    await step('The calls that run already', () => flow.watchRunningCalls());
     await step('The transport check', () => checkTransport());
   }
 }

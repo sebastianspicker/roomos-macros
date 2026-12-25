@@ -64,7 +64,7 @@ test('a failing Dial and a failing DTMFSend are logged without the number and th
   await tap(run);
   await answer(run, 'number', NUMBER);
   await answer(run, 'pin', PIN);
-  assert.equal(alerts(run.mock).at(-1).Text, 'The call could not be set up.');
+  assert.equal(alerts(run.mock).at(-1).Text, 'The call could not be set up. Check the meeting number and try again.');
 
   //DFNconf sends the PIN as DTMF; this send fails
   run.mock.failCommand('call dtmfsend', new Error(`cannot send ${PIN}# to ${NUMBER}`));

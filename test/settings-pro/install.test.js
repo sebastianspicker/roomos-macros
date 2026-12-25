@@ -35,7 +35,7 @@ for (const pin of ['123', '123456789', '12ab', ' 1234', 1234, null]) {
 }
 
 test('a panel from an earlier start is removed when the PIN is missing', async () => {
-  const run = await boot({ overrides: { pin: '' }, panels: [{ PanelId: PANEL, Name: 'Settings Pro' }] });
+  const run = await boot({ overrides: { pin: '' }, panels: [{ PanelId: PANEL, Name: 'AV settings' }] });
   assert.equal(run.mock.panels.has(PANEL), false);
   assert.equal(run.mock.commandsOf('userinterface extensions panel remove').length, 1);
 });
@@ -46,7 +46,7 @@ test('a valid PIN installs the panel in the settings area with the Sliders icon'
   assert.match(xml, /<PanelId>prjSP_panel<\/PanelId>/);
   assert.match(xml, /<Location>ControlPanel<\/Location>/);
   assert.match(xml, /<Icon>Sliders<\/Icon>/);
-  assert.match(xml, /<Name>Settings Pro<\/Name>/);
+  assert.match(xml, /<Name>AV settings<\/Name>/);
   for (const page of ['General', 'Immersive Share', 'Web']) assert.ok(xml.includes(`<Name>${page}</Name>`), page);
   assert.match(xml, /<PageId>prjSP_page_general<\/PageId>/);
   assert.match(xml, /<PageId>prjSP_page_web<\/PageId>/);
@@ -60,7 +60,7 @@ test('German texts, location and icon are configurable', async () => {
     config: { 'UserInterface Language': 'German' }
   });
   const xml = xmlOf(run.mock);
-  assert.match(xml, /<Name>Einstellungen Pro<\/Name>/);
+  assert.match(xml, /<Name>Technik-Einstellungen<\/Name>/);
   assert.match(xml, /<Name>Allgemein<\/Name>/);
   assert.match(xml, /<Name>Internet<\/Name>/);
   assert.match(xml, /<Location>HomeScreen<\/Location>/);
@@ -121,7 +121,7 @@ test('a panel from an earlier start is removed when the panel cannot be set up',
   //setUpPanel compares the record of the support probes with JSON.stringify: a throw there breaks it
   const prelude = 'globalThis.__origStringify = JSON.stringify; JSON.stringify = (v, ...a) => { if (v && typeof v === \'object\' && \'ultrasound\' in v) throw new Error(\'broken\'); return globalThis.__origStringify(v, ...a); };';
   try {
-    const run = await boot({ prelude, panels: [{ PanelId: PANEL, Name: 'Settings Pro' }] });
+    const run = await boot({ prelude, panels: [{ PanelId: PANEL, Name: 'AV settings' }] });
     assert.ok(logs(run.mock, 'error').some((l) => JSON.stringify(l.args).includes('The panel could not be set up')), 'setUpPanel threw');
     assert.equal(run.mock.panels.has(PANEL), false);
   } finally {

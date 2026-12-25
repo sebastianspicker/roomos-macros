@@ -147,7 +147,7 @@ test('Enable is refused with an alert while Soft_Mute privacy mode is on, and wo
   privacy(true);
   await settle(mock);
   click(mock, ENABLE);
-  await until(() => alertTitles(mock).includes('Privacy Mode Is On'), { message: 'privacy alert' });
+  await until(() => alertTitles(mock).includes('Privacy is on'), { message: 'privacy alert' });
   await quiesce(mock);
   assert.equal(usbState(mock), false);
   assert.equal(mock.commandsOf('audio microphones unmute').length, 0, 'nothing of USB mode was applied');

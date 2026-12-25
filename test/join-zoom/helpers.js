@@ -39,6 +39,7 @@ export const FB = {
   personalMeetingId: 'prjZOOM_fb_p_meetingid',
   personalPasscode: 'prjZOOM_fb_p_passcode',
   personalHostKey: 'prjZOOM_fb_p_hostkey',
+  personalClear: 'prjZOOM_fb_p_clear',
   pin: 'prjZOOM_fb_pin'
 };
 export const tool = (name) => `prjZOOM_tool_${name}`;

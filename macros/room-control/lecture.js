@@ -11,7 +11,7 @@ export function createLecture({ scenes, snapshot, i18n, bus, log, isBusy, highli
   const endScenes = scenes.filter((scene) => scene.endButton === true);
   //The scene that the End button ends: the last applied scene, if it has endButton
   let endScene;
-  //The scene was ended already: the highlight must not end it a second time
+  //The scene was ended already, or another scene without an End button was applied after it: the highlight must not end it (again)
   let ended = false;
   let reminderTimer;
   let ending = false;
@@ -21,11 +21,11 @@ export function createLecture({ scenes, snapshot, i18n, bus, log, isBusy, highli
     reminderTimer = undefined;
   }
 
-  //One alert per application of a scene, and only while a call runs and nobody shares
+  //One alert per application of a scene, and only while a call runs and the far end sees no presentation
   function remind(scene) {
     reminderTimer = undefined;
     const snap = snapshot();
-    if (!(snap.calls > 0) || snap.presenting !== false) {
+    if (!(snap.calls > 0) || snap.presentingRemote !== false) {
       log.debug({ 'Message': `Scene "${scene.id}": no share reminder (no call, or somebody shares)`, 'Associated_Function': 'remind()' });
       return;
     }
@@ -36,7 +36,7 @@ export function createLecture({ scenes, snapshot, i18n, bus, log, isBusy, highli
   function onApplied(scene) {
     cancelReminder();
     endScene = scene.endButton === true ? scene : undefined;
-    ended = false;
+    ended = endScene === undefined;
     if (scene.shareReminderMinutes > 0) {
       reminderTimer = setTimeout(() => remind(scene), scene.shareReminderMinutes * 60000);
     }
@@ -48,7 +48,7 @@ export function createLecture({ scenes, snapshot, i18n, bus, log, isBusy, highli
       return;
     }
     const snap = snapshot();
-    if ((key === 'calls' && snap.calls === 0) || (key === 'presentation' && snap.presenting === true)) {
+    if ((key === 'calls' && snap.calls === 0) || (key === 'presentation' && snap.presentingRemote === true)) {
       cancelReminder();
     }
   }

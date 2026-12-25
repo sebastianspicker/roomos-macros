@@ -43,17 +43,17 @@ The storage remembers the devices that were connected. So the macro notices a de
 
 ### Inputs
 
-Example: `[{ connector: 2, name: 'INOGENI', expect: 'Connected', graceSeconds: 120 }]`. `name`, `expect` (`'Connected'` or `'Disconnected'`) and `graceSeconds` are optional. The list is empty by default, so nothing is watched until you add an input. At most 8 entries.
+Example: `[{ connector: 3, name: 'Document camera', expect: 'Connected', graceSeconds: 120 }]`. `name`, `expect` (`'Connected'` or `'Disconnected'`) and `graceSeconds` are optional. The list is empty by default, so nothing is watched until you add an input. At most 8 entries. The INOGENI of USB Mode cannot be watched here: it is connected to a video output.
 
 ### Reboot
 
 The macro stores the last seen uptime at the start and every hour, together with a boot counter. The first start only stores the uptime. At later starts it compares:
 
 - A smaller uptime than the stored one means **the device restarted**.
-- An uptime between 2 and 10 minutes below what the stored uptime and the clock predict also means a device restart. That is a restart shortly after the last store.
+- After an uptime of at most 10 minutes was stored, an uptime between 2 and 10 minutes below what the clock predicts also means a device restart. That is a restart shortly after the last store.
 - A larger uptime means only the **macros** restarted. The log says so; an alert "Macros restarted" is sent only with `reboot.notifyMacroRestart: true`.
 
-If the clock and the uptime differ by more than 10 minutes, or the clock went back, the clock was changed (NTP). Then only the comparison of the uptimes counts, and a device restart is noticed only when the uptime is smaller than the stored one. This is the weak spot of the check.
+If the clock and the uptime differ by more than 10 minutes, or the clock went back, the clock was changed (NTP). Then, and after a longer uptime was stored, only the comparison of the uptimes counts, and a device restart is noticed only when the uptime is smaller than the stored one. This is the weak spot of the check.
 
 After a device restart the counter grows and the alert "Device restarted" (with the uptime) is sent. It has the key `reboot` and goes through the cooldown, so a reboot loop gives one alert per hour while the counter keeps counting.
 
@@ -192,6 +192,7 @@ Whether the device may reach the endpoint at all (firewall, proxy, DNS) is not k
 - An alert that fails (no connection, timeout, HTTP 429 or 5xx) goes into the outbox in `Health_Monitor_Storage`. The macro tries again after 5 minutes, then after 15, then every 60 minutes, also after a restart of the macro. A retry in the background is a single attempt. The log says `... is queued, it is sent when the connection works`. While the endpoint is known to be down, a new alert is queued without another try, so a down endpoint does not keep the macro busy.
 - **Queued data is kept until it is delivered or until it expires after 24 hours.** An expired alert is dropped with one warning in the log (only the count).
 - An alert that the server refuses for good (any other 4xx, for example 404 or 401) is dropped. The outbox logs this as an **error**, and the macro adds a warning that the alert could not be delivered.
+- Each target has its own queue and its own pauses, so one that is down does not hold up the others.
 - The outbox keeps at most 20 alerts; when it is full, the oldest are dropped.
 - The log stays quiet during an outage. The first failure gives one warning (host, reason, number waiting, next retry), then one warning per hour ("N message(s) waiting since HH:MM"). When delivery works again, one info line says "delivered N after X min". The lines of the single tries are debug lines.
 
@@ -234,7 +235,7 @@ Everything below is a guess from documentation, not seen on a Room 55. The tests
 | 6 | `notifyResolved: false`, repeat 4 and 5 | The alert arrives, no "resolved" | |
 | 7 | Unplug the touch panel or Navigator for 2 minutes | After 60 seconds an alert "TouchPanel not connected"; after plugging it in, "connected again" | |
 | 8 | Unplug it for 20 seconds only | No alert | |
-| 9 | `inputs.list: [{ connector: 2, name: 'INOGENI' }]`, unplug the bridge for 3 minutes | After 120 seconds an alert; after plugging it in, "as expected again". Check that the status says `True` / `False` | |
+| 9 | `inputs.list: [{ connector: 3, name: 'Document camera' }]`, unplug it for 3 minutes | After 120 seconds an alert; after plugging it in, "as expected again". Check that the status says `True` / `False` | |
 | 10 | An input in the list that the device does not have | One info line; the others keep working | |
 | 11 | With SIP registered, block the SIP server for 6 minutes | After 300 seconds an alert "SIP registration lost", then "registered again" | |
 | 12 | Device without SIP or Webex | One info line each, no alert | |

@@ -195,7 +195,7 @@ test('the next booking is mentioned when it starts within 15 minutes of the end'
   assert.equal(alerts(run.mock)[0].Text, 'This meeting ends in 10 minutes (at 13:30). The room is booked again from 13:40.');
 });
 
-test('the next booking is not mentioned when it is later, when the option is off, or when it overlaps', async () => {
+test('the next booking is not mentioned when it is later or when the option is off; one that overlaps counts from the end', async () => {
   let run = await boot({ status: IN_CALL, bookings: [booking(-20, 30, 'a'), booking(46, 90, 'b')] });
   await advance(run, 21 * MINUTE);
   assert.doesNotMatch(alerts(run.mock)[0].Text, /booked again/);
@@ -206,7 +206,7 @@ test('the next booking is not mentioned when it is later, when the option is off
   cleanupAll();
   run = await boot({ status: IN_CALL, bookings: [booking(-20, 30, 'a'), booking(10, 90, 'b')] });
   await advance(run, 21 * MINUTE);
-  assert.doesNotMatch(alerts(run.mock)[0].Text, /booked again/);
+  assert.match(alerts(run.mock)[0].Text, /booked again from 13:30/);
 });
 
 test('German texts and 24 hour time', async () => {
@@ -214,15 +214,15 @@ test('German texts and 24 hour time', async () => {
   await advance(run, 356 * MINUTE);
   const german = alerts(run.mock);
   assert.ok(german.length >= 1);
-  assert.equal(german[0].Title, 'Besprechung endet bald');
-  assert.equal(german[0].Text, 'Diese Besprechung endet in 10 Minuten (um 19:05 Uhr). Der Raum ist ab 19:05 Uhr wieder gebucht.');
+  assert.equal(german[0].Title, 'Meeting endet bald');
+  assert.equal(german[0].Text, 'Dieses Meeting endet in 10 Minuten (um 19:05 Uhr). Der Raum ist ab 19:05 Uhr wieder gebucht.');
 });
 
 test('the device language is followed with language auto', async () => {
   const run = await boot({ config: { 'UserInterface Language': 'German' }, status: IN_CALL, bookings: [booking(-20, 30)] });
   await advance(run, 21 * MINUTE);
-  assert.equal(alerts(run.mock)[0].Title, 'Besprechung endet bald');
-  assert.equal(alerts(run.mock)[0].Text, 'Diese Besprechung endet in 10 Minuten (um 13:30 Uhr).');
+  assert.equal(alerts(run.mock)[0].Title, 'Meeting endet bald');
+  assert.equal(alerts(run.mock)[0].Text, 'Dieses Meeting endet in 10 Minuten (um 13:30 Uhr).');
 });
 
 test('single texts can be overridden', async () => {

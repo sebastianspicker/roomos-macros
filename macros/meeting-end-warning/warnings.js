@@ -64,7 +64,8 @@ export function createWarnings({ conditions, display, i18n, log }) {
   function update({ current, next, now }) {
     const wanted = new Map();
     if (current !== undefined) {
-      const nextStart = next !== undefined ? next.start : undefined;
+      //A booking that overlaps with this one holds the room from its end
+      const nextStart = next !== undefined ? Math.max(next.start, current.end) : undefined;
       const base = `${current.id}|${current.end}`;
       for (const minutes of config.warnings) {
         wanted.set(`${base}|${minutes}`, { kind: 'warning', at: current.end - minutes * MINUTE_MS, end: current.end, minutes, nextStart });

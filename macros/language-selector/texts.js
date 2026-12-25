@@ -1,7 +1,7 @@
 //Default texts; single texts can be overridden in config.texts
 export const texts = {
   en: {
-    panelName: 'Language',
+    panelName: 'Language / Sprache',
     confirmTitle: 'Change language',
     confirmText: 'Change the language to {language}?',
     ok: 'OK',
@@ -10,7 +10,7 @@ export const texts = {
     failedText: 'The language could not be changed to {language}. This device may not support it.'
   },
   de: {
-    panelName: 'Sprache',
+    panelName: 'Sprache / Language',
     confirmTitle: 'Sprache ändern',
     confirmText: 'Sprache auf {language} umstellen?',
     ok: 'OK',

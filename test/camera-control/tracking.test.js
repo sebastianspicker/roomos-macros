@@ -4,6 +4,7 @@ import { boot, restart, advance, cleanupAll, press, release, tap, ramps, resets,
 import { saves } from '../support/ui.js';
 import { assertContract } from '../support/contract.js';
 import { logsOf, logText } from '../support/logs.js';
+import { fromPeer } from '../support/bus.js';
 
 afterEach(cleanupAll);
 
@@ -27,9 +28,10 @@ test('the tracking toggle shows SpeakerTrack, follows it live and switches it', 
 
 test('the first manual move pauses SpeakerTrack (before the move), it resumes after 120 seconds', async () => {
   const run = await boot(ACTIVE);
+  const mark = run.mock.commands.length;
   await press(run, W.dpad, 'left');
   assert.deepEqual(trackingCommands(run.mock), ['deactivate']);
-  const order = run.mock.commands.map((c) => c.key).filter((k) => k === 'camera ramp' || k.startsWith('cameras speakertrack'));
+  const order = run.mock.commands.slice(mark).map((c) => c.key).filter((k) => k === 'camera ramp' || k.startsWith('cameras speakertrack'));
   assert.deepEqual(order, ['cameras speakertrack deactivate', 'camera ramp']);
   assert.equal(entryOf(run.mock).trackingPause !== null && entryOf(run.mock).trackingPause !== undefined, true, 'the pause is stored');
   await release(run, W.dpad, 'left');
@@ -90,7 +92,7 @@ test('pauseTracking: false leaves SpeakerTrack alone', async () => {
 
 test('resumeTrackingSeconds is configurable; 0 never resumes by time', async () => {
   const quick = await boot({ ...ACTIVE, overrides: { resumeTrackingSeconds: 5 } });
-  await press(quick, W.dpad, 'left');
+  await tap(quick, W.dpad, 'left');
   await advance(quick, 5000);
   assert.deepEqual(trackingCommands(quick.mock), ['deactivate', 'activate']);
   await cleanupAll();
@@ -366,4 +368,33 @@ test('a manual move while the resume is still being sent pauses SpeakerTrack aga
   await release(run, W.dpad, 'right');
   assert.deepEqual(trackingCommands(run.mock), ['deactivate', 'activate', 'deactivate']);
   assert.equal(track(run.mock), 'Inactive', 'SpeakerTrack does not fight the manual move');
+});
+
+test('SpeakerTrack stays off while a button is held, and the countdown starts at the release', async () => {
+  const run = await boot({ ...ACTIVE, overrides: { resumeTrackingSeconds: 10 } });
+  await press(run, W.dpad, 'left');
+  await advance(run, 20000);
+  assert.deepEqual(trackingCommands(run.mock), ['deactivate']);
+  await release(run, W.dpad, 'left');
+  await advance(run, 9000);
+  assert.deepEqual(trackingCommands(run.mock), ['deactivate']);
+  await advance(run, 1000);
+  assert.deepEqual(trackingCommands(run.mock), ['deactivate', 'activate']);
+});
+
+test('SpeakerTrack that Room_Control switches off during the pause stays off', async () => {
+  const run = await boot(ACTIVE);
+  await tap(run, W.dpad, 'left');
+  fromPeer(run.mock, 'camera/tracking-set', { on: false }, 'Room_Control');
+  await advance(run, 300000);
+  assert.deepEqual(trackingCommands(run.mock), ['deactivate']);
+  assert.equal(entryOf(run.mock).trackingPause, null);
+});
+
+test('a message about SpeakerTrack without a decision does not end the pause', async () => {
+  const run = await boot(ACTIVE);
+  await tap(run, W.dpad, 'left');
+  fromPeer(run.mock, 'camera/tracking-set', { on: 'no' }, 'Room_Control');
+  await advance(run, 121000);
+  assert.deepEqual(trackingCommands(run.mock), ['deactivate', 'activate']);
 });

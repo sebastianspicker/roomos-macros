@@ -17,7 +17,9 @@ export function checkConfig(log) {
       config[name] = fallback.slice();
     }
     const list = [];
-    config[name].forEach((entry, index) => {
+    config[name].forEach((value, index) => {
+      //An emergency number without quotes, such as 112, must not be lost
+      const entry = name === 'alwaysAllow' && Number.isSafeInteger(value) && value >= 0 ? String(value) : value;
       const parsed = parseEntry(entry);
       if (parsed.problem) {
         warn(`${name}[${index}] is ignored: ${parsed.problem}`);
@@ -33,7 +35,16 @@ export function checkConfig(log) {
   }
 
   const allow = checkList('allow', [], false);
-  const alwaysAllow = checkList('alwaysAllow', DEFAULT_ALWAYS_ALLOW, true);
+  let alwaysAllow = checkList('alwaysAllow', DEFAULT_ALWAYS_ALLOW, true);
+  if (alwaysAllow.length === 0 && config.alwaysAllow.length > 0) {
+    //Emergency calls must not depend on a typo; only an empty list means none
+    log.error({ 'Message': `Every entry of alwaysAllow is invalid, ${DEFAULT_ALWAYS_ALLOW.join(' and ')} are used`, 'Associated_Function': 'checkConfig()' });
+  }
+  if (config.alwaysAllow.length > 0) {
+    //Another number is added to them: it must not switch them off
+    const defaults = DEFAULT_ALWAYS_ALLOW.map((entry) => parseEntry(entry));
+    alwaysAllow = [...defaults, ...alwaysAllow.filter((entry) => !defaults.some((known) => known.value === entry.value))];
+  }
   if (typeof config.blockIncoming !== 'boolean') {
     warn('blockIncoming must be true or false, false is used');
     config.blockIncoming = false;

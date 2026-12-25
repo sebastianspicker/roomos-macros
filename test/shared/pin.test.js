@@ -696,3 +696,38 @@ test('while a read failure is in effect the storage is not read again, however o
   assert.equal(await ask(gate, mock), false);
   assert.equal(reads, 2, 'the failure is over: the storage is read again');
 });
+
+test('a prompt that is gone is shown again when the gate is asked again, a double tap shows it once', async () => {
+  const { mock, clock } = await boot();
+  const gate = createPinGate({ feedbackId: FEEDBACK, pin: '1234', t, log: quietLog() });
+  const first = ask(gate, mock);
+  await settle(mock);
+  await clock.advance(300);
+  const double = ask(gate, mock);
+  await settle(mock);
+  assert.equal(prompts(mock).length, 1);
+  await clock.advance(5000);
+  const again = ask(gate, mock, { fresh: true });
+  await settle(mock);
+  assert.equal(prompts(mock).length, 2);
+  //the prompt has its full time again
+  await clock.advance(119000);
+  await submit(mock, '1234');
+  assert.deepEqual(await Promise.all([first, double, again]), [true, true, true]);
+});
+
+test('a lockout that was set while the clock was ahead lasts no longer than the longest one', async () => {
+  const { mock, clock } = await boot();
+  const gate = createPinGate({ feedbackId: FEEDBACK, pin: '1234', t, log: quietLog(), lockoutMs: 60000, maxLockoutMs: 900000 });
+  await clock.set(clock.now + 30 * 86400000);
+  ask(gate, mock);
+  await settle(mock);
+  for (let i = 0; i < 5; i++) await submit(mock, '9999');
+  await clock.set(clock.now - 30 * 86400000);
+  assert.equal(await ask(gate, mock), false, 'still locked');
+  await clock.advance(901000);
+  const later = ask(gate, mock);
+  await settle(mock);
+  await submit(mock, '1234');
+  assert.equal(await later, true);
+});

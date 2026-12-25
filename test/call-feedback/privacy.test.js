@@ -61,3 +61,12 @@ test('the log shows the result of an answer, not its content', async () => {
   assert.match(text, /Call feedback: sent/);
   assert.equal(/call-feedback|rating/i.test(text.replace(/The rating question/g, '')), false, 'no payload in the log');
 });
+
+test('without a target what an earlier configuration left waiting is removed', async () => {
+  const run = await boot({
+    overrides: { targets: [] },
+    macros: { Call_Feedback_Storage: `var memory = ${JSON.stringify({ Call_Feedback: { outbox: [{ id: 'x', at: Date.now(), check: 'webhook|x', body: 'NAME OF A PERSON' }] } })}` }
+  });
+  await run.clock.advance(60000);
+  assert.deepEqual(run.mock.getStore('Call_Feedback_Storage').Call_Feedback.outbox, []);
+});

@@ -1,11 +1,18 @@
 /********************************************************
-Settings_Pro 1-0-3
+Settings_Pro 1-1-0
 
 The PIN-protected admin panel of the room: ultrasound, hide all UI, halfwake, SpeakerTrack diagnostics, USB-C input level,
 audio sharing, immersive share (foreground position, size and opacity), a web view with history, web data handling and
 remote debugging (switches itself off). Every change asks for the PIN first. English and German texts.
 
 Changelog
+1-1-0  The file holds no comments any more outside this header and the settings (smaller); Hide all UI asks before it
+       hides anything; The log says how to repair a damaged storage macro; A device that does not answer the language
+       read no longer stops the start; the storage is also created when the list of macros failed at the start; a
+       panel is saved again when its hash could not be stored; A PIN prompt that is gone is shown again with the next
+       tap; New option restoreUiOnStandby; HideAll that somebody sets during a call stays; The button is called "AV
+       settings"; a fixed place among the buttons; What was shown again while the macro was off does not count as
+       hidden by the panel any more
 1-0-3  The panel is saved again when its stored hash cannot be read; shared helpers for commands and listeners
 1-0-2  A panel of an earlier start is removed when the panel cannot be set up; a failed switch-off of Hide all UI
        for a call is tried again;
@@ -46,7 +53,6 @@ Script Dependencies:
 ********************************************************/
 import xapi from 'xapi';
 
-//Configuration that is edited on the device
 //[Settings_Pro Configuration Start]************************/
 const config = {
   // REQUIRED: the PIN that every change in the panel asks for, 4 to 8 digits as text (for example '4711'). Without a valid PIN
@@ -69,12 +75,16 @@ const config = {
   // and {q} must come after the host (after the first '/', '?' or '#'); no user:password@ in it
   searchUrl: 'https://duckduckgo.com/?q={q}',
 
-  // Empty: any http(s) address can be opened. Otherwise only these hosts: 'example.com' (exactly that host) or '.example.com'
+  // Empty: any http(s) address can be opened. Otherwise the panel opens only these hosts (links inside a page are not limited): 'example.com' (exactly that host) or '.example.com'
   // (every host below it, not example.com itself). Text that is searched needs the host of searchUrl in the list as well
   webAllowedHosts: [],
 
   // true: when a call starts and "Hide all UI" is on, it is switched off for the call and switched on again when the call ends
   showUiDuringCalls: false,
+
+  // true: a user interface that was hidden with "Hide all UI" of this panel is shown again when the device goes into standby.
+  // Without it the only way back is the web interface or the API
+  restoreUiOnStandby: false,
 
   // 'auto' follows the device UI language (German -> 'de', anything else -> 'en'); 'en' or 'de' forces one
   language: 'auto',
@@ -85,16 +95,10 @@ const config = {
 };
 //[Settings_Pro Configuration End]************************/
 
-//DO NOT EDIT below this LINE. You do so at your own risk :)
 
-//Tree-shaking would inline unchanged values of the object above, so a value edited on the device would have no effect.
-//Rollup must see config passed to a call that may change it. The object stays extensible (not sealed), so the macro can add
-//a default for a key that an older block lacks
 Object.assign(config, {});
 
-//Generic helpers around the xAPI, shared by the bundled macros: sleep, key paths, safe config access and the transition queue
 
-//*****[Helpers]************************/
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -111,7 +115,8 @@ function hasOwn(obj, key) {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-//The deadline is a chain of short timers rather than one long one, so it also holds when timers fire early
+const GET_TIMEOUT_MS = 15000;
+
 const TIMEOUT_TICK_MS = 500;
 
 function withTimeout(promise, ms, label) {
@@ -138,12 +143,10 @@ function withTimeout(promise, ms, label) {
   });
 }
 
-//'Video Output Connector 2 MonitorRole' -> xapi.Config.Video.Output.Connector[2].MonitorRole
 function configNode(path) {
   return path.split(' ').reduce((node, part) => node[part], xapi.Config);
 }
 
-//Runs one xAPI call; a failure is logged and resolves undefined so the calling sequence carries on
 async function attempt(context, description, task) {
   try {
     return await task();
@@ -154,27 +157,23 @@ async function attempt(context, description, task) {
 }
 
 function getConfig(path, context) {
-  return attempt(context, `Reading "${path}"`, () => configNode(path).get());
+  return attempt(context, `Reading "${path}"`, () => withTimeout(configNode(path).get(), GET_TIMEOUT_MS, `Configuration ${path}`));
 }
 
-//A macro's data in its own storage macro ("var memory = {...}", one entry per macro), and a one-time legacy migration
 
 const STORAGE_MAX_LENGTH = 512 * 1024;
 const STORAGE_TIMEOUT_MS = 15000;
 const STORAGE_WRITE_ATTEMPTS = 3;
 const PARSE_ATTEMPTS = 50;
 const KEY_REGEX = /^[A-Za-z0-9_.$-]{1,128}$/;
-//Object property names that would reach the prototype of the storage object; never used as a macro name
 const RESERVED_NAMES = ['__proto__', 'constructor', 'prototype'];
 
-//code 'NOT_FOUND': the key is not stored; 'STORAGE_ERROR': the storage macro could not be read, parsed or written
 function storageError(message, code = 'STORAGE_ERROR') {
   const error = new Error(message);
   error.code = code;
   return error;
 }
 
-//"var memory = {...}" with or without ";" (Join Zoom writes it); the object ends at one of the last '}' (skips a trailing comment)
 function parseStore(content, name) {
   if (content.length > STORAGE_MAX_LENGTH) {
     throw storageError(`${name} is larger than ${STORAGE_MAX_LENGTH} characters`);
@@ -189,19 +188,16 @@ function parseStore(content, name) {
       }
       break;
     } catch {
-      //Not valid JSON up to this '}', the previous one is tried
     }
     end = content.lastIndexOf('}', end - 1);
   }
   throw storageError(`${name} parse error: no JSON object found`);
 }
 
-//The macro in the answer of a Macros Macro Get; RoomOS may resolve with an empty list for a missing macro
 function hasMacro(answer, name) {
   return Boolean(answer) && [].concat(answer.Macro || []).some(macro => macro && macro.Name === name);
 }
 
-//A key of read and write: a short string of safe characters that is not a reserved name; null when it is fine
 function keyProblem(key) {
   if (typeof key !== 'string' || !KEY_REGEX.test(key) || RESERVED_NAMES.includes(key)) {
     return storageError(`Invalid storage key ${JSON.stringify(String(key)).slice(0, 140)}`, 'STORAGE_ERROR');
@@ -209,8 +205,6 @@ function keyProblem(key) {
   return null;
 }
 
-//storageMacro is created from template when missing; localScript: the key of this macro's entry; legacyStorageMacro: only
-//read, for the migration; logValues: false logs only the key and the length of a written value
 function createStorage({ storageMacro, template, localScript, legacyStorageMacro, logValues = true }) {
   if (RESERVED_NAMES.includes(localScript)) {
     throw new Error(`"${localScript}" cannot be used as a storage key`);
@@ -220,17 +214,17 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     return withTimeout(xapi.Command.Macros.Macro.Get(args), STORAGE_TIMEOUT_MS, `Macros Macro Get ${name}`);
   }
 
-  //Missing only when a listing lacks it and a Get by name fails or lacks it too (a failed listing does not count)
+  let listFailed = false;
+
   async function storageMissing(name = storageMacro) {
     const macros = await getStorageMacro(undefined, name).catch(() => undefined);
+    listFailed = !macros;
     if (!macros || hasMacro(macros, name)) {
       return false;
     }
     return getStorageMacro({ Name: name }, name).then(answer => !hasMacro(answer, name), () => true);
   }
 
-  //Creates the storage macro only when it is missing twice, so existing data is never overwritten; it is read with Macros
-  //Macro Get, so no runtime restart is needed. Then the legacy entry is copied once
   async function memoryInit() {
     await ensureStorage();
     if (legacyStorageMacro) {
@@ -251,7 +245,6 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     await sleep(500);
   }
 
-  //A write replaces the whole storage macro: one read or write at a time, so overlapping writes keep each other's keys
   let memQueue = Promise.resolve();
 
   function memEnqueue(task) {
@@ -272,10 +265,34 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     } catch (e) {
       throw storageError(`${name} could not be read: ${e && e.message}`);
     }
-    return parseStore(content, name);
+    try {
+      return parseStore(content, name);
+    } catch (e) {
+      reportBroken(name, e);
+      throw e;
+    }
   }
 
-  //The entry of this macro, undefined when there is none
+  let brokenReported = false;
+  function reportBroken(name, e) {
+    if (name === storageMacro && !brokenReported) {
+      brokenReported = true;
+      console.error({ 'Error': e, 'Message': `${name} is damaged, so this macro can neither read nor store anything (a PIN stays locked). To repair it, delete ${name} in the Macro Editor and restart the macros; what it stored is lost`, 'Associated_Function': 'memLoadStore()' });
+    }
+  }
+
+  async function loadOwnStore() {
+    if (listFailed) {
+      listFailed = false;
+      await ensureStorage();
+      if (legacyStorageMacro) {
+        await migrateLegacyStorage((task) => task());
+      }
+      listFailed = false;
+    }
+    return memLoadStore();
+  }
+
   function localEntry(store) {
     return hasOwn(store, localScript) ? store[localScript] : undefined;
   }
@@ -286,7 +303,7 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
       return Promise.reject(invalid);
     }
     return memEnqueue(async () => {
-      const store = await memLoadStore();
+      const store = await loadOwnStore();
       const local = localEntry(store);
       if (local !== undefined && !isPlainObject(local)) {
         throw storageError(`The entry of "${localScript}" in '${storageMacro}' is not an object`);
@@ -298,17 +315,15 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     });
   }
 
-  //Read, change(local), save, verify(written) the read-back entry; retried, as a parallel save of another macro can drop it
   async function saveEntry(description, change, verify) {
     let lastError;
     for (let tries = 0; tries < STORAGE_WRITE_ATTEMPTS; tries++) {
       try {
-        const store = await memLoadStore();
+        const store = await loadOwnStore();
         const local = isPlainObject(localEntry(store)) ? localEntry(store) : {};
         change(local);
         store[localScript] = local;
         const content = `var memory = ${JSON.stringify(store, null, 4)}`;
-        //Longer content could be saved but never read again, so nothing is saved and trying again does not help
         if (content.length > STORAGE_MAX_LENGTH) {
           throw Object.assign(storageError(`Writing ${description} to '${storageMacro}' failed: the content (${content.length} characters) exceeds ${STORAGE_MAX_LENGTH}`, 'STORAGE_ERROR'), { final: true });
         }
@@ -333,7 +348,6 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     if (invalid) {
       return Promise.reject(invalid);
     }
-    //The value is copied now: a change by the caller while the write waits or runs must not fail the verification
     const expected = JSON.stringify(value);
     if (expected === undefined) {
       return Promise.reject(storageError(`The value of "${key}" cannot be stored: it has no JSON form`, 'STORAGE_ERROR'));
@@ -349,8 +363,7 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     });
   }
 
-  //Once: without an own entry the legacy entry is copied (an own entry wins, the legacy storage is only read; unreadable: skipped)
-  async function migrateLegacyStorage() {
+  async function migrateLegacyStorage(enqueue = memEnqueue) {
     try {
       const own = await memLoadStore().catch(() => undefined);
       if (!own || localEntry(own) !== undefined) {
@@ -370,8 +383,8 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
         return;
       }
       const expected = JSON.stringify(legacy);
-      await memEnqueue(() => saveEntry('the migrated entry', (local) => {
-        //defineProperty, so a key like "__proto__" becomes a plain property and never reaches the prototype
+      listFailed = false;
+      await enqueue(() => saveEntry('the migrated entry', (local) => {
         for (const name of Object.keys(legacy)) {
           Object.defineProperty(local, name, { value: legacy[name], enumerable: true, writable: true, configurable: true });
         }
@@ -390,10 +403,8 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
   };
 }
 
-//Logger of a macro: every line is an object with the macro name first
 const LEVELS = ['debug', 'info', 'warn', 'error'];
 
-//console[level] is looked up on every call, so a replaced console is honoured
 function createLogger(macro) {
   const logger = {};
   for (const level of LEVELS) {
@@ -405,7 +416,6 @@ function createLogger(macro) {
   return logger;
 }
 
-//Texts of a macro in English and German, with the language following UserInterface Language of the device
 
 const pad = (n) => (n < 10 ? '0' : '') + n;
 
@@ -413,8 +423,6 @@ function pick(table, key) {
   return table && hasOwn(table, key) && typeof table[key] === 'string' ? table[key] : undefined;
 }
 
-//texts: { en: {...}, de: {...} }; overrides (optional, same shape) win over texts;
-//language: 'auto' follows the device, 'en' or 'de' is fixed
 function createI18n({ texts, overrides, language = 'auto' }) {
   const fixed = language === 'en' || language === 'de' ? language : undefined;
   const listeners = [];
@@ -453,7 +461,6 @@ function createI18n({ texts, overrides, language = 'auto' }) {
     return text.replace(/\{(\w+)\}/g, (match, name) => (vars && hasOwn(vars, name) ? String(vars[name]) : match));
   }
 
-  //Reads the language and, for 'auto', follows later changes; resolves the language
   async function init() {
     if (fixed) {
       return current;
@@ -471,13 +478,11 @@ function createI18n({ texts, overrides, language = 'auto' }) {
     return date === undefined ? new Date() : new Date(date);
   }
 
-  //'HH:MM', 24 hours
   function formatTime(date) {
     const d = toDate(date);
     return isNaN(d.getTime()) ? '' : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
-  //de: 'DD.MM.YYYY', en: 'YYYY-MM-DD'
   function formatDate(date) {
     const d = toDate(date);
     if (isNaN(d.getTime())) {
@@ -498,8 +503,6 @@ function createI18n({ texts, overrides, language = 'auto' }) {
   };
 }
 
-//Hash of texts, shared by the panel install and the outbox of notify.js
-//FNV-1a, 32 bit, as 8 hex digits: tells whether a text (e.g. the XML of a panel) changed
 function hashText(text) {
   const str = String(text);
   let hash = 0x811c9dc5;
@@ -510,26 +513,21 @@ function hashText(text) {
   return hash.toString(16).padStart(8, '0');
 }
 
-//Builders for the XML of UI extensions (RoomOS 11, Extensions version 1.11) and the install of a panel
 
 const XML_VERSION = '1.11';
 const LOCATIONS$1 = ['HomeScreen', 'HomeScreenAndCallControls', 'CallControls', 'ControlPanel', 'Hidden'];
 const ID_REGEX = /^[A-Za-z0-9_-]+$/;
-//The values of the Options of a widget (icon, style, align, fontSize, columns, size)
 const OPTION_REGEX = /^[A-Za-z0-9_.#-]+$/;
-//Drops the characters that XML 1.0 does not allow (control characters except tab, newline and carriage return)
 const stripInvalidXml = (value) => Array.from(String(value)).filter((ch) => {
   const code = ch.charCodeAt(0);
   return code >= 0x20 || code === 0x09 || code === 0x0A || code === 0x0D;
 }).join('');
 const COMMAND_TIMEOUT_MS$3 = 15000;
 
-//*****[Builders]***********************/
 const tag = (name, content) => `<${name}>${content}</${name}>`;
 const textTag = (name, value) => tag(name, escapeXml(stripInvalidXml(value)));
 const defined = (value) => value !== undefined && value !== null;
 
-//'size=2;icon=power', keys with an undefined value are left out
 function options(map) {
   return Object.keys(map).filter(key => defined(map[key])).map(key => {
     if (!OPTION_REGEX.test(String(map[key]))) {
@@ -559,7 +557,6 @@ function makeBuilders(checkId) {
   const joined = (items) => (items || []).filter(Boolean).join('');
 
   return {
-    //pages empty: the panel is an action button. icon is a built-in RoomOS icon name (Info, Camera, Help, Language, Microphone, Sliders, ...)
     panel({ id: panelId, name, location = 'HomeScreen', icon = 'Info', color, order, activityType = 'Custom', pages = [] }) {
       if (!LOCATIONS$1.includes(location)) {
         throw new Error(`Invalid panel location "${location}"`);
@@ -587,7 +584,6 @@ function makeBuilders(checkId) {
         hideRowNames ? textTag('Options', 'hideRowNames=1') : ''
       ].join(''));
     },
-    //A row without any widget is left out (an empty row is invalid)
     row({ name, widgets }) {
       const content = joined(widgets);
       return content ? tag('Row', (defined(name) ? textTag('Name', name) : '') + content) : '';
@@ -606,7 +602,6 @@ function makeBuilders(checkId) {
   };
 }
 
-//Builders that also require every id to start with prefix (the prefix of the macro)
 function createPanelKit(prefix) {
   if (!ID_REGEX.test(prefix)) {
     throw new Error(`Invalid prefix "${prefix}"`);
@@ -618,10 +613,8 @@ function createPanelKit(prefix) {
   });
 }
 
-//*****[Install]************************/
 const validId = (value) => ID_REGEX.test(value);
 
-//Every PanelId in an Extensions List answer
 function collectPanelIds(node, ids = []) {
   if (node === null || typeof node !== 'object') {
     return ids;
@@ -640,17 +633,12 @@ function collectPanelIds(node, ids = []) {
   return ids;
 }
 
-//Every PanelId on the device; resolves [] when the list cannot be read
 async function listPanelIds() {
   const ids = await attempt('listPanelIds()', 'Reading the UI extensions', async () => collectPanelIds(
     await withTimeout(xapi.Command.UserInterface.Extensions.List(), COMMAND_TIMEOUT_MS$3, 'UserInterface Extensions List')));
   return ids || [];
 }
 
-//Saves the panel only when it is missing on the device or its XML changed since the last save
-//(the hash is kept in the storage of the macro; without storage only a missing panel is saved).
-//Saving a panel drops its widget values, so callers reset their widget cache after { saved: true }.
-//ok: the panel with this XML is on the device afterwards (saved now, or unchanged); false when it is invalid or the save failed
 async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
   if (!validId(id)) {
     log.error({ 'Message': `Invalid PanelId "${id}", the panel is not saved`, 'Associated_Function': 'installPanel()' });
@@ -669,21 +657,25 @@ async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
 
   let changed = false;
   let unknownHash = false;
+  let replaces = false;
   if (storage) {
     let stored;
     try {
       stored = await storage.read(key);
     } catch (e) {
-      //NOT_FOUND: the panel was never saved with a hash. Another error: the hash is unknown, so the panel is saved again
       if (!e || e.code !== 'NOT_FOUND') {
         unknownHash = true;
         log.warn({ 'Error': e, 'Message': `The hash of the panel "${id}" cannot be read, the panel is saved again`, 'Associated_Function': 'installPanel()' });
       }
     }
     changed = unknownHash || stored !== hash;
+    replaces = Boolean(stored) && stored !== hash;
   }
   if (!missing && !changed) {
     return { saved: false, ok: true };
+  }
+  if (replaces) {
+    await storage.write(key, '').catch((e) => log.warn({ 'Error': e, 'Message': `The old hash of the panel "${id}" cannot be cleared`, 'Associated_Function': 'installPanel()' }));
   }
 
   try {
@@ -702,7 +694,6 @@ async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
   return { saved: true, ok: true };
 }
 
-//Resolves true when the command worked
 function removePanel(id) {
   if (!validId(id)) {
     createLogger('panel').error({ 'Message': `Invalid PanelId "${id}", the panel is not removed`, 'Associated_Function': 'removePanel()' });
@@ -714,12 +705,9 @@ function removePanel(id) {
   }).then(Boolean);
 }
 
-//Widget events and values of UI extensions: dispatch by exact id, cached SetValue and a guard against slider feedback
 
 const COMMAND_TIMEOUT_MS$2 = 5000;
-//After a slider was released the device may still send older status; feedback in that window would snap the slider back
 const RELEASE_WINDOW_MS = 1500;
-//A drag whose 'released' event got lost does not block the widget for good
 const DRAG_STALE_MS = 10000;
 
 function createWidgets({ log = createLogger('widgets') } = {}) {
@@ -740,8 +728,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //'pressed' or a numeric 'changed' (a toggle sends 'on'/'off') starts a drag, 'released' ends it.
-  //Only a widget that sent numeric 'changed' events is a slider and keeps the guard for RELEASE_WINDOW_MS
   function track(event) {
     const id = event.WidgetId;
     const now = Date.now();
@@ -766,7 +752,7 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
       return false;
     }
     const age = Date.now() - state.last;
-    return state.down ? age < DRAG_STALE_MS : state.slider && age < RELEASE_WINDOW_MS;
+    return age >= 0 && (state.down ? age < DRAG_STALE_MS : state.slider && age < RELEASE_WINDOW_MS);
   }
 
   function onAction(event) {
@@ -774,7 +760,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
       return;
     }
     track(event);
-    //The user changed the widget, so the device may no longer show the value that was sent last
     cache.delete(event.WidgetId);
     const handler = handlers.get(event.WidgetId);
     if (handler) {
@@ -789,7 +774,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //One listener per event for all widgets and panels; calling start() again does nothing
   function start() {
     if (started) {
       return;
@@ -803,7 +787,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //Resolves true when the value was sent
   async function set(id, value) {
     const text = String(value);
     if (cache.get(id) === text || dragging(id)) {
@@ -838,14 +821,11 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     onPanel: (panelId, handler) => { panelHandlers.set(panelId, handler); },
     set,
     unset,
-    //After a panel was saved the device has dropped all values
     reset: () => { cache.clear(); },
     start
   };
 }
 
-//The first call runs at once, calls within ms afterwards run once, with the latest arguments, when ms have passed.
-//fn must handle its own errors
 function throttle(fn, ms) {
   let last = -Infinity;
   let timer;
@@ -857,7 +837,7 @@ function throttle(fn, ms) {
   }
 
   return (...args) => {
-    const wait = last + ms - Date.now();
+    const wait = Math.min(ms, last + ms - Date.now());
     if (wait <= 0) {
       clearTimeout(timer);
       timer = undefined;
@@ -881,7 +861,6 @@ function throttle(fn, ms) {
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
-//A value between min and max -> 0..255 of the slider widget
 function toSlider(value, min, max) {
   const number = Number(value);
   if (!(max > min) || isNaN(number)) {
@@ -890,7 +869,6 @@ function toSlider(value, min, max) {
   return Math.round((clamp(number, min, max) - min) / (max - min) * 255);
 }
 
-//0..255 of the slider widget -> a value between min and max
 function fromSlider(value, min, max) {
   const number = Number(value);
   if (!(max > min) || isNaN(number)) {
@@ -907,9 +885,7 @@ function isOn(value) {
   return value === true || String(value).toLowerCase() === 'on';
 }
 
-//Helpers that many macros repeat (not in xapi.js, which USB Mode bundles whole)
 
-//Resolves true when the command worked, false after a logged failure; label is what a timeout says
 function runCommand(description, task, { context = 'runCommand()', timeoutMs = 15000, label = description } = {}) {
   return attempt(context, description, async () => {
     await withTimeout(task(), timeoutMs, label);
@@ -917,24 +893,20 @@ function runCommand(description, task, { context = 'runCommand()', timeoutMs = 1
   }).then(Boolean);
 }
 
-//Resolves true when the alert was shown; description is what the log says when it fails
 function showAlert(title, text, seconds, context, description = 'Showing the alert') {
   return runCommand(description, () => xapi.Command.UserInterface.Message.Alert.Display({
     Title: title, Text: text, Duration: seconds
   }), { context, label: 'Alert Display' });
 }
 
-//Whether an error says that a path does not exist (pattern: how broad)
 function isMissing(e, pattern = /no match|not found|unknown/i) {
   return pattern.test(String(e && e.message !== undefined ? e.message : e));
 }
 
-//What the device supports, asked through xapi.doc() or, where that is missing, by trying the call
 
 const PROBE_TIMEOUT_MS = 5000;
+const MAX_SECOND_TRIES = 5;
 
-//ASSUMPTION, to verify on a device: xapi.doc(path) resolves with the documentation of the node as an object whose
-//ValueSpace has type 'Literal' (Value: [...]) or 'Integer' (Min, Max as strings), and rejects when the path does not exist
 function doc(path) {
   if (typeof xapi.doc !== 'function') {
     return Promise.reject(new Error('xapi.doc is not available'));
@@ -942,12 +914,27 @@ function doc(path) {
   return withTimeout(Promise.resolve().then(() => xapi.doc(path)), PROBE_TIMEOUT_MS, `doc ${path}`);
 }
 
-//The definitive results are cached per instance, so each path is asked once; a timeout or another error is not cached
 function createCapabilities() {
   const cache = new Map();
+  let secondTries = MAX_SECOND_TRIES;
 
-  //load resolves { value, definitive }; only a definitive result is kept (also while it is still being loaded).
-  //detailed() resolves the whole result, cached() only its value
+  async function docTwice(path) {
+    try {
+      return await doc(path);
+    } catch (e) {
+      if (typeof xapi.doc !== 'function' || isMissing(e) || secondTries <= 0) {
+        throw e;
+      }
+      secondTries--;
+      try {
+        return await doc(path);
+      } catch (again) {
+        secondTries = isMissing(again) ? secondTries : 0;
+        throw again;
+      }
+    }
+  }
+
   function detailed(key, load) {
     if (!cache.has(key)) {
       const promise = load().then((result) => {
@@ -962,22 +949,18 @@ function createCapabilities() {
   }
   const cached = (key, load) => detailed(key, load).then((result) => result.value);
 
-  //doc first; when that fails or does not exist, the path counts if a get resolves.
-  //false is definitive only when doc and get both say the path is missing
   async function probe(docPath, get) {
     let docMissing;
     try {
       await doc(docPath);
       return { value: true, definitive: true };
     } catch (e) {
-      //No doc for the path (or no doc function): try to read it
       docMissing = typeof xapi.doc !== 'function' || isMissing(e);
     }
     try {
       await withTimeout(Promise.resolve().then(get), PROBE_TIMEOUT_MS, `get ${docPath}`);
       return { value: true, definitive: true };
     } catch (e) {
-      //Without xapi.doc a missing path and an empty list answer alike ("No match on address expression"): false, but it is not kept
       return { value: false, definitive: isMissing(e) && docMissing && typeof xapi.doc === 'function' };
     }
   }
@@ -993,7 +976,6 @@ function createCapabilities() {
     return statusProbe(path).then((result) => result.value);
   }
 
-  //Without xapi.doc a command cannot be probed (calling it would run it), so fallback is the answer
   function hasCommand(path, options) {
     return commandProbe(path, options).then((result) => result.value);
   }
@@ -1004,7 +986,7 @@ function createCapabilities() {
         return { value: fallback, definitive: true };
       }
       try {
-        await doc(`Command ${path}`);
+        await docTwice(`Command ${path}`);
         return { value: true, definitive: true };
       } catch (e) {
         return { value: false, definitive: isMissing(e) };
@@ -1012,21 +994,18 @@ function createCapabilities() {
     });
   }
 
-  //{ type: 'Literal', values: [...] }, { type: 'Integer', min, max } or undefined
   function valueSpace(path) {
     return cached(`valuespace ${path}`, async () => {
       try {
-        const space = (await doc(`Configuration ${path}`)).ValueSpace;
+        const space = (await docTwice(`Configuration ${path}`)).ValueSpace;
         if (space.type === 'Literal') {
           return { value: { type: 'Literal', values: [].concat(space.Value).map(String) }, definitive: true };
         }
         if (space.type === 'Integer' && isFinite(Number(space.Min)) && isFinite(Number(space.Max))) {
           return { value: { type: 'Integer', min: Number(space.Min), max: Number(space.Max) }, definitive: true };
         }
-        //An unexpected shape stays the same
         return { value: undefined, definitive: true };
       } catch (e) {
-        //No doc, or a timeout
         return { value: undefined, definitive: typeof xapi.doc !== 'function' || isMissing(e) };
       }
     });
@@ -1044,28 +1023,22 @@ function createCapabilities() {
     });
   }
 
-  //probe*: the same questions, resolving { value, definitive }; definitive false means the answer is not known (a timeout ...),
-  //so a caller can keep an earlier answer instead of treating it as missing
   return {
     hasConfig, hasStatus, hasCommand, valueSpace, productPlatform,
     probeConfig: configProbe, probeStatus: statusProbe, probeCommand: commandProbe
   };
 }
 
-//PIN protection of an action: a TextInput prompt, wrong-entry counting and a lockout that doubles up to a maximum
 
 const PIN_REGEX = /^\d{4,8}$/;
 const COMMAND_TIMEOUT_MS$1 = 15000;
 const ALERT_SECONDS$1 = 10;
-//A Clear event this soon after a PIN was sent (or after this gate displayed a prompt) belongs to the prompt that was just answered, not to the next one
-const CLEAR_ECHO_MS = 500;
-//A prompt that nobody answers or closes is taken down after this long
+const SHOW_AGAIN_MS = 1000;
+const CLEAR_ECHO_MS$1 = 500;
 const DEFAULT_PROMPT_TIMEOUT_MS = 120000;
 const STATE_KEY = 'pinState';
-//handleEntry() resolves NEXT when the prompt stays open for another entry
 const NEXT = Symbol('next');
 
-//Default texts, to be merged into the texts of the macro: { en: { ...PIN_TEXTS.en, ... }, de: { ...PIN_TEXTS.de, ... } }
 const PIN_TEXTS = {
   en: {
     pinTitle: 'Enter PIN',
@@ -1076,7 +1049,7 @@ const PIN_TEXTS = {
     pinLockedTitle: 'Too many wrong PIN entries',
     pinLockedText: 'Locked after too many wrong PIN entries. Please try again in {time}.',
     pinConfigInvalidTitle: 'PIN not set up correctly',
-    pinConfigInvalidText: 'The PIN is not set up correctly, so this function is not available. Please contact your administrator.'
+    pinConfigInvalidText: 'The PIN is not set up correctly, so this function is not available. Please call AV/IT support.'
   },
   de: {
     pinTitle: 'PIN eingeben',
@@ -1087,12 +1060,10 @@ const PIN_TEXTS = {
     pinLockedTitle: 'Zu viele falsche PIN-Eingaben',
     pinLockedText: 'Nach zu vielen falschen PIN-Eingaben gesperrt. Bitte versuchen Sie es in {time} erneut.',
     pinConfigInvalidTitle: 'PIN nicht korrekt eingerichtet',
-    pinConfigInvalidText: 'Die PIN ist nicht korrekt eingerichtet, daher ist diese Funktion nicht verfügbar. Bitte wenden Sie sich an Ihre Administration.'
+    pinConfigInvalidText: 'Die PIN ist nicht korrekt eingerichtet, daher ist diese Funktion nicht verfügbar. Bitte rufen Sie die Medientechnik an.'
   }
 };
 
-//Checks the PIN of a panel macro and resolves true when it is usable. Without a usable PIN the panel is not installed.
-//The value of the PIN is never logged
 function checkPanelPin(pin, log) {
   if (typeof pin === 'string' && PIN_REGEX.test(pin)) {
     return true;
@@ -1105,7 +1076,6 @@ function checkPanelPin(pin, log) {
   return false;
 }
 
-//t(key, vars) returns the text; storage (optional) is the object of createStorage and keeps the lockout over a restart
 function createPinGate({
   feedbackId, pin, t, log = createLogger('pin'), maxAttempts = 5, lockoutMs = 60000, maxLockoutMs = 900000, unlockWindowMs = 0, promptTimeoutMs = DEFAULT_PROMPT_TIMEOUT_MS, storage
 }) {
@@ -1121,20 +1091,17 @@ function createPinGate({
   let unlockedAt;
   let answeredAt = -Infinity;
   let displayedAt = -Infinity;
+  const since = (at) => Math.abs(Date.now() - at);
   let current;   // { resolve, timer } of the prompt on screen
   let pending;   // the promise of request() while a request runs
   let pendingFresh = false;   // the pending request ignores the unlock window
   let pendingInfo;   // { prompted }: the pending request asks (or asked) for the PIN
-  //Counts lock() calls: an answer that belongs to a prompt from before a lock() is ignored
   let generation = 0;
 
-  //Resolves true when the state is known. A storage error other than NOT_FOUND locks the gate for lockoutMs and the
-  //state is read again with the next request
   async function load() {
     if (loaded) {
       return true;
     }
-    //No new read while the last failure is in effect
     if (Date.now() < readFailedUntil) {
       return false;
     }
@@ -1148,7 +1115,6 @@ function createPinGate({
       state = {
         failures: Math.max(0, Number(stored.failures) || 0),
         lockouts: Math.max(0, Number(stored.lockouts) || 0),
-        //A clock that was far ahead when the lockout was stored must not lock for longer than the maximum
         lockedUntil: Math.min(Number(stored.lockedUntil) || 0, now + maxLockoutMs)
       };
     } catch (e) {
@@ -1162,7 +1128,6 @@ function createPinGate({
     return true;
   }
 
-  //Resolves true when the state is stored (or there is no storage)
   async function persist() {
     if (!storage) {
       return true;
@@ -1209,7 +1174,6 @@ function createPinGate({
     handling = true;
     answeredAt = Date.now();
     const prompt = current;
-    //A prompt that timed out meanwhile must not be finished by the answer to an older one
     handleEntry(String(event.Text), generation).then((result) => {
       handling = false;
       if (result !== NEXT && current === prompt) {
@@ -1224,9 +1188,8 @@ function createPinGate({
     });
   }
 
-  //The user closed the prompt
   function onClear(event) {
-    if (current && event && event.FeedbackId === feedbackId && Date.now() - answeredAt > CLEAR_ECHO_MS && Date.now() - displayedAt > CLEAR_ECHO_MS) {
+    if (current && event && event.FeedbackId === feedbackId && since(answeredAt) > CLEAR_ECHO_MS$1 && since(displayedAt) > CLEAR_ECHO_MS$1) {
       finish(false);
     }
   }
@@ -1244,7 +1207,6 @@ function createPinGate({
     }
   }
 
-  //The ASSUMED fields of the TextInput events: Response { FeedbackId, Text }, Clear { FeedbackId }
   async function showPrompt(titleKey) {
     displayedAt = Date.now();
     const shown = await attempt('showPrompt()', 'TextInput', () => withTimeout(xapi.Command.UserInterface.Message.TextInput.Display({
@@ -1268,7 +1230,6 @@ function createPinGate({
     }), COMMAND_TIMEOUT_MS$1, 'TextInput Clear'));
   }
 
-  //Nobody answered or closed the prompt: take it down and give up
   function expire(prompt) {
     if (current !== prompt) {
       return;
@@ -1278,8 +1239,6 @@ function createPinGate({
     clearPrompt('expire()');
   }
 
-  //Decides on one entry; the prompt stays open (current) while another entry is asked for.
-  //gen: the generation of the prompt; after a lock() the entry is ignored (resolves false, no unlock window, no new prompt)
   async function handleEntry(text, gen) {
     if (PIN_REGEX.test(text) && text === String(pin)) {
       const dirty = state.failures > 0 || state.lockouts > 0 || state.lockedUntil > 0;
@@ -1295,7 +1254,6 @@ function createPinGate({
     }
     log.debug({ 'Message': PIN_REGEX.test(text) ? 'Incorrect PIN entered' : 'The PIN entered is not 4 to 8 digits', 'Associated_Function': 'handleEntry()' });
     state.failures++;
-    //When the failure cannot be stored, the gate locks now instead of accepting attempts that would be forgotten
     if (state.failures < maxAttempts && await persist()) {
       if (gen !== generation) {
         return false;
@@ -1318,18 +1276,16 @@ function createPinGate({
       return false;
     }
     const gen = generation;
-    //A clock that stepped back must not stretch the lockout of a read error
     readFailedUntil = Math.min(readFailedUntil, Date.now() + lockoutMs);
     const known = await load();
-    //A lock() while the state was read ends this request
     if (gen !== generation) {
       return false;
     }
-    //A clock that stepped back (age < 0) does not extend the window
     const age = Date.now() - unlockedAt;
     if (!fresh && known && Date.now() >= readFailedUntil && unlockWindowMs > 0 && unlockedAt !== undefined && age >= 0 && age < unlockWindowMs) {
       return true;
     }
+    state.lockedUntil = Math.min(state.lockedUntil, Date.now() + maxLockoutMs);
     if (!known || Date.now() < Math.max(state.lockedUntil, readFailedUntil)) {
       await showLocked();
       return false;
@@ -1344,12 +1300,14 @@ function createPinGate({
     });
   }
 
-  //Resolves true when the PIN was entered right (or was within unlockWindowMs), false when it was not
-  //(locked, cancelled, too many wrong entries, PIN not valid).
-  //fresh: true always asks, also within the unlock window; a right entry opens (or refreshes) the window as usual
   function request({ fresh = false } = {}) {
+    if (pending && current && !handling && since(displayedAt) > SHOW_AGAIN_MS) {
+      const prompt = current;
+      clearTimeout(prompt.timer);
+      prompt.timer = setTimeout(() => expire(prompt), promptTimeoutMs);
+      showPrompt('pinTitle');
+    }
     if (pending && fresh && !pendingFresh) {
-      //A running request that did not ask is no proof of a fresh entry
       const base = pending;
       const info = pendingInfo;
       return base.then((result) => (result && !info.prompted ? request({ fresh: true }) : result));
@@ -1370,7 +1328,6 @@ function createPinGate({
 
   return {
     request,
-    //Ends the unlock window and cancels a prompt on screen: its request resolves false, a late answer is ignored
     lock: () => {
       unlockedAt = undefined;
       generation++;
@@ -1382,12 +1339,11 @@ function createPinGate({
   };
 }
 
-//Default texts; single texts can be overridden in config.texts. The PIN texts are merged in from shared/pin.js
 
 const texts = {
   en: {
     ...PIN_TEXTS.en,
-    panelName: 'Settings Pro',
+    panelName: 'AV settings',
     pageGeneral: 'General',
     pageAudio: 'Audio',
     pageImmersive: 'Immersive Share',
@@ -1412,10 +1368,10 @@ const texts = {
     buttonOpen: 'Open...',
     buttonRecent: 'Recent',
     buttonClear: 'Clear web data',
-    presetCenter: 'Center',
+    presetCenter: 'Centre',
     presetBottomLeft: 'Bottom left',
     presetBottomRight: 'Bottom right',
-    alertTitle: 'Settings Pro',
+    alertTitle: 'AV settings',
     commandFailedText: 'The command failed: {what}',
     urlTitle: 'Open a web page',
     urlText: 'Enter a web address or a search term.',
@@ -1435,12 +1391,15 @@ const texts = {
     debuggingTitle: 'Remote debugging is on',
     debuggingText: 'Remote debugging gives access to everything in the web engine. It switches itself off after {minutes} minutes.',
     debuggingFailedText: 'Remote debugging could not be switched on.',
-    hideAllTitle: 'The user interface will be hidden',
-    hideAllText: 'Hide all UI will be switched on. To undo: web interface (UserInterface > Features > HideAll) or xConfiguration UserInterface Features HideAll: False'
+    hideAllTitle: 'Hide the whole user interface?',
+    hideAllCancel: 'Cancel',
+    hideAllConfirm: 'Hide all',
+    hideAllText: 'The panel is gone after this. To undo: web interface (UserInterface > Features > HideAll) or xConfiguration UserInterface Features HideAll: False',
+    hideAllStandbyText: 'The panel is gone after this, until the device goes into standby. To undo it earlier, use the web interface (UserInterface > Features > HideAll).'
   },
   de: {
     ...PIN_TEXTS.de,
-    panelName: 'Einstellungen Pro',
+    panelName: 'Technik-Einstellungen',
     pageGeneral: 'Allgemein',
     pageAudio: 'Audio',
     pageImmersive: 'Immersive Share',
@@ -1468,7 +1427,7 @@ const texts = {
     presetCenter: 'Mitte',
     presetBottomLeft: 'Unten links',
     presetBottomRight: 'Unten rechts',
-    alertTitle: 'Einstellungen Pro',
+    alertTitle: 'Technik-Einstellungen',
     commandFailedText: 'Der Befehl ist fehlgeschlagen: {what}',
     urlTitle: 'Webseite öffnen',
     urlText: 'Webadresse oder Suchbegriff eingeben.',
@@ -1488,35 +1447,30 @@ const texts = {
     debuggingTitle: 'Remote-Debugging ist an',
     debuggingText: 'Remote-Debugging gibt Zugriff auf alles in der Web-Engine. Es schaltet sich nach {minutes} Minuten selbst aus.',
     debuggingFailedText: 'Remote-Debugging konnte nicht eingeschaltet werden.',
-    hideAllTitle: 'Die Oberfläche wird ausgeblendet',
-    hideAllText: 'Die Oberfläche wird ausgeblendet. Rückgängig: Weboberfläche (UserInterface > Features > HideAll) oder xConfiguration UserInterface Features HideAll: False'
+    hideAllTitle: 'Gesamte Oberfläche ausblenden?',
+    hideAllCancel: 'Abbrechen',
+    hideAllConfirm: 'Alles ausblenden',
+    hideAllText: 'Danach ist das Panel weg. Rückgängig: Weboberfläche (UserInterface > Features > HideAll) oder xConfiguration UserInterface Features HideAll: False',
+    hideAllStandbyText: 'Danach ist das Panel weg, bis das Gerät in Standby geht. Früher zurück geht es in der Weboberfläche (UserInterface > Features > HideAll).'
   }
 };
 
-//The name a macro runs under on the device
 
-//RoomOS 11.28+ runs macros as ES modules (QuickJS) without CommonJS globals,
-//so the macro name comes from import.meta.url, falling back to the shipped macro name.
-//The name is the key in the macro's storage, so only plain names are accepted.
-//url is only passed by tests; Rollup bundles this module into the macro, so import.meta.url is the macro's own file
 function detectMacroName(fallback, url) {
-  try {
-    const source = url !== undefined ? url : (typeof import.meta !== 'undefined' ? import.meta.url : undefined);
-    if (source) {
-      const name = decodeURIComponent(String(source).split(/[?#]/)[0].split('/').pop()).replace(/\.m?js$/i, '');
-      if (/^[A-Za-z0-9_.-]{1,64}$/.test(name) && !RESERVED_NAMES.includes(name)) {
-        return name;
-      }
-    }
-  } catch {
-    //Malformed URL, the shipped name is used
-  }
-  return fallback;
+  const name = rawMacroName(url);
+  return name !== undefined && /^[A-Za-z0-9_.-]{1,64}$/.test(name) && !RESERVED_NAMES.includes(name) ? name : fallback;
 }
 
-//Constants shared by the Settings_Pro modules
+function rawMacroName(url) {
+  try {
+    const source = url !== undefined ? url : (typeof import.meta !== 'undefined' ? import.meta.url : undefined);
+    return source ? decodeURIComponent(String(source).split(/[?#]/)[0].split('/').pop()).replace(/\.m?js$/i, '') || undefined : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
-//The name is the key in Settings_Pro_Storage, so detectMacroName only accepts plain names (else the shipped name is used)
+
 const macroName = detectMacroName('Settings_Pro');
 
 const STORAGE_MACRO = 'Settings_Pro_Storage';
@@ -1555,14 +1509,14 @@ const W = {
 const PIN_FEEDBACK_ID = 'prjSP_pin';
 const URL_FEEDBACK_ID = 'prjSP_url';
 const RECENT_FEEDBACK_ID = 'prjSP_recent';
+const HIDE_FEEDBACK_ID = 'prjSP_hide';
 
-//Keys in Settings_Pro_Storage
 const KEY_ULTRASOUND = 'ultrasoundOn';
 const KEY_FOREGROUND = 'foreground';
 const KEY_HISTORY = 'webHistory';
 const KEY_HIDEALL = 'hideAllDuringCall';
+const KEY_HIDDEN_HERE = 'hideAllByPanel';
 const KEY_DEBUGGING_UNTIL = 'remoteDebuggingUntil';
-//What the device supported when a probe last gave a definitive answer (kept when a later probe is inconclusive)
 const KEY_SUPPORT = 'support';
 
 const LOCATIONS = ['HomeScreen', 'HomeScreenAndCallControls', 'CallControls', 'ControlPanel'];
@@ -1571,26 +1525,19 @@ const DEFAULT_SEARCH_URL = 'https://duckduckgo.com/?q={q}';
 
 const COMMAND_TIMEOUT_MS = 15000;
 const ALERT_SECONDS = 10;
-//Sliders send at most this often while they are dragged
 const SLIDER_THROTTLE_MS = 200;
-//After the last slider event the widget may not be written to (widgets.js guard, 1.5 s); the resync waits a little longer
 const SLIDER_RESYNC_MS = 1700;
-//A slider drag whose release was lost does not keep its PIN verdict longer than this
 const DRAG_VERDICT_MS = 1500;
-//An open question (web address, recent list) is forgotten after this long
 const PROMPT_SECONDS = 120;
+const HIDE_SECONDS = 60;
+const CLEAR_ECHO_MS = 500;
 const HISTORY_MAX = 5;
 const MAX_URL_LENGTH = 2000;
 const REMOTE_DEBUGGING_RETRY_MS = 60000;
-//A panel that could not be saved is tried again after this long
 const INSTALL_RETRY_MS = 60000;
-//Switching between the pages of the panel closes one page and opens the next: the panel locks only when no page of it opens within this time
 const TAB_SWITCH_MS = 1000;
-//Used only when the value space of Audio Ultrasound MaxVolume cannot be read and no level was remembered
 const ULTRASOUND_FALLBACK = 70;
 
-//Immersive share (Cameras Background ForegroundParameters Set): ASSUMED values 0..100 for X, Y, Scale and Opacity, unless
-//xapi.doc() of the command says otherwise. The Scale minimum is 1 when it is unknown
 const FG_MIN = 0;
 const FG_MAX = 100;
 const FG_SCALE_MIN = 1;
@@ -1601,14 +1548,10 @@ const FG_PRESETS = {
   bottomRight: { scale: 25, x: 80, y: 80 }
 };
 
-//HTTP requests of a macro through xapi.Command.HttpClient: one request at a time, retries with backoff, log output without secrets,
-//a check of the HttpClient configuration and an outbox that keeps requests across restarts
 const URL_REGEX = /[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]*/gi;
 const SCHEME_TOKEN_REGEX = /\b(Bearer|Basic|Token|Digest)\s+[^\s"',]+/gi;
 const SECRET_HEADER_TEXT_REGEX = /\b(authorization|x-[\w-]*(?:key|token|secret|signature))\s*[:=]\s*\S+/gi;
 
-//Only scheme://host is kept, always followed by /… (a path can be a secret, e.g. a Slack hook). Userinfo, path, query and
-//fragment are dropped completely. Unparseable input becomes '***'
 function redactUrl(url) {
   const match = /^([a-z][a-z0-9+.-]*):\/\/([^/?#\s]*)/i.exec(String(url).trim());
   if (!match) {
@@ -1618,7 +1561,6 @@ function redactUrl(url) {
   return host ? `${match[1]}://${host}/…` : '***';
 }
 
-//An error text can contain URLs or a header value
 function redactText(text) {
   return String(text)
     .replace(URL_REGEX, (found) => {
@@ -1629,12 +1571,9 @@ function redactText(text) {
     .replace(SECRET_HEADER_TEXT_REGEX, '$1: ***');
 }
 
-//The settings of the device that the panel shows and changes: config paths, change listeners (registered before the first read),
-//a cache of the last values, and what the device supports
 
 const DOC_TIMEOUT_MS = 5000;
 
-//key -> Configuration path. The values are the raw strings of the device ('On', 'Off', '70', ...)
 const PATHS = {
   ultrasound: 'Audio Ultrasound MaxVolume',
   hideAll: 'UserInterface Features HideAll',
@@ -1667,8 +1606,6 @@ function createSettings({ log }) {
     }
   }
 
-  //Registers the change listeners of the keys; an unknown path never stops the start. quiet: a path that may not exist is
-  //only logged at debug level
   function watch(keys, { quiet = false } = {}) {
     for (const key of keys) {
       try {
@@ -1683,14 +1620,11 @@ function createSettings({ log }) {
     }
   }
 
-  //Resolves the value as text, undefined when it cannot be read
   async function read(key) {
     const value = await attempt('read()', `Reading "${PATHS[key]}"`, () => withTimeout(configNode(PATHS[key]).get(), COMMAND_TIMEOUT_MS, `Config ${PATHS[key]}`));
     return value === undefined || value === null ? undefined : String(value);
   }
 
-  //Reads a value that may not exist on this device without a warning. Resolves { value } (as text), or { missing: true } when
-  //the device says the path does not exist, or {} when it cannot be read. An event that came meanwhile is newer and wins
   async function probe(key) {
     let value;
     try {
@@ -1706,7 +1640,6 @@ function createSettings({ log }) {
     return { value: seen[key] ? values[key] : value };
   }
 
-  //The first read; an event that came meanwhile is newer and wins
   async function load(keys) {
     await Promise.all(keys.map(async (key) => {
       const value = await read(key);
@@ -1716,7 +1649,6 @@ function createSettings({ log }) {
     }));
   }
 
-  //Reads one value again (after a command failed or was refused); resolves the value, undefined when it cannot be read
   async function refresh(key) {
     const value = await read(key);
     if (value !== undefined) {
@@ -1725,7 +1657,6 @@ function createSettings({ log }) {
     return values[key];
   }
 
-  //Resolves true when the device took the value
   function write(key, value) {
     return attempt('write()', `Setting "${PATHS[key]}" to "${value}"`, async () => {
       await withTimeout(configNode(PATHS[key]).set(value), COMMAND_TIMEOUT_MS, `Config set ${PATHS[key]}`);
@@ -1741,16 +1672,13 @@ const speakerTrackDiagnostics = (start) => runCommand(
   () => (start ? xapi.Command.Cameras.SpeakerTrack.Diagnostics.Start() : xapi.Command.Cameras.SpeakerTrack.Diagnostics.Stop())
 );
 
-//ASSUMED arguments of Cameras Background ForegroundParameters Set: X, Y, Scale and Opacity, whole numbers
 const setForeground = (fg) => runCommand('Cameras Background ForegroundParameters Set', () => xapi.Command.Cameras.Background.ForegroundParameters.Set({
   X: fg.x, Y: fg.y, Scale: fg.scale, Opacity: fg.opacity
 }));
 
-//type: the value of the Type argument that xapi.doc() offered, undefined: no arguments
 const clearWebData = (type) => runCommand('WebEngine DeleteStorage', () => (
   type === undefined ? xapi.Command.WebEngine.DeleteStorage() : xapi.Command.WebEngine.DeleteStorage({ Type: type })));
 
-//The URL must not end up in the log, and an error message may contain it: only redactText(message) is logged
 async function displayWebView(url, title, log) {
   try {
     await withTimeout(xapi.Command.UserInterface.WebView.Display({ Url: url, Title: title }), COMMAND_TIMEOUT_MS, 'UserInterface WebView Display');
@@ -1761,8 +1689,6 @@ async function displayWebView(url, title, log) {
   }
 }
 
-//ASSUMED shape of xapi.doc() of a command: { Parameters: { Name: { ValueSpace } } } (or the parameters at the top level), the
-//ValueSpace like the one of a configuration: { type: 'Integer', Min, Max } or { type: 'Literal', Value: [...] }
 async function commandDoc(path) {
   if (typeof xapi.doc !== 'function') {
     return undefined;
@@ -1780,7 +1706,6 @@ function parameterSpace(doc, name) {
   return node && node.ValueSpace;
 }
 
-//Per field of Cameras Background ForegroundParameters Set: the range of the documentation, else 0..100 (Scale: 1..100)
 async function foregroundRanges() {
   const doc = await commandDoc(COMMANDS.foreground);
   const ranges = {};
@@ -1793,7 +1718,6 @@ async function foregroundRanges() {
   return ranges;
 }
 
-//The Type of WebEngine DeleteStorage: the value that contains 'All', else the first; undefined when there is no Type with values
 async function deleteStorageType() {
   const space = parameterSpace(await commandDoc(COMMANDS.clearWebData), 'Type');
   if (!space || space.type !== 'Literal') {
@@ -1803,9 +1727,6 @@ async function deleteStorageType() {
   return values.find((value) => value.includes('All')) || values[0];
 }
 
-//What the device supports. A row exists only when its xAPI exists; ranges come from the value space.
-//known: the record of an earlier start. An inconclusive probe keeps the earlier answer, so a row does not come and go (and the
-//panel is not saved again). Resolves { support, record }: record is what to keep for the next start
 async function detectSupport(caps, known = {}) {
   const record = { ...known };
   const present = async (key, ask) => {
@@ -1837,8 +1758,6 @@ async function detectSupport(caps, known = {}) {
     const space = await caps.valueSpace(path);
     return space && space.type === 'Literal' ? space.values : undefined;
   };
-  //The setting exists and its value space has every value that the panel sets; a value space that is not known does not change
-  //the earlier answer (true at the first start)
   const checked = async (key, exists, path, required) => {
     if (!exists) {
       return false;
@@ -1869,7 +1788,6 @@ async function detectSupport(caps, known = {}) {
       ultrasound: ultrasound ? { range: ultrasoundRange } : undefined,
       hideAll,
       halfwake: halfwakeOk,
-      //A slider needs a range
       usbc: usbc && usbcRange ? usbcRange : undefined,
       shareAudio: shareAudioOk,
       keepWebData: keepWebDataOk,
@@ -1884,18 +1802,14 @@ async function detectSupport(caps, known = {}) {
   };
 }
 
-//Remote debugging of the web engine: always switched off again after config.remoteDebuggingMinutes. The end is kept in the
-//storage, so a restart of the macros still switches it off on time
 
 const MINUTE_MS = 60000;
 
 function createDebugging({ settings, storage, log }) {
-  //The end of the debugging in ms since 1970; 0 when there is none
   let until = 0;
   let timer;
   let readTimer;
   let started = false;
-  //The state is known (read or reported); a retry of the first read is then not needed
   let decided = false;
   let retried = false;
 
@@ -1922,7 +1836,6 @@ function createDebugging({ settings, storage, log }) {
     }, Math.max(0, until - Date.now()));
   }
 
-  //Switches it off. A device that refuses is asked again every minute while it is still on
   async function disable() {
     if (!await settings.write('debugging', 'Off')) {
       log.error({ 'Message': `Remote debugging could not be switched off, trying again in ${REMOTE_DEBUGGING_RETRY_MS / 1000} s`, 'Associated_Function': 'disable()' });
@@ -1939,7 +1852,6 @@ function createDebugging({ settings, storage, log }) {
     return true;
   }
 
-  //It is off: no end, no timer
   async function ended() {
     clearTimer();
     if (until !== 0) {
@@ -1948,8 +1860,6 @@ function createDebugging({ settings, storage, log }) {
     }
   }
 
-  //It is on without us having set it (web interface, or left on across a restart): it gets an end as well.
-  //An end that is already stored is kept, never extended
   async function adopt() {
     if (until === 0) {
       until = Date.now() + config.remoteDebuggingMinutes * MINUTE_MS;
@@ -1968,7 +1878,6 @@ function createDebugging({ settings, storage, log }) {
       return;
     }
     decided = true;
-    //A value that is neither On nor Off says nothing about the device
     const value = settings.values.debugging;
     const task = value === 'On' ? adopt() : value === 'Off' ? ended() : undefined;
     if (task) {
@@ -1976,8 +1885,6 @@ function createDebugging({ settings, storage, log }) {
     }
   }
 
-  //Reads the state and acts on it. Not readable: with a stored end it is switched off blind (and asked again every minute until
-  //that works); without one the read is repeated once after a minute, and then it is switched off blind as well
   async function check() {
     const { value, missing } = await settings.probe('debugging');
     if (decided && value === undefined) {
@@ -1989,7 +1896,6 @@ function createDebugging({ settings, storage, log }) {
     } else if (value === 'Off') {
       await ended();
     } else if (missing) {
-      //This device has no such setting, so nothing can be on
       log.debug({ 'Message': 'The device has no WebEngine RemoteDebugging setting', 'Associated_Function': 'check()' });
     } else if (until > 0) {
       log.warn({ 'Message': 'The state of remote debugging cannot be read, it is switched off', 'Associated_Function': 'check()' });
@@ -2004,19 +1910,15 @@ function createDebugging({ settings, storage, log }) {
         check().catch((e) => log.error({ 'Error': e, 'Message': 'Reading remote debugging failed', 'Associated_Function': 'check()' }));
       }, REMOTE_DEBUGGING_RETRY_MS);
     } else {
-      //Off is the safe side: an admin who wants it switches it on again (and gets the time limit)
       log.warn({ 'Message': 'The state of remote debugging still cannot be read, it is switched off', 'Associated_Function': 'check()' });
       await disable();
     }
   }
 
-  //After the listeners are registered. It does not depend on the panel, the PIN or the capability probe: whatever is on is
-  //switched off after config.remoteDebuggingMinutes
   async function start() {
     settings.onChange(onChange);
     try {
       const stored = Number(await storage.read(KEY_DEBUGGING_UNTIL));
-      //A stored end further away than the configured time (the clock was off) is shortened, one that is near is kept
       until = stored > 0 ? Math.min(stored, Date.now() + config.remoteDebuggingMinutes * MINUTE_MS) : 0;
     } catch (e) {
       if (!e || e.code !== 'NOT_FOUND') {
@@ -2027,7 +1929,6 @@ function createDebugging({ settings, storage, log }) {
     await check();
   }
 
-  //Switches it on (the caller has the PIN) and resolves true when it is on. The end is stored before it is switched on
   async function enable() {
     const end = Date.now() + config.remoteDebuggingMinutes * MINUTE_MS;
     if (!await storeUntil(end)) {
@@ -2036,7 +1937,6 @@ function createDebugging({ settings, storage, log }) {
     until = end;
     schedule();
     if (!await settings.write('debugging', 'On')) {
-      //Only a device that is known to be off has no end any more; else the end stays and switches it off
       if ((await settings.probe('debugging')).value === 'Off') {
         await ended();
       }
@@ -2050,16 +1950,35 @@ function createDebugging({ settings, storage, log }) {
   return { start, enable, disable };
 }
 
-//"Hide all UI" during calls (config.showUiDuringCalls): switched off when a call starts and switched on again when the calls
-//end, but only when this macro switched it off. The flag is kept in the storage, so a restart in the middle of a call still restores it
+
+function listen(root, path, handler, log) {
+  try {
+    path.reduce((node, part) => node[part], root).on(handler);
+  } catch (e) {
+    log.warn({ 'Error': e, 'Message': `Cannot watch ${path.join(' ')}`, 'Associated_Function': 'listen()' });
+  }
+}
+
+function guarded(log, what, handler) {
+  return (event) => {
+    try {
+      const result = handler(event);
+      if (result && typeof result.catch === 'function') {
+        result.catch((e) => log.error({ 'Error': e, 'Message': `${what} failed`, 'Associated_Function': 'guarded()' }));
+      }
+    } catch (e) {
+      log.error({ 'Error': e, 'Message': `${what} failed`, 'Associated_Function': 'guarded()' });
+    }
+  };
+}
+
 
 function createHideAll({ settings, storage, log }) {
-  //The number of active calls; undefined until it is known
   let calls;
-  //true while HideAll is off because of a call (this macro switched it off and has to switch it on again)
   let pending = false;
-  //Someone else changed HideAll during this call, or it was handled: nothing more happens until the calls have ended
   let settled = false;
+  let restoring = false;
+  let hiddenHere = false;
   let queue = Promise.resolve();
 
   function enqueue(task) {
@@ -2067,9 +1986,9 @@ function createHideAll({ settings, storage, log }) {
     return queue;
   }
 
-  async function storeFlag(value) {
+  async function storeFlag(value, key = KEY_HIDEALL) {
     try {
-      await storage.write(KEY_HIDEALL, value);
+      await storage.write(key, value);
     } catch (e) {
       log.error({ 'Error': e, 'Message': 'The HideAll flag cannot be stored', 'Associated_Function': 'storeFlag()' });
     }
@@ -2083,7 +2002,6 @@ function createHideAll({ settings, storage, log }) {
       if (settled) {
         return;
       }
-      //Already switched off by an earlier run of this macro (restart in the middle of a call)
       if (pending) {
         settled = true;
         return;
@@ -2094,12 +2012,10 @@ function createHideAll({ settings, storage, log }) {
       if (await settings.refresh('hideAll') !== 'True') {
         return;
       }
-      //The flag first, so a restart after the switch-off still restores it
       pending = true;
       await storeFlag(true);
       if (await settings.write('hideAll', 'False')) {
         settings.values.hideAll = 'False';
-        //Only a switch-off that worked is settled: a failed one is tried again at the next change of the calls
         settled = true;
         log.info({ 'Message': 'HideAll is switched off for the call', 'Associated_Function': 'run()' });
       } else {
@@ -2108,18 +2024,17 @@ function createHideAll({ settings, storage, log }) {
       }
       return;
     }
-    //No calls
     settled = false;
     if (!pending) {
       return;
     }
-    //Only when HideAll is still off: if someone switched it on in the meantime nothing is left to restore
     if (await settings.refresh('hideAll') === 'False') {
+      restoring = true;
       if (await settings.write('hideAll', 'True')) {
         settings.values.hideAll = 'True';
         log.info({ 'Message': 'HideAll is switched on again after the call', 'Associated_Function': 'run()' });
       } else {
-        //Stays pending: the next change of the calls tries again
+        restoring = false;
         return;
       }
     }
@@ -2127,8 +2042,33 @@ function createHideAll({ settings, storage, log }) {
     await storeFlag(false);
   }
 
-  //Someone (the panel, the web interface) changed HideAll while this macro had it switched off for the call
-  function userChanged() {
+  function setHiddenHere(value) {
+    if (hiddenHere === value) {
+      return Promise.resolve();
+    }
+    hiddenHere = value;
+    return enqueue(() => storeFlag(value, KEY_HIDDEN_HERE));
+  }
+
+  async function onStandby() {
+    if (!config.restoreUiOnStandby || !hiddenHere) {
+      return;
+    }
+    if (await settings.refresh('hideAll') === 'True') {
+      if (!await settings.write('hideAll', 'False')) {
+        return;
+      }
+      settings.values.hideAll = 'False';
+      log.info({ 'Message': 'The user interface is shown again (standby)', 'Associated_Function': 'onStandby()' });
+    }
+    hiddenHere = false;
+    await storeFlag(false, KEY_HIDDEN_HERE);
+  }
+
+  function userChanged(on) {
+    if (on !== undefined) {
+      setHiddenHere(on);
+    }
     if (pending || calls > 0) {
       settled = true;
     }
@@ -2140,13 +2080,19 @@ function createHideAll({ settings, storage, log }) {
   }
 
   function onSetting(key) {
-    //An echo of our own switch-off is 'False'; anything that makes it 'True' during the call is someone else
-    if (key === 'hideAll' && settings.values.hideAll === 'True' && pending && calls > 0) {
-      userChanged();
+    if (key !== 'hideAll') {
+      return;
+    }
+    if (settings.values.hideAll === 'True') {
+      if (!restoring && calls > 0) {
+        userChanged();
+      }
+      restoring = false;
+    } else if (!pending) {
+      setHiddenHere(false);
     }
   }
 
-  //The listeners come before the first read; an event that comes meanwhile is newer
   async function start() {
     let seen = false;
     settings.onChange(onSetting);
@@ -2167,6 +2113,22 @@ function createHideAll({ settings, storage, log }) {
       }
     }
     try {
+      hiddenHere = (await storage.read(KEY_HIDDEN_HERE)) === true;
+    } catch (e) {
+      if (!e || e.code !== 'NOT_FOUND') {
+        log.error({ 'Error': e, 'Message': 'The mark of the hidden user interface cannot be read', 'Associated_Function': 'start()' });
+      }
+    }
+    if (hiddenHere && !pending && await settings.refresh('hideAll') === 'False') {
+      hiddenHere = false;
+      await storeFlag(false, KEY_HIDDEN_HERE);
+    }
+    if (config.restoreUiOnStandby) {
+      const check = (value) => (value === 'Standby' ? enqueue(onStandby) : undefined);
+      listen(xapi.Status, ['Standby', 'State'], check, log);
+      check(await attempt('start()', 'Reading Status Standby State', () => withTimeout(xapi.Status.Standby.State.get(), COMMAND_TIMEOUT_MS, 'Status Standby State')));
+    }
+    try {
       const value = await withTimeout(xapi.Status.SystemUnit.State.NumberOfActiveCalls.get(), COMMAND_TIMEOUT_MS, 'Status NumberOfActiveCalls');
       if (!seen) {
         calls = Number(value) || 0;
@@ -2180,46 +2142,16 @@ function createHideAll({ settings, storage, log }) {
   return { start, userChanged };
 }
 
-//Registering listeners so that an unknown path or a failing handler never stops the macro
-
-//root: xapi.Status or xapi.Event, path: ['Standby', 'State']
-function listen(root, path, handler, log) {
-  try {
-    path.reduce((node, part) => node[part], root).on(handler);
-  } catch (e) {
-    log.warn({ 'Error': e, 'Message': `Cannot watch ${path.join(' ')}`, 'Associated_Function': 'listen()' });
-  }
-}
-
-//An event handler that returns a promise must not leave a rejection behind
-function guarded(log, what, handler) {
-  return (event) => {
-    try {
-      const result = handler(event);
-      if (result && typeof result.catch === 'function') {
-        result.catch((e) => log.error({ 'Error': e, 'Message': `${what} failed`, 'Associated_Function': 'guarded()' }));
-      }
-    } catch (e) {
-      log.error({ 'Error': e, 'Message': `${what} failed`, 'Associated_Function': 'guarded()' });
-    }
-  };
-}
-
-//Web addresses: what the user typed -> a URL to open or a search, and the history of opened pages (scheme, host and path only)
 
 const HTTP_URL_REGEX = /^https?:\/\/[^\s/?#]+[^\s]*$/i;
-//'name:' at the start of the text, but not 'host:8080'
 const SCHEME_REGEX = /^[a-z][a-z0-9+.-]*:/i;
 const HOST_PORT_REGEX = /^[^\s/:]+:\d+(?:[/?#]|$)/;
 const PARTS_REGEX = /^(https?):\/\/([^\s/?#]*)([^\s?#]*)/i;
 const hasControl = (value) => Array.from(value).some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127);
 
-//An address with user:password@ is refused: the secret would be shown, opened and kept. A backslash or a % in the host part is
-//refused as well (a web view may read 'good.com\.evil.com' as good.com)
 const isHttpUrl = (value) => typeof value === 'string' && value.length <= MAX_URL_LENGTH && !hasControl(value) && HTTP_URL_REGEX.test(value)
   && !/[@\\%]/.test(PARTS_REGEX.exec(value)[2]);
 
-//{ scheme, authority, host, path } of an http(s) URL; host is lowercase without the port; undefined when it is not one
 function parseUrl(url) {
   if (!isHttpUrl(url)) {
     return undefined;
@@ -2229,25 +2161,21 @@ function parseUrl(url) {
   return { scheme, authority, host, path };
 }
 
-//What the history keeps and the log shows: no userinfo, query or fragment. undefined when it is not an http(s) URL
 function storableUrl(url) {
   const parts = parseUrl(url);
   return parts ? `${parts.scheme}://${parts.authority}${parts.path}` : undefined;
 }
 
-//Only scheme and host, for the log (not even the first path segment)
 function logUrl(url) {
   const parts = parseUrl(url);
   return parts ? `${parts.scheme.toLowerCase()}://${parts.authority.toLowerCase()}` : '***';
 }
 
-//hosts: config.webAllowedHosts. Empty: every host. 'example.com' is that host, '.example.com' every host below it
 function hostAllowed(url, hosts) {
   if (!Array.isArray(hosts) || hosts.length === 0) {
     return true;
   }
   const parts = parseUrl(url);
-  //Only plain ASCII hosts are compared (no look-alike characters)
   if (!parts || !/^[a-z0-9.:[\]-]+$/i.test(parts.authority)) {
     return false;
   }
@@ -2257,19 +2185,14 @@ function hostAllowed(url, hosts) {
   });
 }
 
-//The searchUrl of the configuration: http(s), a host without user:password@, and {q} after the host
 function validSearchUrl(value) {
   if (typeof value !== 'string' || !value.includes('{q}') || /[\s{}]/.test(value.replace('{q}', ''))) {
     return false;
   }
   const match = /^https?:\/\/([^\s/?#]+)([/?#]\S*)$/i.exec(value);
-  //The host part ends at the first '/', '?' or '#', so a {q} in it is no match: the rest must contain it
   return Boolean(match) && !match[1].includes('@') && !/[{}]/.test(match[1]) && match[2].includes('{q}') && isHttpUrl(value.replace('{q}', 'x'));
 }
 
-//{ url } for an address, { url, search: true } for a search, { error: 'empty' | 'scheme' | 'invalid' } when nothing may be opened.
-//An address contains a '.' (or is host:port) and no spaces; 'https://' is added when it has no scheme; only http and https are opened.
-//Everything else is a search: searchUrl with {q} replaced by the encoded text
 function resolveWebInput(input, searchUrl) {
   const text = String(input === undefined || input === null ? '' : input).trim();
   if (text === '' || hasControl(text)) {
@@ -2286,22 +2209,18 @@ function resolveWebInput(input, searchUrl) {
     const url = `https://${text}`;
     return isHttpUrl(url) ? { url } : { error: 'invalid' };
   }
-  //A replacer function, so '$' in the text is never read as a pattern
   const url = searchUrl.replace('{q}', () => encodeURIComponent(text));
   return isHttpUrl(url) ? { url, search: true } : { error: 'invalid' };
 }
 
-//The text of a menu entry: long addresses are shortened
 function shorten(url, max = 60) {
   return url.length <= max ? url : `${url.slice(0, max - 3)}...`;
 }
 
-//Newest first, no duplicates, at most HISTORY_MAX
 function addToHistory(list, url) {
   return [url, ...list.filter((entry) => entry !== url)].slice(0, HISTORY_MAX);
 }
 
-//The stored history; only valid http(s) addresses count (the storage is a macro that can be edited), without query and fragment
 async function readHistory(storage, log) {
   try {
     const stored = await storage.read(KEY_HISTORY);
@@ -2314,7 +2233,6 @@ async function readHistory(storage, log) {
   }
 }
 
-//Resolves the new history; the old one when it could not be stored. Only scheme, host and path are kept
 async function rememberUrl(storage, log, url) {
   const list = await readHistory(storage, log);
   const stored = storableUrl(url);
@@ -2331,7 +2249,6 @@ async function rememberUrl(storage, log, url) {
   }
 }
 
-//Empties the history; resolves true when it is empty afterwards
 async function clearHistory(storage, log) {
   try {
     await storage.write(KEY_HISTORY, []);
@@ -2342,25 +2259,21 @@ async function clearHistory(storage, log) {
   }
 }
 
-//The panel: XML, the sync of every widget with the device, and the handlers. EVERY handler asks the PIN gate first; a refused
-//request applies nothing and shows the value of the device again
+const PANEL_ORDER = {
+  SETTINGS: 30};
+
 
 const PRESET_KEYS = Object.keys(FG_PRESETS);
 const FG_FIELDS = [['scale', W.fgScale], ['x', W.fgX], ['y', W.fgY], ['opacity', W.fgOpacity]];
 
 function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, debugging, hideAll }) {
   const t = i18n.t;
-  //Widgets are only written after the panel exists on the device
   let ready = false;
-  //The pages of this macro that are open; the panel is not saved meanwhile (saving can close it). lockTimer: a page was closed
-  //and the panel locks unless another page of it opens (switching pages closes one and opens the next, in either order)
   const openPages = new Set();
   let lockTimer;
   let panelDirty = false;
   let installing = Promise.resolve();
   let installRetry;
-  //Immersive share has no status: what was last sent (fg) and what the device accepted last (fgApplied). The ranges are those of
-  //the documentation of the command, else 0..100 (Scale: 1..100)
   const fgRanges = support.fgRanges || { scale: { min: FG_SCALE_MIN, max: FG_MAX }, x: { min: FG_MIN, max: FG_MAX }, y: { min: FG_MIN, max: FG_MAX }, opacity: { min: FG_MIN, max: FG_MAX } };
   const clampFg = (values) => {
     const next = { ...values };
@@ -2372,25 +2285,21 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
   let fg = clampFg(FG_DEFAULT);
   let fgApplied = { ...fg };
   let presetShown;
-  //Sends that run / slider changes that wait for the PIN / a stored drag that waits for the last send
+  let hideTimer;
   let fgInFlight = 0;
   let fgWaiting = 0;
   let fgStoreWanted = false;
-  //The question for a web address is open / the list of the recent pages that the open question shows.
-  //*Stale: the question was open and ran out (or the panel locked), so a late answer gets an alert
   let urlOpen = false;
   let urlStale = false;
   let urlTimer;
   let recentList;
   let recentStale = false;
   let recentTimer;
-  //Per slider: the answer of the PIN gate for the drag that is going on
   const verdicts = new Map();
   const resyncTimers = new Map();
 
   const alertText = (text) => showAlert(t('alertTitle'), text, ALERT_SECONDS);
 
-  //*****[XML]****************************/
   function buildXml() {
     const toggleRow = (name, id) => kit.row({ name: t(name), widgets: [kit.toggle({ id })] });
     const pages = [];
@@ -2431,10 +2340,9 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
         pages.push(kit.page({ id, name: t(name), rows }));
       }
     }
-    return kit.panel({ id: PANEL_ID, name: t('panelName'), location: config.location, icon: config.icon, pages });
+    return kit.panel({ id: PANEL_ID, name: t('panelName'), location: config.location, icon: config.icon, order: PANEL_ORDER.SETTINGS, pages });
   }
 
-  //*****[Sync]***************************/
   const show = (id, value) => (ready ? widgets.set(id, value) : Promise.resolve(false));
 
   const dB = (level) => `${Math.round(level)} dB`;
@@ -2451,7 +2359,6 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
     } else if (key === 'halfwake') {
       show(W.halfwake, onOff(value === 'Manual'));
     } else if (key === 'shareAudio') {
-      //Off = the audio is always shared
       show(W.shareAudio, onOff(value === 'Off'));
     } else if (key === 'keepWebData') {
       show(W.keepWebData, onOff(value === 'Off'));
@@ -2484,13 +2391,11 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
     syncFg();
   }
 
-  //The device is read again and the widget shows the result
   async function resyncKey(key) {
     await settings.refresh(key);
     syncKey(key);
   }
 
-  //A slider cannot be written to while it is dragged and for a moment after, so the resync comes later
   function resyncLater(name, task) {
     clearTimeout(resyncTimers.get(name));
     resyncTimers.set(name, setTimeout(() => {
@@ -2499,8 +2404,6 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
     }, SLIDER_RESYNC_MS));
   }
 
-  //*****[Gate]***************************/
-  //The PIN decision of a slider is asked once per drag; the others are asked for the following events as well
   async function sliderAllowed(id) {
     const now = Date.now();
     let entry = verdicts.get(id);
@@ -2522,8 +2425,6 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
     return entry.promise;
   }
 
-  //The drag is over: resolves true when the PIN was accepted for it, also when the finger left the slider while the PIN prompt
-  //was still open and the PIN was entered afterwards
   async function endDrag(id) {
     const entry = verdicts.get(id);
     verdicts.delete(id);
@@ -2533,9 +2434,6 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
     return entry.ok === undefined && entry.promise ? Boolean(await entry.promise) : entry.ok === true;
   }
 
-  //*****[Toggles and buttons]************/
-  //pin(on): 'fresh' asks for the PIN even inside the unlock window, 'none' needs no PIN (only for a change that is fail-safe),
-  //anything else uses the unlock window
   function onToggle(id, key, apply, pin = () => 'window') {
     widgets.on(id, async (event) => {
       if (event.Type !== 'changed') {
@@ -2572,7 +2470,6 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
     return true;
   }
 
-  //Off remembers the level (unless it is 0), On brings it back: the remembered level, else the maximum
   async function setUltrasound(on) {
     const current = Number(await settings.refresh('ultrasound'));
     if (!on) {
@@ -2606,21 +2503,64 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
     return writeSetting('ultrasound', target);
   }
 
-  async function setHideAll(on) {
-    //The warning comes first: once the UI is hidden it may not be seen any more
-    if (on) {
-      await showAlert(t('hideAllTitle'), t('hideAllText'), ALERT_SECONDS);
+  async function askHideAll() {
+    const shown = await runCommand('Prompt Display', () => xapi.Command.UserInterface.Message.Prompt.Display({
+      Title: t('hideAllTitle'),
+      Text: t(config.restoreUiOnStandby ? 'hideAllStandbyText' : 'hideAllText'),
+      FeedbackId: HIDE_FEEDBACK_ID,
+      Duration: HIDE_SECONDS,
+      'Option.1': t('hideAllCancel'),
+      'Option.2': t('hideAllConfirm')
+    }));
+    if (shown) {
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(dropHideAll, HIDE_SECONDS * 1000);
     }
+    return shown;
+  }
+
+  function dropHideAll() {
+    if (hideTimer === undefined) {
+      return undefined;
+    }
+    clearTimeout(hideTimer);
+    hideTimer = undefined;
+    return resyncKey('hideAll');
+  }
+
+  async function onHideAllAnswer(optionId) {
+    if (hideTimer === undefined) {
+      return;
+    }
+    if (String(optionId) !== '2') {
+      await dropHideAll();
+      return;
+    }
+    clearTimeout(hideTimer);
+    hideTimer = undefined;
+    if (!await writeHideAll(true)) {
+      await resyncKey('hideAll');
+    }
+  }
+
+  function setHideAll(on) {
+    if (on) {
+      return askHideAll();
+    }
+    clearTimeout(hideTimer);
+    hideTimer = undefined;
+    return writeHideAll(false);
+  }
+
+  async function writeHideAll(on) {
     if (!await writeSetting('hideAll', on ? 'True' : 'False')) {
-      //Nothing changed, so a call that ends later still restores what it switched off
       return false;
     }
     if (hideAll) {
-      //The user decided now, so a call that ends later does not switch it again
-      await hideAll.userChanged();
+      await hideAll.userChanged(on);
     }
     if (on) {
-      log.warn({ 'Message': 'Hide all UI was switched on', 'Associated_Function': 'setHideAll()' });
+      log.warn({ 'Message': 'Hide all UI was switched on', 'Associated_Function': 'writeHideAll()' });
     }
     return true;
   }
@@ -2644,9 +2584,7 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
   }
 
   async function onClearWebData() {
-    //The history goes with the web data
     await clearHistory(storage, log);
-    //The alert comes after the result
     const ok = await clearWebData(support.clearWebDataType);
     if (!ok) {
       log.error({ 'Message': 'Deleting the web data failed', 'Associated_Function': 'onClearWebData()' });
@@ -2654,7 +2592,6 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
     await alertText(t(ok ? 'clearedText' : 'clearFailedText'));
   }
 
-  //*****[Sliders]************************/
   const sendUsbc = throttle((level) => {
     settings.write('usbc', level).then((ok) => {
       if (ok) {
@@ -2685,7 +2622,6 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
     });
   }
 
-  //Stores what the device accepted, not values that wait for the throttle
   async function storeForeground() {
     try {
       await storage.write(KEY_FOREGROUND, { ...fgApplied });
@@ -2696,8 +2632,6 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
 
   const sameFg = (a, b) => FG_FIELDS.every(([field]) => a[field] === b[field]);
 
-  //A drag was accepted and ended: stored once nothing waits for the PIN, nothing is on its way and the sliders are not ahead of
-  //what was sent
   function storeForegroundWhenSent() {
     if (fgStoreWanted && fgWaiting === 0 && fgInFlight === 0 && sameFg(fg, fgApplied)) {
       fgStoreWanted = false;
@@ -2713,7 +2647,6 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
       if (ok) {
         fgApplied = sent;
       } else {
-        //There is no status to ask: the sliders go back to what the device accepted last
         fg = { ...fgApplied };
         resyncLater('fg', syncFg);
       }
@@ -2747,7 +2680,6 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
         return;
       }
       const value = fromSlider(event.Value, fgRanges[field].min, fgRanges[field].max);
-      //Only an actual change is sent: the device values are not known, so the others are not sent for a touch
       if (value !== fg[field]) {
         fg[field] = value;
         if (presetShown) {
@@ -2782,14 +2714,11 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
     });
   }
 
-  //*****[Web]****************************/
   async function openUrl(url) {
-    //Only scheme and host are logged
     log.info({ 'Message': `Opening ${logUrl(url)}`, 'Associated_Function': 'openUrl()' });
     return displayWebView(url, t('webViewTitle'), log);
   }
 
-  //Opens the page; only an address that was typed (not a search) is remembered, and only its scheme, host and path
   async function showPage(url, remember) {
     if (await openUrl(url)) {
       if (remember) {
@@ -2831,8 +2760,6 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
     clearTimeout(recentTimer);
   }
 
-  //ASSUMED: TextInput Display takes Duration (seconds) like Alert Display and Prompt Display, so the dialog goes away when the
-  //macro stops listening for the answer. Without it the dialog stays and a late answer gets the alert "The input expired"
   async function askUrl() {
     const shown = await runCommand('TextInput Display', () => xapi.Command.UserInterface.Message.TextInput.Display({
       Title: t('urlTitle'),
@@ -2879,8 +2806,6 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
     }
   }
 
-  //Only the answer to a question that this macro asked counts, and the gate is asked again before the page opens: free inside the
-  //unlock window, a PIN prompt after it
   async function onTextInputResponse(event) {
     if (!event || event.FeedbackId !== URL_FEEDBACK_ID) {
       return;
@@ -2906,7 +2831,18 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
     }
   }
 
+  function onPromptCleared(event) {
+    if (event && event.FeedbackId === HIDE_FEEDBACK_ID && hideTimer !== undefined) {
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(dropHideAll, CLEAR_ECHO_MS);
+    }
+  }
+
   async function onPromptResponse(event) {
+    if (event && event.FeedbackId === HIDE_FEEDBACK_ID) {
+      await onHideAllAnswer(event.OptionId);
+      return;
+    }
     if (!event || event.FeedbackId !== RECENT_FEEDBACK_ID) {
       return;
     }
@@ -2930,17 +2866,17 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
     await showPage(url, true);
   }
 
-  //*****[Lock and events]****************/
   function lock(reason) {
     gate.lock();
     closeQuestions();
+    if (reason === 'standby') {
+      dropHideAll();
+    }
     log.debug({ 'Message': `The panel is locked (${reason})`, 'Associated_Function': 'lock()' });
   }
 
   const OWN_PAGES = Object.keys(PAGES).map((key) => PAGES[key]);
 
-  //A page of the panel was closed. With no other page of it open the panel locks after TAB_SWITCH_MS, unless a page of it opens
-  //first (the events of a switch come in either order: closed then opened, or opened then closed)
   function pagesClosed() {
     if (openPages.size > 0) {
       return;
@@ -2955,16 +2891,13 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
     }, TAB_SWITCH_MS);
   }
 
-  //A page of the panel is open, or was closed a moment ago (the user may be switching pages)
   const ownPageOpen = () => openPages.size > 0 || lockTimer !== undefined;
 
-  //The listeners and the widget handlers; all before the first read of the device
   function registerHandlers() {
     if (support.ultrasound) {
       onToggle(W.ultrasound, 'ultrasound', setUltrasound);
     }
     if (support.hideAll) {
-      //Hiding everything can lock the user out of the panel: the PIN is asked again even inside the unlock window
       onToggle(W.hideAll, 'hideAll', setHideAll, (on) => (on ? 'fresh' : 'window'));
     }
     if (support.halfwake) {
@@ -2978,7 +2911,6 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
       onUsbc();
     }
     if (support.shareAudio) {
-      //Off = the audio is always shared
       onToggle(W.shareAudio, 'shareAudio', (on) => writeSetting('shareAudio', on ? 'Off' : 'On'));
     }
     if (support.foreground) {
@@ -2996,21 +2928,19 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
       onButton(W.webClear, onClearWebData, { fresh: true });
     }
     if (support.debugging) {
-      //Switching it on needs a fresh PIN; switching it off is fail-safe and needs none
       onToggle(W.debugging, 'debugging', setDebugging, (on) => (on ? 'fresh' : 'none'));
     }
     settings.onChange(syncKey);
     listen(xapi.Event, ['UserInterface', 'Message', 'TextInput', 'Response'], guarded(log, 'TextInput Response', onTextInputResponse), log);
     listen(xapi.Event, ['UserInterface', 'Message', 'TextInput', 'Clear'], guarded(log, 'TextInput Clear', onTextInputClear), log);
     listen(xapi.Event, ['UserInterface', 'Message', 'Prompt', 'Response'], guarded(log, 'Prompt Response', onPromptResponse), log);
+    listen(xapi.Event, ['UserInterface', 'Message', 'Prompt', 'Cleared'], guarded(log, 'Prompt Cleared', onPromptCleared), log);
     listen(xapi.Event, ['UserInterface', 'Extensions', 'Event', 'PageOpened'], guarded(log, 'PageOpened', (event) => {
       if (event && OWN_PAGES.includes(event.PageId)) {
-        //Another page of the panel opened: the user is switching pages, the panel stays unlocked
         openPages.add(event.PageId);
         clearTimeout(lockTimer);
         lockTimer = undefined;
       } else if (openPages.size > 0) {
-        //A page of another macro opened, so ours is gone even if its PageClosed got lost
         openPages.clear();
         pagesClosed();
       }
@@ -3028,7 +2958,6 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
     }), log);
   }
 
-  //The values of immersive share are not on the device: the last ones are in the storage
   async function loadForeground() {
     try {
       const stored = await storage.read(KEY_FOREGROUND);
@@ -3048,9 +2977,6 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
     }
   }
 
-  //*****[Install]************************/
-  //Saves the panel when it changed (or is missing); a saved panel has lost its widget values, so everything is written again.
-  //A panel that could not be saved is not shown as ready: nothing is written to its widgets and it is tried again later
   async function installNow() {
     const result = await installPanel({ id: PANEL_ID, xml: buildXml(), storage, log });
     if (!result.ok) {
@@ -3092,12 +3018,9 @@ function createUi({ kit, widgets, gate, storage, i18n, log, settings, support, d
   return { registerHandlers, loadForeground, install, lock };
 }
 
-//Entry point: the PIN-protected Settings Pro panel (ultrasound, hide all UI, halfwake, SpeakerTrack diagnostics, USB-C level,
-//audio sharing, immersive share, web view and web data, remote debugging)
 
 const log = createLogger(macroName);
 
-//webAllowedHosts: host names, or '.suffix'. A list that is not usable blocks every address (fail-closed), never allows all
 function checkAllowedHosts() {
   if (config.webAllowedHosts === undefined || (Array.isArray(config.webAllowedHosts) && config.webAllowedHosts.length === 0)) {
     config.webAllowedHosts = [];
@@ -3109,7 +3032,6 @@ function checkAllowedHosts() {
   if (!Array.isArray(config.webAllowedHosts) || valid.length !== config.webAllowedHosts.length) {
     log.warn({ 'Message': 'webAllowedHosts must be a list of host names like \'example.com\' or \'.example.com\'; entries that are not are ignored, and a list without a usable entry allows no address', 'Associated_Function': 'checkConfig()' });
   }
-  //'.invalid' can never be a real host: with it nothing matches
   config.webAllowedHosts = valid.length > 0 ? valid : ['.invalid'];
   const searchUrl = parseUrl(config.searchUrl.replace('{q}', 'x'));
   if (searchUrl && !hostAllowed(config.searchUrl.replace('{q}', 'x'), config.webAllowedHosts)) {
@@ -3117,7 +3039,6 @@ function checkAllowedHosts() {
   }
 }
 
-//A wrong value in the configuration falls back to the default instead of breaking the panel. Resolves false when the PIN is not usable
 function checkConfig() {
   if (!LOCATIONS.includes(config.location)) {
     log.warn({ 'Message': `location "${config.location}" is not valid, 'ControlPanel' is used`, 'Associated_Function': 'checkConfig()' });
@@ -3141,18 +3062,16 @@ function checkConfig() {
   }
   checkAllowedHosts();
   config.showUiDuringCalls = config.showUiDuringCalls === true;
+  config.restoreUiOnStandby = config.restoreUiOnStandby === true;
   return checkPanelPin(config.pin, log);
 }
 
-//The macro parts that need a valid PIN: widgets, texts, the gate and the panel. Registers the handlers; resolves what main needs next
 async function setUpPanel(storage, settings, debugging) {
-  //Widget events are listened to from the start; the handlers are registered before the panel exists
   const widgets = createWidgets({ log });
   widgets.start();
   const i18n = createI18n({ texts, overrides: config.texts, language: config.language });
   await i18n.init();
   const kit = createPanelKit(PREFIX);
-  //What the device supported at the last start decides when a probe is inconclusive (a row must not come and go)
   let known = {};
   try {
     known = (await storage.read(KEY_SUPPORT)) || {};
@@ -3177,9 +3096,7 @@ async function setUpPanel(storage, settings, debugging) {
   });
   const hideAll = support.hideAll ? createHideAll({ settings, storage, log }) : undefined;
   const ui = createUi({ kit, widgets, gate, storage, i18n, log, settings, support, debugging, hideAll });
-  //The listeners come before the first reads
   ui.registerHandlers();
-  //Remote debugging is read by the debugging module itself
   return { i18n, ui, hideAll, support, keys: Object.keys(PATHS).filter((key) => key !== 'debugging' && Boolean(support[key])) };
 }
 
@@ -3201,7 +3118,6 @@ async function init() {
       log.error({ 'Error': e, 'Message': 'The panel could not be set up', 'Associated_Function': 'init()' });
     }
   }
-  //Remote debugging is always limited in time, with or without a PIN or a panel, and whatever failed before
   try {
     settings.watch(panel ? panel.keys : []);
     settings.watch(['debugging'], { quiet: !(panel && panel.support.debugging) });
@@ -3215,7 +3131,6 @@ async function init() {
     log.error({ 'Error': e, 'Message': 'Remote debugging could not be checked', 'Associated_Function': 'init()' });
   }
   if (!pinOk || !panel) {
-    //A panel saved by an earlier start would stay without a macro behind it
     try {
       if ((await listPanelIds()).includes(PANEL_ID)) {
         await removePanel(PANEL_ID);

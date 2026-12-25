@@ -280,3 +280,44 @@ test('legacy migration copies a __proto__ key as a plain property', async () => 
   assert.equal(Object.getPrototypeOf(entry), Object.prototype);
   assert.equal(entry.polluted, undefined);
 });
+
+test('a damaged storage is reported once, says how to repair it, and is left as it is', async () => {
+  mock.macros.set(STORAGE, 'var memory = {"Test_Macro": {"pin": ');
+  const lines = [];
+  const original = console.error;
+  console.error = (...args) => { lines.push(JSON.stringify(args)); };
+  const mem = make();
+  try {
+    await mem.memoryInit();
+    await assert.rejects(mem.read('pin'), (e) => e.code === 'STORAGE_ERROR');
+    await assert.rejects(mem.write('pin', 1), (e) => e.code === 'STORAGE_ERROR');
+  } finally {
+    console.error = original;
+  }
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0].includes(`delete ${STORAGE}`));
+  assert.equal(mock.macros.get(STORAGE), 'var memory = {"Test_Macro": {"pin": ');
+  assert.equal(mock.commandsOf('macros macro save').length, 0);
+});
+
+test('a storage that could not be looked for at the start is created at the first access', async () => {
+  const mem = make();
+  mock.failCommand('macros macro get');
+  await mem.memoryInit();
+  assert.equal(mock.macros.has(STORAGE), false);
+  mock.clearFailures();
+  await mem.write('a', 1);
+  assert.equal(await mem.read('a'), 1);
+  assert.equal(mock.getStore(STORAGE).Test_Macro.a, 1);
+});
+
+test('a storage that is created late gets the legacy entry before anything else is written', async () => {
+  mock.macros.set(LEGACY, storeText({ Test_Macro: { a: 1 } }));
+  mock.failCommand('macros macro get', new Error('busy'), { times: 1 });
+  const mem = make({ legacyStorageMacro: LEGACY });
+  await mem.memoryInit();
+  assert.equal(mock.macros.has(STORAGE), false, 'the listing failed, nothing is created');
+  await mem.write('b', 2);
+  assert.deepEqual(mock.getStore(STORAGE).Test_Macro, { a: 1, b: 2 });
+  assert.deepEqual(mock.getStore(LEGACY).Test_Macro, { a: 1 });
+});

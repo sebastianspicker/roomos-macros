@@ -354,3 +354,19 @@ test('probe: without a leftover panel nothing is removed', T, async () => {
   const { mock } = await boot();
   assert.deepEqual(mock.commandsOf('userinterface extensions panel remove'), []);
 });
+
+test('probe: a message of another macro in between neither spoils the length test nor gets into the log', T, async () => {
+  const { mock } = await boot({
+    file: configVariant(NAME, { active: true }),
+    extraCommands: {
+      'message send': (args, _body, { emitLater }) => {
+        emitLater('Message Send', { Text: args.Text });
+        emitLater('Message Send', { Text: '{"v":1,"from":"Soft_Mute","topic":"privacy/state","data":{"active":true}}' });
+        return {};
+      }
+    }
+  });
+  assert.ok(has(mock, 'Command Message Send with 8192 characters: {"sent":8192,"resolved":true,"receivedLength":8192}'));
+  assert.ok(has(mock, `Command Message Send with a JSON envelope: {"sent":${ENVELOPE.length},"resolved":true,"receivedLength":${ENVELOPE.length},"unchanged":true}`));
+  assert.ok(!JSON.stringify(mock.logs).includes('privacy/state'));
+});

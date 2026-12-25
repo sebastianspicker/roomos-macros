@@ -48,7 +48,7 @@ Apply changes reads the list again first. It carries out a wish only for a macro
 
 ## Risks
 
-**Any macro of the collection except USB_Mode_Version_2 is switchable by default**: Scheduler, Health_Monitor, Room_Reset, Meeting_End_Warning and so on. So is any other macro that is not a storage macro. **A deactivation survives macro runtime restarts and reboots** until someone switches the macro on again. List the safety-relevant macros in `protectedMacros`; USB_Mode_Version_2 is listed by default.
+**Any macro of the collection except USB_Mode_Version_2 and Settings_Pro is switchable by default**: Scheduler, Health_Monitor, Room_Reset, Meeting_End_Warning and so on. So is any other macro that is not a storage macro. **A deactivation survives macro runtime restarts and reboots** until someone switches the macro on again. List the safety-relevant macros in `protectedMacros`; USB_Mode_Version_2 is listed by default.
 
 **Saving the panel closes it.** The panel on the screen is never saved while a page of it is open. When the list of macros has changed, the Overview shows "The list of macros changed. Close and open the panel again to see it." The same happens on the first opening after an install, when the panel has only a placeholder list. The panel is saved once every page of it is closed; open it again (with the PIN) to see the new rows. Until then the rows are those of the panel on the screen. A row whose macro is gone shows a dash and its toggle does nothing; the others are found by name.
 
@@ -71,16 +71,16 @@ The settings are at the top of the macro. Changes on the device take effect when
 | `pin` | `''` | **Required.** 4 to 8 digits as text, for example `'4711'` |
 | `unlockMinutes` | `5` | How long a correct PIN unlocks the panel, 1 to 60 |
 | `location` | `'ControlPanel'` | `'ControlPanel'` (settings area), `'HomeScreen'`, `'HomeScreenAndCallControls'` or `'CallControls'` |
-| `icon` | `'Sliders'` | The RoomOS icon of the button |
+| `icon` | `'Disc'` | The RoomOS icon of the button |
 | `storageLimitKb` | `2048` | **ASSUMPTION:** about 2 MB for all macros together. Only decides the percentage and the warning; nothing is enforced. Whole number 1 to 1048576 |
 | `warnPercent` | `80` | The warning (panel) and the warning log line (start check) start at this percentage, 1 to 100 |
-| `protectedMacros` | `['USB_Mode_Version_2']` | Names that are listed but never switchable. USB_Mode_Version_2 is protected by default: switching USB mode off during a USB session leaves the room configured for USB mode. Set `[]` to switch it too |
+| `protectedMacros` | `['USB_Mode_Version_2', 'Settings_Pro']` | Names that are listed but never switchable. USB_Mode_Version_2 is protected by default: switching USB mode off during a USB session leaves the room configured for USB mode. Settings_Pro is protected because it switches remote debugging off after a while; without it, remote debugging stays on. Set `[]` to switch both too. A single name as text is added to the default |
 | `startupCheck` | `true` | One check 60 s after the start that only logs (see below) |
 | `maxRows` | `30` | At most this many macros are rows (1 to 100), the switchable macros first, then the others, each group sorted by name (case-insensitive). The others are named in the log; their size still counts in the total |
 | `language` | `'auto'` | `'auto'` follows the device language (German -> German, otherwise English), `'en'` / `'de'` forces one |
 | `texts` | `{ en: {}, de: {} }` | Overrides of single texts, see below |
 
-Keys of `texts`: `panelName`, `pageOverview`, `pageMacros`, `rowRuntime`, `rowCount`, `rowUsage`, `rowStatus`, `rowPending`, `rowNotice`, `buttonRefresh`, `buttonApply`, `unknown`, `noRowsText`, `stateOn`, `stateOff`, `countText`, `countUnknownText`, `hiddenText`, `usageText`, `usageAtLeastText`, `usageOkText`, `usageWarnText`, `pendingNone`, `pendingOne`, `pendingMany`, `alertTitle`, `readFailedText`, `nothingToApplyText`, `nothingChangedText`, `restartFailedText`, `applyTitle`, `applyText`, `applyMoreText`, `listChangedText`, `applyOption`, `cancelOption`, `inputExpiredText` and the PIN texts (`pinTitle`, `pinText`, `pinPlaceholder`, `pinSubmit`, `pinFailTitle`, `pinLockedTitle`, `pinLockedText`, `pinConfigInvalidTitle`, `pinConfigInvalidText`). Variables in `{braces}` must be kept.
+Keys of `texts`: `panelName`, `pageOverview`, `pageMacros`, `rowRuntime`, `rowCount`, `rowUsage`, `rowStatus`, `rowPending`, `rowNotice`, `buttonRefresh`, `buttonApply`, `unknown`, `noRowsText`, `stateOn`, `stateOff`, `countText`, `countUnknownText`, `hiddenText`, `usageText`, `usageAtLeastText`, `usageOkText`, `usageWarnText`, `pendingNone`, `pendingOne`, `pendingMany`, `alertTitle`, `readFailedText`, `nothingToApplyText`, `nothingChangedText`, `partlyFailedText`, `restartFailedText`, `applyTitle`, `applyText`, `applyMoreText`, `listChangedText`, `applyOption`, `cancelOption`, `inputExpiredText` and the PIN texts (`pinTitle`, `pinText`, `pinPlaceholder`, `pinSubmit`, `pinFailTitle`, `pinLockedTitle`, `pinLockedText`, `pinConfigInvalidTitle`, `pinConfigInvalidText`). Variables in `{braces}` must be kept.
 
 ## Versions
 
@@ -119,14 +119,14 @@ Everything below is a guess from documentation, not seen on a Room 55. The tests
 - About 2 MB (`storageLimitKb`, 2048) is the size for all macros together, the storage macros included.
 - `Prompt Display` takes `Duration` (the question goes away by itself after 120 s), as in Settings_Pro.
 - The `PageOpened` and `PageClosed` events of a page of the panel are fired when the panel is opened or closed (Collection_Probe Q25, Q26).
-- The icon `Sliders` exists (used by Settings_Pro as well).
+- The icon `Disc` exists.
 
 ## Device test (Room 55)
 
 | # | Check | Expected | Result |
 |---|---|---|---|
 | 1 | Install and enable the macro with `pin: ''` | No panel; a warning tells to set `pin`; no `Macro_Manager_Storage`; after 60 s one info line "Macro storage: ..." | |
-| 2 | Set `pin: '4711'`, save | Button "Macro Manager" in the settings area; `Macro_Manager_Storage` exists | |
+| 2 | Set `pin: '4711'`, save | Button "Macros (AV/IT)" in the settings area; `Macro_Manager_Storage` exists | |
 | 3 | Open the button | PIN prompt first; after the right PIN the Overview shows the runtime state, the macro count, the storage and the note to close and open the panel again. Check what `Macros Runtime Status` shows | |
 | 4 | Compare "Storage used" with the sizes in the Macro Editor | Same order of magnitude; compare a macro with `ä`, `€` or an emoji against its byte size | |
 | 5 | Close the panel, open it again with the PIN, open the Macros page | One row per macro with its size; toggles for the others; Macro_Manager and the `_Storage` macros show `<size>, on` and have no toggle | |
@@ -145,6 +145,6 @@ Everything below is a guess from documentation, not seen on a Room 55. The tests
 | 18 | `maxRows: 3` | Three rows; the log names the others; the total still counts all macros | |
 | 19 | Set the device language to German | German texts after the panel is saved again | |
 | 20 | Run Collection_Probe | The answer of `Command Macros Runtime Status` matches the assumption above | |
-| 21 | Open the Macros page | Each macro of this collection shows its version before the size (`1-0-0 · 80.2 KB`), compare with the banner in the Macro Editor; USB_Mode_Version_2 shows `2-6-0`; storage macros and macros of others show only the size | |
+| 21 | Open the Macros page | Each macro of this collection shows its version before the size (`1-0-0 · 80.2 KB`), compare with the banner in the Macro Editor; USB_Mode_Version_2 shows the version of the `Version:` line in its header; storage macros and macros of others show only the size | |
 | 22 | With all macros of the collection installed, open the Macros page | The switchable macros are the first rows (USB_Mode_Version_2 is not among them); `_Storage` macros come last; with `maxRows` too small the log names the macros left out | |
-| 23 | Default `protectedMacros`, find USB_Mode_Version_2 | The row is listed without a toggle | |
+| 23 | Default `protectedMacros`, find USB_Mode_Version_2 and Settings_Pro | The rows are listed without a toggle | |

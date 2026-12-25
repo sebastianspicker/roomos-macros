@@ -98,7 +98,8 @@ test('sustained level: a prompt with the Unmute option', async () => {
   assert.equal(prompts(run.mock).length, 1);
   const args = prompts(run.mock)[0].args;
   assert.equal(args.Text, 'Your microphone is muted');
-  assert.equal(args['Option.1'], 'Unmute');
+  assert.equal(args['Option.1'], 'Stay muted');
+  assert.equal(args['Option.2'], 'Unmute');
   assert.equal(args.FeedbackId, 'prjMUTE_guard');
   assert.equal(alerts(run.mock).length, 0);
   assertContract(run.mock, { prefix: 'prjMUTE_' });
@@ -109,7 +110,8 @@ test('German texts', async () => {
   await speak(run, 2600);
   const args = prompts(run.mock)[0].args;
   assert.equal(args.Text, 'Ihr Mikrofon ist stummgeschaltet');
-  assert.equal(args['Option.1'], 'Stummschaltung aufheben');
+  assert.equal(args['Option.1'], 'Stumm bleiben');
+  assert.equal(args['Option.2'], 'Stummschaltung aufheben');
 });
 
 test('a short spike does not show anything, nor does a level below the threshold', async () => {
@@ -153,7 +155,7 @@ test('choosing Unmute unmutes and stops the meters; another prompt is not answer
   promptResponse(run.mock, 'other', '1');
   await advance(run);
   assert.equal(run.mock.commandsOf('audio microphones unmute').length, 0);
-  promptResponse(run.mock, 'prjMUTE_guard', '1');
+  promptResponse(run.mock, 'prjMUTE_guard', '2');
   await advance(run);
   assert.equal(run.mock.getStatus(MIC), 'Off');
   assert.equal(run.mock.commandsOf('audio microphones unmute').length, 1);
@@ -169,7 +171,7 @@ test('privacy mode: no hint at all, the meters stop, an answer does not unmute',
   await speak(run, 2600);
   assert.equal(prompts(run.mock).length + alerts(run.mock).length, 0);
   assert.equal(stops(run.mock).length, 2);
-  promptResponse(run.mock, 'prjMUTE_guard', '1');
+  promptResponse(run.mock, 'prjMUTE_guard', '2');
   await advance(run);
   assert.equal(run.mock.commandsOf('audio microphones unmute').length, 0);
   assert.equal(run.mock.getStatus(MIC), 'On');
@@ -183,7 +185,7 @@ test('privacy mode turned on after the prompt: the prompt is cleared and the ans
   panelClicked(run.mock, PRIVACY);
   await advance(run);
   assert.deepEqual(clears(run.mock).map((c) => c.args), [{ FeedbackId: 'prjMUTE_guard' }]);
-  promptResponse(run.mock, 'prjMUTE_guard', '1');
+  promptResponse(run.mock, 'prjMUTE_guard', '2');
   await advance(run);
   assert.equal(run.mock.commandsOf('audio microphones unmute').length, 0);
   assert.equal(run.mock.getStatus(MIC), 'On');

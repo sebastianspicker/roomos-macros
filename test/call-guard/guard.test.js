@@ -49,8 +49,8 @@ test('an outgoing call to a destination that is not allowed is hung up and the r
   await calls(run, [outgoing('7', 'sip:Someone@Evil.example:5060')]);
   assert.deepEqual(disconnects(run.mock), [{ CallId: 7 }]);
   assert.equal(alerts(run.mock).length, 1);
-  assert.equal(alerts(run.mock)[0].Title, 'Call not permitted');
-  assert.equal(alerts(run.mock)[0].Text, 'Calls to evil.example are not permitted. The call was ended.');
+  assert.equal(alerts(run.mock)[0].Title, 'Call not allowed');
+  assert.equal(alerts(run.mock)[0].Text, 'Calls to evil.example are not allowed here. The call was ended. Need it? Ask AV/IT support.');
   assert.ok(infoLines(run.mock).includes('Call blocked'));
   //decided once
   await calls(run, [outgoing('7', 'sip:Someone@Evil.example:5060', { Status: 'Ringing' })]);
@@ -65,7 +65,7 @@ test('the alert for a number names no destination, and it is in German on a Germ
   await calls(run, [outgoing('1', '+4915112345678')]);
   assert.deepEqual(disconnects(run.mock), [{ CallId: 1 }]);
   assert.equal(alerts(run.mock)[0].Title, 'Anruf nicht erlaubt');
-  assert.equal(alerts(run.mock)[0].Text, 'Anrufe zu diesem Ziel sind nicht erlaubt. Der Anruf wurde beendet.');
+  assert.equal(alerts(run.mock)[0].Text, 'Dieser Anruf ist hier nicht erlaubt und wurde beendet. Bei Bedarf: Medientechnik fragen.');
   assert.ok(!JSON.stringify(alerts(run.mock)).includes('4915112345678'));
 });
 
@@ -92,7 +92,7 @@ test('emergency numbers are never blocked, also with the list not naming them; t
   assert.deepEqual(disconnects(run.mock).map((d) => d.CallId), [3, 5, 6]);
   const extended = await boot({ overrides: { alwaysAllow: ['911', 'sos.example', 'prefix:11'] } });
   await calls(extended, [outgoing('1', '911'), outgoing('2', '112'), outgoing('3', 'x@sos.example')]);
-  assert.deepEqual(disconnects(extended.mock).map((d) => d.CallId), [2, 3]);
+  assert.deepEqual(disconnects(extended.mock).map((d) => d.CallId), [3]);
   assert.equal(warnings(extended.mock).filter((line) => line.includes('only exact numbers')).length, 2);
 });
 
@@ -209,7 +209,7 @@ test('blockIncoming: a ringing call from another remote is rejected, a connected
   await calls(run, [incoming('1', 'x@evil.example'), incoming('2', 'y@zoomcrc.com'), incoming('3', '+4915100000', { Status: 'Connected' })]);
   assert.deepEqual(rejects(run.mock), [{ CallId: 1 }]);
   assert.deepEqual(disconnects(run.mock), [{ CallId: 3 }]);
-  assert.equal(alerts(run.mock)[0].Text, 'Calls from this caller are not permitted. The call was ended.');
+  assert.equal(alerts(run.mock)[0].Text, 'Calls from this caller are not allowed. The call was ended.');
   const unknown = await boot({ overrides: { blockIncoming: true, numberWaitMs: 1000, unknownAction: 'disconnect' } });
   await calls(unknown, [incoming('1', '')]);
   await advance(unknown, 1500);
@@ -359,4 +359,64 @@ test('a Reject that fails falls back to Disconnect', async () => {
   await calls(run, [incoming('1', 'x@evil.example')]);
   assert.equal(run.mock.commandsOf('call reject').length, 1);
   assert.deepEqual(disconnects(run.mock), [{ CallId: 1 }]);
+});
+
+test('emergency numbers survive a typo in alwaysAllow', async () => {
+  const numbers = await boot({ overrides: { allow: ['zoomcrc.com'], alwaysAllow: [112, 110] } });
+  await calls(numbers, [outgoing('1', '112'), outgoing('2', '110'), outgoing('3', '911')]);
+  assert.deepEqual(disconnects(numbers.mock), [{ CallId: 3 }]);
+  assert.deepEqual(errors(numbers.mock), []);
+  cleanupAll();
+  const invalid = await boot({ overrides: { allow: ['zoomcrc.com'], alwaysAllow: ['not valid', 1.5] } });
+  await calls(invalid, [outgoing('1', '112'), outgoing('2', '110'), outgoing('3', '911')]);
+  assert.deepEqual(disconnects(invalid.mock), [{ CallId: 3 }]);
+  assert.equal(errors(invalid.mock).filter((line) => /Every entry of alwaysAllow is invalid, 112 and 110 are used/.test(line)).length, 1);
+  cleanupAll();
+  const none = await boot({ overrides: { allow: ['zoomcrc.com'], alwaysAllow: [] } });
+  await calls(none, [outgoing('1', '112')]);
+  assert.deepEqual(disconnects(none.mock), [{ CallId: 1 }], 'an empty list means none');
+});
+
+test('a call that was allowed because its number was missing is judged when the number shows up', async () => {
+  const run = await boot({ overrides: { numberWaitMs: 1000 } });
+  await calls(run, [outgoing('1', ''), outgoing('2', '')]);
+  await advance(run, 1500);
+  assert.deepEqual(disconnects(run.mock), [], 'unknownAction is allow');
+  await calls(run, [outgoing('1', 'x@evil.example'), outgoing('2', 'x@zoomcrc.com')]);
+  await advance(run, 100);
+  assert.deepEqual(disconnects(run.mock).map((d) => d.CallId), [1]);
+});
+
+test('a running call whose number shows up only now is never cut off: it can be the emergency centre', async () => {
+  const run = await boot({ overrides: { numberWaitMs: 1000 } });
+  await calls(run, [outgoing('1', '', { Status: 'Connected' }), outgoing('2', '')]);
+  await advance(run, 1500);
+  await calls(run, [outgoing('1', '112@pbx.uni.test', { Status: 'Connected' }), outgoing('2', 'psap@pbx.uni.test', { Status: 'Connected' })]);
+  await advance(run, 60000);
+  assert.deepEqual(disconnects(run.mock), []);
+  const lines = warnings(run.mock).filter((line) => /known only now/.test(line));
+  assert.equal(lines.length, 2, 'one line per call');
+  assert.ok(!JSON.stringify(run.mock.logs).includes('psap'), 'without the number');
+});
+
+test('a number that was seen once decides, also when the call connects without it', async () => {
+  const run = await boot({ overrides: { numberWaitMs: 5000 } });
+  await calls(run, [outgoing('1', 'x@evil.example', { Direction: '' })]);
+  await calls(run, [outgoing('1', '', { Status: 'Connected' })]);
+  await advance(run, 100);
+  assert.deepEqual(disconnects(run.mock).map((d) => d.CallId), [1]);
+});
+
+test('a call that was connected and is on hold when its number shows up is not cut off either', async () => {
+  const run = await boot();
+  await calls(run, [outgoing('1', '', { Status: 'Connected' })]);
+  await calls(run, [outgoing('1', '112@pbx.uni.test', { Status: 'OnHold' })]);
+  await advance(run, 10000);
+  assert.deepEqual(disconnects(run.mock), []);
+});
+
+test('112 and 110 stay allowed when alwaysAllow lists another number', async () => {
+  const run = await boot({ overrides: { allow: ['zoomcrc.com'], alwaysAllow: ['999'] } });
+  await calls(run, [outgoing('1', '112'), outgoing('2', '110'), outgoing('3', '999'), outgoing('4', '911')]);
+  assert.deepEqual(disconnects(run.mock).map((d) => d.CallId), [4]);
 });

@@ -100,10 +100,11 @@ ask_credentials() {
     ROOMOS_USER=$FILE_USER
   fi
   if [ -z "${ROOMOS_USER:-}" ]; then
-    read -r -p "Device user (admin or integrator role): " ROOMOS_USER
+    read -r -p "Device user (admin or integrator role): " ROOMOS_USER || die "no user given"
   fi
   if [ -z "${ROOMOS_PASSWORD:-}" ]; then
-    read -r -s -p "Password of $ROOMOS_USER on $HOST: " ROOMOS_PASSWORD
+    # IFS=: blanks at the start or the end belong to the password
+    IFS= read -r -s -p "Password of $ROOMOS_USER on $HOST: " ROOMOS_PASSWORD || die "no password given"
     printf '\n'
   fi
   [ -n "$ROOMOS_USER" ] && [ -n "$ROOMOS_PASSWORD" ] || die "a device user and a password are needed"
@@ -131,26 +132,48 @@ stage_config() {
   local macros=$1
   cleanup
   STAGE_CONFIG=
-  [ -f "$ROOM_CONFIG" ] || return 0
+  # An empty ROOM_CONFIG means: no room settings. A file that is missing is an error, or PINs would be left out without a word
+  [ -n "$ROOM_CONFIG" ] || return 0
+  [ -f "$ROOM_CONFIG" ] || die "$ROOM_CONFIG (ROOM_CONFIG in $ENV_FILE) does not exist. Correct the path, or set ROOM_CONFIG= to deploy without room settings"
   STAGE_CONFIG=$(umask 077 && mktemp "${TMPDIR:-/tmp}/room55-settings.XXXXXX")
   local status=0
-  node -e '
-    const fs = require("fs");
+  node --input-type=module -e '
+    import fs from "node:fs";
+    import { MACRO_NAMES } from "./scripts/deploy/names.js";
     const [file, list, out] = process.argv.slice(1);
-    const all = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (all === null || typeof all !== "object" || Array.isArray(all)) throw new Error(file + " must hold one JSON object");
+    const read = () => {
+      try {
+        return JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+      } catch {
+        return undefined;
+      }
+    };
+    const all = read();
+    if (all === undefined || all === null || typeof all !== "object" || Array.isArray(all)) process.exit(4);
+    const unknown = Object.keys(all).filter(name => !MACRO_NAMES.includes(name));
+    if (unknown.length > 0) {
+      console.error(`not a macro of the collection: ${unknown.map(name => JSON.stringify(name.slice(0, 64))).join(", ")}`);
+      process.exit(5);
+    }
     const names = list.split(",");
     const kept = Object.fromEntries(Object.entries(all).filter(([name]) => names.includes(name)));
     fs.writeFileSync(out, JSON.stringify(kept, null, 2) + "\n", { mode: 0o600 });
     process.exit(Object.keys(kept).length > 0 ? 0 : 3);
   ' "$ROOM_CONFIG" "$macros" "$STAGE_CONFIG" || status=$?
   if [ "$status" -ne 0 ]; then
-    # 3: the file has no settings for these macros
-    [ "$status" -eq 3 ] || die "$ROOM_CONFIG could not be read as JSON"
+    case "$status" in
+      # The file has no settings for these macros
+      3) ;;
+      5) die "$ROOM_CONFIG has settings for the names above; correct them, or those settings would be left out" ;;
+      *) die "$ROOM_CONFIG could not be read as one JSON object" ;;
+    esac
     cleanup
     STAGE_CONFIG=
   fi
 }
+
+# "Soft_Mute, Room_Reset" -> "Soft_Mute,Room_Reset"
+without_blanks() { printf '%s' "$1" | tr -d '[:space:]'; }
 
 deploy() {
   node scripts/deploy.js --host "$HOST" ${TLS_OPTIONS[@]+"${TLS_OPTIONS[@]}"} "$@"
@@ -158,7 +181,8 @@ deploy() {
 
 # Plans one stage, and applies it after a yes. The macros are activated, the others on the device keep their state.
 run_stage() {
-  local label=$1 macros=$2
+  local label=$1 macros
+  macros=$(without_blanks "$2")
   shift 2
   load_settings
   tls_options
@@ -203,7 +227,7 @@ FINGERPRINT=
 CA=
 # A device user with the admin or integrator role
 ROOMOS_USER=admin
-# Settings per macro (PINs, domains, webhook URLs) that the deploy writes into the configuration blocks
+# Settings per macro (PINs, domains, webhook URLs) that the deploy writes into the configuration blocks. Empty: none
 ROOM_CONFIG=deploy-rooms/room55.json
 # More macros of the room for the "plan" step, comma-separated, for example Soft_Mute,Room_Reset
 EXTRA_MACROS=
@@ -270,7 +294,9 @@ cmd_check() {
   else
     warn "no FINGERPRINT and no CA: the certificate must chain to a CA of this computer. A Room 55 usually has a self-signed certificate; run the fingerprint step."
   fi
-  if [ -f "$ROOM_CONFIG" ]; then
+  if [ -z "$ROOM_CONFIG" ]; then
+    say "Room settings: none (ROOM_CONFIG is empty)"
+  elif [ -f "$ROOM_CONFIG" ]; then
     if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "$ROOM_CONFIG" 2>/dev/null; then
       say "Room settings: $ROOM_CONFIG"
     else
@@ -278,7 +304,8 @@ cmd_check() {
       problems=$((problems + 1))
     fi
   else
-    say "Room settings: none ($ROOM_CONFIG does not exist)"
+    warn "the room settings $ROOM_CONFIG do not exist; set ROOM_CONFIG= in $ENV_FILE to deploy without them"
+    problems=$((problems + 1))
   fi
   case "$(ls -ld deploy-rooms 2>/dev/null)" in
     d???r* | d??????r*) warn "deploy-rooms/ can be read by other users of this computer; run: chmod 700 deploy-rooms" ;;
@@ -321,7 +348,7 @@ cmd_plan() {
   ask_credentials
   local macros="$DIAGNOSTICS_MACROS,$USB_MACROS,$ZOOM_MACROS"
   if [ -n "$EXTRA_MACROS" ]; then
-    macros="$macros,$EXTRA_MACROS"
+    macros="$macros,$(without_blanks "$EXTRA_MACROS")"
   fi
   stage_config "$macros"
   local settings=()
@@ -366,6 +393,24 @@ while [ $# -gt 0 ]; do
   STEP_ARGS+=("$1")
   shift
 done
+
+# The script itself applies, after the plan and a yes. In the options it would skip both
+for option in ${PASS[@]+"${PASS[@]}"}; do
+  case "$option" in
+    --apply | --apply=*) die "leave out --apply: every step shows its plan and asks before it writes" ;;
+  esac
+done
+
+# How many arguments the step takes (before "--"), and whether it takes options for scripts/deploy.js
+expect() {
+  [ ${#STEP_ARGS[@]} -le "$1" ] || die "unexpected argument for $command: ${STEP_ARGS[$1]} (options for scripts/deploy.js come after --)"
+  [ "$2" = options ] || [ ${#PASS[@]} -eq 0 ] || die "$command takes no options for scripts/deploy.js"
+}
+case "$command" in
+  init | check | fingerprint) expect 0 none ;;
+  plan | diagnostics | usb | zoom) expect 0 options ;;
+  macros | restore) expect 1 options ;;
+esac
 
 case "$command" in
   -h | --help | help) usage ;;

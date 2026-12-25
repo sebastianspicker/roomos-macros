@@ -58,7 +58,9 @@ export const FB = {
   personalMeetingId: 'prjZOOM_fb_p_meetingid',
   personalPasscode: 'prjZOOM_fb_p_passcode',
   personalHostKey: 'prjZOOM_fb_p_hostkey',
-  pin: 'prjZOOM_fb_pin'
+  personalClear: 'prjZOOM_fb_p_clear',
+  pin: 'prjZOOM_fb_pin',
+  endMeeting: 'prjZOOM_fb_end_meeting'
 };
 
 export const PERSONAL_KEY = 'personal';
@@ -86,9 +88,9 @@ export const ADVANCED = [
   { key: 'suppressReactions', name: 'Suppress Reactions', code: '508', on: false }
 ];
 
-//The Zoom Tools: WidgetId = prjZOOM_tool_<name>, text = key in the texts, code = what follows the '*' of the DTMF
+//The Zoom controls: WidgetId = prjZOOM_tool_<name>, text = key in the texts, code = what follows the '*' of the DTMF
 //('*' for the buttons that close a list, so they send '**'). page: the page of the panel; only: 'host' or 'participant' when the
-//button is shown for that role only; row: neighbours with the same row share a row; icon: a button with an icon and no text
+//button is shown for that role only; confirm: true asks before the code is sent; row: neighbours with the same row share a row; icon: a button with an icon and no text
 export const TOOLS = [
   { name: 'ToggleRecord', text: 'toolRecord', code: '172', page: 'host', only: 'host', size: 4 },
   { name: 'LockUnlockMeeting', text: 'toolLock', code: '171', page: 'host', only: 'host', size: 4 },
@@ -96,7 +98,7 @@ export const TOOLS = [
   { name: 'MuteAll', text: 'toolMuteAll', code: '176', page: 'host', only: 'host', size: 2, row: 'mute' },
   { name: 'UnMuteAll', text: 'toolUnmuteAll', code: '177', page: 'host', only: 'host', size: 2, row: 'mute' },
   { name: 'EnableDisableWaitingRoom', text: 'toolWaitingRoom', code: '178', page: 'host', only: 'host', size: 4 },
-  { name: 'EndMeeting', text: 'toolEndMeeting', code: '175', page: 'host', only: 'host', size: 4 },
+  { name: 'EndMeeting', text: 'toolEndMeeting', code: '175', confirm: true, page: 'host', only: 'host', size: 4 },
   { name: 'raiseLowerHand', text: 'toolHand', code: '13', page: 'general', size: 4 },
   { name: 'ToggleChat', text: 'toolChat', code: '107', page: 'general', size: 2, row: 'chat' },
   { name: 'ToggleCaptions', text: 'toolCaptions', code: '108', page: 'general', size: 2, row: 'chat' },
@@ -122,6 +124,8 @@ export const toolWidgetId = (name) => `prjZOOM_tool_${name}`;
 //A prompt is shown for this long once the dial was accepted (seconds)
 export const CONNECT_HOST_SECONDS = 5;
 export const CONNECT_PARTICIPANT_SECONDS = 20;
+//The question before the meeting ends for everybody goes away after this time, and nothing happens
+export const END_MEETING_SECONDS = 30;
 //A Clear event this soon after a Response or Display of the same input is its echo, not a dismissal
 export const CLEAR_ECHO_MS = 500;
 //Pauses of the softened DTMF around the volume change

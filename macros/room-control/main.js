@@ -7,12 +7,13 @@ import { createPanelKit } from '../shared/panel.js';
 import { createWidgets } from '../shared/widgets.js';
 import { createCapabilities } from '../shared/capabilities.js';
 import { createPinGate, PIN_REGEX } from '../shared/pin.js';
-import { createBus } from '../shared/bus.js';
+import { createBus, TOPICS } from '../shared/bus.js';
 import { isPlainObject } from '../shared/xapi.js';
 import { createSupported } from '../shared/camera.js';
 import { texts } from './texts.js';
 import { macroName, STORAGE_MACRO, STORAGE_TEMPLATE, PREFIX, LOCATIONS, PIN_FEEDBACK_ID } from './constants.js';
 import { createLive } from './live.js';
+import * as commands from './commands.js';
 import { normalizeScenes, createSceneRunner } from './scenes.js';
 import { createLecture } from './lecture.js';
 import { createUi } from './ui.js';
@@ -100,17 +101,26 @@ async function init() {
   const pinGate = config.scenesPin === '' ? undefined : createPinGate({ feedbackId: PIN_FEEDBACK_ID, pin: config.scenesPin, t: i18n.t, log, storage });
   //The lecture is created before the runner and the ui, which it needs later: it asks them through these functions
   //The bus is only used to send (the End button asks Room_Reset for a reset), so it does not listen
+  const bus = createBus({ from: macroName, log });
+  //Camera_Control must not switch SpeakerTrack on again at the end of its own pause when the user or a scene decided here
+  const setSpeakerTrack = async (on) => {
+    const ok = await commands.setSpeakerTrack(on);
+    if (ok) {
+      bus.publish(TOPICS.TRACKING_SET, { on });
+    }
+    return ok;
+  };
   const lecture = createLecture({
     scenes,
     snapshot: live.snapshot,
     i18n,
-    bus: createBus({ from: macroName, log }),
+    bus,
     log,
     isBusy: () => runner.isBusy(),
     highlightedId: () => ui.currentSceneId()
   });
-  const runner = createSceneRunner({ scenes, range, supported, snapshot: live.snapshot, i18n, pinGate, log, onApplied: lecture.onApplied });
-  const ui = createUi({ kit, widgets, storage, i18n, log, snapshot: live.snapshot, refresh: live.refresh, range, supported, updateSupported, scenes, runner, lecture });
+  const runner = createSceneRunner({ scenes, range, supported, snapshot: live.snapshot, i18n, pinGate, log, onApplied: lecture.onApplied, setSpeakerTrack });
+  const ui = createUi({ kit, widgets, storage, i18n, log, snapshot: live.snapshot, refresh: live.refresh, range, supported, updateSupported, scenes, runner, lecture, setSpeakerTrack });
   ui.registerHandlers();
   ui.watchPages();
   live.onChange(ui.onLive);

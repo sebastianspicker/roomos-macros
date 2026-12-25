@@ -24,7 +24,15 @@ export const W = {
 };
 
 // overrides: deep-merged into the configuration of the macro; other options go to bootMacro
-export const { boot, restart } = createBooter({ name: NAME });
+const booter = createBooter({ name: NAME });
+//The Stop of every axis that the start sends; the tests of the ramps look at what comes after it
+const startRamps = new WeakMap();
+const countRamps = (run) => {
+  startRamps.set(run.mock, run.mock.commandsOf('camera ramp').length);
+  return run;
+};
+export const boot = async (options) => countRamps(await booter.boot(options));
+export const restart = async (run, options) => countRamps(await booter.restart(run, options));
 
 export const advance = (run, ms = 0) => run.clock.advance(ms);
 
@@ -53,7 +61,8 @@ export async function visit(run, PageId) {
   await advance(run, 100);
 }
 
-export const ramps = (mock) => mock.commandsOf('camera ramp').map((c) => c.args);
+export const allRamps = (mock) => mock.commandsOf('camera ramp').map((c) => c.args);
+export const ramps = (mock) => allRamps(mock).slice(startRamps.get(mock) ?? 0);
 export const resets = (mock) => mock.commandsOf('camera positionreset').map((c) => c.args);
 export const sources = (mock) => mock.commandsOf('video input setmainvideosource').map((c) => c.args);
 export const trackingCommands = (mock) => mock.commands.filter((c) => c.key.startsWith('cameras speakertrack ')).map((c) => c.key.split(' ')[2]);

@@ -49,13 +49,13 @@ test('a failing endpoint (HTTP 503) queues the request, and the retry sends it w
   assert.equal(posts(run.mock).length, 5, 'nothing is sent again');
 });
 
-test('while the endpoint is down a second request is queued at once, and both are sent in order later', async () => {
+test('while the endpoint is down a second request gets one try and is queued, and both are sent in order later', async () => {
   const run = await boot({ overrides: { ...TARGETS, cooldownSeconds: 0 } });
   run.mock.endpoint.up = false;
   await request(run, { description: 'one', wait: 30000 });
   const tries = posts(run.mock).length;
   await request(run, { description: 'two', wait: 2000 });
-  assert.equal(posts(run.mock).length, tries, 'no new attempt before the retry');
+  assert.equal(posts(run.mock).length, tries + 1, 'somebody waits, so it is tried once although the retry is not due');
   assert.match(alerts(run.mock).at(-1).args.Text, /saved/);
   assert.equal(outbox(run.mock).length, 2);
   run.mock.endpoint.up = true;
@@ -79,7 +79,7 @@ test('an endpoint that refuses the request for good (HTTP 404) gives the error a
   run.mock.http.respond(URL, { fail: 404, Body: 'no such hook' });
   await request(run, { description: 'x', wait: 30000 });
   assert.equal(alerts(run.mock).length, 1);
-  assert.equal(alerts(run.mock)[0].args.Text, 'The request could not be sent. Please contact the support directly.');
+  assert.equal(alerts(run.mock)[0].args.Text, 'Not sent. Please call AV/IT support.');
   assert.equal(outbox(run.mock).length, 0);
   assert.equal(posts(run.mock).length, 1, 'a 404 is not retried');
 });

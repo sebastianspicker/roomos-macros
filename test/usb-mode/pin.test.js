@@ -9,8 +9,8 @@ import {
 after(cleanup);
 
 const T = { timeout: 30000 };
-const FAILED = 'Invalid Pin, Try Again';
-const INVALID_CONFIG = 'PIN Not Set Up Correctly';
+const FAILED = 'Wrong PIN, try again';
+const INVALID_CONFIG = 'PIN not set up correctly';
 
 // pin: the JavaScript source of the configured PIN
 async function pinBoot(pin = "'1234'") {
@@ -27,17 +27,17 @@ const promptTitles = (mock) => prompts(mock).map((c) => c.args.Title);
 test('a wrong PIN asks again, the right one enables USB mode and shows the unlocked prompt', T, async () => {
   const mock = await pinBoot();
   await pressEnable(mock);
-  assert.deepEqual(promptTitles(mock), ['Enter Pin to Unlock']);
+  assert.deepEqual(promptTitles(mock), ['Enter PIN']);
   assert.equal(prompts(mock)[0].args.InputType, 'PIN');
   assert.equal(prompts(mock)[0].args.Duration, 30);
   await wrongEntries(mock, 1);
-  assert.deepEqual(promptTitles(mock), ['Enter Pin to Unlock', FAILED]);
+  assert.deepEqual(promptTitles(mock), ['Enter PIN', FAILED]);
   assert.equal(usbState(mock), false);
 
   enter(mock, '1234');
   await until(() => usbState(mock) === true, { message: 'USB mode on' });
   await quiesce(mock);
-  assert.ok(mock.commandsOf(PROMPT).some((c) => c.args?.Title === 'USB Mode Unlocked'), 'unlocked prompt');
+  assert.ok(mock.commandsOf(PROMPT).some((c) => c.args?.Title === 'Laptop mode unlocked'), 'unlocked prompt');
 });
 
 test('five wrong entries lock Enable with an alert, the lockout has no digits and no prompt', T, async () => {
@@ -137,7 +137,7 @@ for (const [label, text] of [['letters', 'abcd'], ['too short', '123'], ['too lo
     await pressEnable(mock);
     enter(mock, text);
     await quiesce(mock);
-    assert.deepEqual(promptTitles(mock), ['Enter Pin to Unlock', FAILED]);
+    assert.deepEqual(promptTitles(mock), ['Enter PIN', FAILED]);
     assert.equal(usbState(mock), false);
     await wrongEntries(mock, 4, text);
     assert.equal(alertTitles(mock).filter((title) => title === LOCKED).length, 1, 'locked after five');
@@ -205,4 +205,10 @@ test('a numeric pin in the configuration still unlocks', T, async () => {
   await until(() => hasCommand(mock, 'userinterface message textinput display'), { message: 'pin prompt' });
   mock.emit('UserInterface Message TextInput Response', { FeedbackId: 'prjUSB_feedback_pin', Text: '1234' });
   await until(() => usbState(mock) === true, { message: 'USB mode on' });
+});
+
+test('the example PIN of the configuration is warned about, another PIN is not', T, async () => {
+  const warned = (mock) => mock.logs.some((l) => l.level === 'warn' && JSON.stringify(l.args).includes('still the example'));
+  assert.equal(warned(await pinBoot("'0000'")), true);
+  assert.equal(warned(await pinBoot("'4711'")), false);
 });

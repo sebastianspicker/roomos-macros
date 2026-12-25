@@ -9,7 +9,7 @@ const PIN_OVERRIDES = { pin: '4711', settings: ['DefaultVolume', 'MicLevel', 'Mi
 
 test('Room 55: output, microphones and inputs as documented, no equalizer page', async () => {
   const { mock } = await boot();
-  assert.deepEqual(pagesOf(mock).map((p) => p.name), ['Output', 'Microphones', 'Inputs', 'Profiles']);
+  assert.deepEqual(pagesOf(mock).map((p) => p.name), ['Output', 'Microphones', 'Inputs', 'My settings']);
   assert.deepEqual(rowsOf(mock, 'output'), ['Default volume', 'Ring volume']);
   assert.deepEqual(rowsOf(mock, 'mics'), [
     'Microphone 2: Level', 'Microphone 3: Level', 'Microphone 2: Noise reduction', 'Microphone 3: Noise reduction',
@@ -19,7 +19,7 @@ test('Room 55: output, microphones and inputs as documented, no equalizer page',
   assert.equal(rowsOf(mock, 'eq'), undefined);
   assert.match(xmlOf(mock), /<Name>Audio<\/Name>/);
   assert.match(xmlOf(mock), /<Location>ControlPanel<\/Location>/);
-  assert.match(xmlOf(mock), /<Icon>Volume<\/Icon>/);
+  assert.match(xmlOf(mock), /<Icon>Media<\/Icon>/);
   assert.match(xmlOf(mock), /<WidgetId>prjAUD_miclevel_2<\/WidgetId><Type>Spinner<\/Type>/);
   assert.match(xmlOf(mock), /<WidgetId>prjAUD_micnoisereduction_2<\/WidgetId><Type>ToggleButton<\/Type>/);
   assert.equal(hasWidget(mock, id('MicLevel.1')), false, 'Microphone 1 has no Level on a Room 55');
@@ -91,7 +91,7 @@ test('connectors and connectorNames: only the connectors listed, with the names 
   const de = await boot({ overrides, config: { 'UserInterface Language': 'German' } });
   assert.deepEqual(rowsOf(de.mock, 'mics'), ['Pult: Pegel', 'Pult: Rauschfilter']);
   assert.deepEqual(rowsOf(de.mock, 'inputs'), ['HDMI-Eingang 2: Pegel']);
-  assert.deepEqual(pagesOf(de.mock).map((p) => p.name), ['Mikrofone', 'Eingänge', 'Profile']);
+  assert.deepEqual(pagesOf(de.mock).map((p) => p.name), ['Mikrofone', 'Eingänge', 'Eigene Werte']);
 });
 
 test('maxConnectors limits the connectors that are looked for', async () => {
@@ -109,7 +109,7 @@ test('a device without any setting of the configuration saves no panel, logs an 
 
 test('the profile without its audio settings still gets a panel with the default volume', async () => {
   const { mock } = await boot({ audio: false });
-  assert.deepEqual(pagesOf(mock).map((p) => p.name), ['Output', 'Profiles']);
+  assert.deepEqual(pagesOf(mock).map((p) => p.name), ['Output', 'My settings']);
   assert.deepEqual(rowsOf(mock, 'output'), ['Default volume']);
   assertContract(mock, { prefix: PREFIX });
 });

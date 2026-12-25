@@ -109,7 +109,7 @@ function checkConfig() {
   const warn = configWarn(log);
   warnUnknownKeys(config, OPTIONS, warn, 'Audio_Tuning');
   checkOneOf(config, 'location', LOCATIONS, 'ControlPanel', warn);
-  checkIcon(config, 'Volume', warn);
+  checkIcon(config, 'Media', warn);
   if (config.pin !== undefined && config.pin !== '' && (typeof config.pin !== 'string' || !PIN_REGEX.test(config.pin))) {
     warn('pin must be 4 to 8 digits as text, the risky settings are left out');
   }
@@ -168,12 +168,14 @@ async function init() {
   let ui = undefined;
   //A reset (also on standby) never touches a risky setting (those change only with the PIN), nor noise removal while its mode is
   //Disabled (Activate would fail)
+  //While it is Disabled its status says Off whatever the room uses, so that is no start value either
   const resetOps = (setting, baselineOf) => {
     const value = setting.risky || (setting.key === 'NoiseRemoval' && disabled) ? undefined : baselineOf(setting.path);
     return value === undefined ? [] : [{ path: setting.path, value }];
   };
   const tuning = createTuningState({
-    groups: [{ id: GROUP, settings }], storage, log, timeoutMs: COMMAND_TIMEOUT_MS, baselineKey: BASELINE_KEY, hooks: { resetOps },
+    groups: [{ id: GROUP, settings }], storage, log, timeoutMs: COMMAND_TIMEOUT_MS, baselineKey: BASELINE_KEY, 
+    hooks: { resetOps, skipBaseline: (path) => disabled && path === CATALOGUE.NoiseRemoval.path },
     onChange: () => ui && ui.sync(), onWriteFailed: () => ui && ui.writeFailed(),
     messages: { standby: (id, count) => `Standby: the audio settings went back to their baseline (${count} values)`, readFailed: 'Reading the audio settings failed' }
   });

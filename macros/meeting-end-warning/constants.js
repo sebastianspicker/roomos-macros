@@ -5,7 +5,7 @@ import { detectMacroName } from '../shared/macroName.js';
 export const macroName = detectMacroName('Meeting_End_Warning');
 export const FB_END = 'prjMEW_fb_end';
 //The numbers of the options of the prompt (Option.1, Option.2)
-export const OPTION_END = '1';
+export const OPTION_END = '2';
 
 export const COMMAND_TIMEOUT_MS = 15000;
 export const MINUTE_MS = 60000;

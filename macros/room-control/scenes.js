@@ -108,7 +108,8 @@ export function activeSceneId(scenes, snap, range, lastId) {
   return found ? found.id : undefined;
 }
 
-export function createSceneRunner({ scenes, range, supported, snapshot, i18n, pinGate, log, onApplied }) {
+//setSpeakerTrack(on): resolves true when it worked (it also tells Camera_Control)
+export function createSceneRunner({ scenes, range, supported, snapshot, i18n, pinGate, log, onApplied, setSpeakerTrack }) {
   const t = i18n.t;
   //Scenes do not queue: a scene is ignored while another one is applied or waits for its PIN
   let busy = false;
@@ -148,6 +149,17 @@ export function createSceneRunner({ scenes, range, supported, snapshot, i18n, pi
         log.info(`Scene "${scene.id}": the device did not report that it is awake within ${WAKE_WAIT_MS / 1000} seconds, the next steps run anyway`);
       }
     }
+    //Switched off before the preset (tracking could move the camera away from it), switched on after it
+    const track = async () => {
+      if (supported.speakerTrack) {
+        await step('stepSpeakerTrack', () => setSpeakerTrack(scene.speakerTrack));
+      } else {
+        log.info(`Scene "${scene.id}": this device has no SpeakerTrack or it is not available, the step is skipped`);
+      }
+    };
+    if (scene.speakerTrack === false) {
+      await track();
+    }
     if (scene.cameraPreset !== undefined) {
       const presetId = await resolvePreset(scene.cameraPreset, failures);
       if (presetId !== undefined) {
@@ -160,12 +172,8 @@ export function createSceneRunner({ scenes, range, supported, snapshot, i18n, pi
     if (scene.selfview !== undefined) {
       await step('stepSelfview', () => commands.setSelfview(scene.selfview));
     }
-    if (scene.speakerTrack !== undefined) {
-      if (supported.speakerTrack) {
-        await step('stepSpeakerTrack', () => commands.setSpeakerTrack(scene.speakerTrack));
-      } else {
-        log.info(`Scene "${scene.id}": this device has no SpeakerTrack or it is not available, the step is skipped`);
-      }
+    if (scene.speakerTrack === true) {
+      await track();
     }
     if (scene.doNotDisturb !== undefined) {
       await step('stepDnd', () => commands.setDoNotDisturb(scene.doNotDisturb));

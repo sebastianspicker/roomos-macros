@@ -8,6 +8,7 @@ import { texts } from './texts.js';
 import { macroName, STORAGE_MACRO, STORAGE_TEMPLATE, OUTBOX_TTL_MS } from './constants.js';
 import { checkConfig } from './validate.js';
 import { createDelivery } from '../shared/delivery.js';
+import { createStep } from '../shared/listen.js';
 import { createIssues } from './issues.js';
 import { startDiagnostics } from './diagnostics.js';
 import { startPeripherals } from './peripherals.js';
@@ -20,14 +21,7 @@ import { startHeartbeat } from './heartbeat.js';
 const log = createLogger(macroName);
 
 //One part that fails to start must not stop the others
-async function step(what, task, fallback) {
-  try {
-    return await task();
-  } catch (e) {
-    log.error({ 'Error': e, 'Message': `${what} failed to start, the rest keeps working`, 'Associated_Function': 'step()' });
-    return fallback;
-  }
-}
+const step = createStep(log);
 
 async function init() {
   checkConfig(log);

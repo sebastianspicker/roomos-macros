@@ -33,3 +33,15 @@ export function emitAll(listeners, args, log, what, context = 'notify()') {
     }
   }
 }
+
+//step(what, task, fallback) runs one part of the start: a part that fails is logged, resolves fallback and does not stop the others
+export function createStep(log) {
+  return async (what, task, fallback) => {
+    try {
+      return await task();
+    } catch (e) {
+      log.error({ 'Error': e, 'Message': `${what} failed to start, the rest keeps working`, 'Associated_Function': 'step()' });
+      return fallback;
+    }
+  };
+}

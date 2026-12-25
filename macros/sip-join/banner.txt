@@ -1,5 +1,5 @@
 /********************************************************
-SIP_Join 1-1-5
+SIP_Join 1-2-0
 
 Join SIP video conferences from the touch panel of a Cisco RoomOS device: DFNconf, Pexip or any bridge that is reached by a
 SIP address. A tap on the button asks for the provider (when there are several), the meeting number and an optional PIN, dials
@@ -33,6 +33,15 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 Changelog:
+   1-2-0  The file holds no comments any more outside this header and the settings (smaller); The history entry of a
+          call shown under another host is removed, also when it is written late; The log says how to repair a damaged
+          storage macro; A device that does not answer the language read no longer stops the start; the storage is
+          also created when the list of macros failed at the start; a panel is saved again when its hash could not be
+          stored; A call that runs already is not taken for the dialled one; The history entry of a call that runs
+          while the macros restart is removed too; The button is called "Other meeting (SIP)" and has a fixed place
+          among the buttons; clearer texts; A call that was still ringing during a restart is cleared from the history
+          too; Clearing the history never takes an older call; a call that was only guessed after a dial without an
+          answer gets no PIN and is not hung up
    1-1-5  A late failure to show an earlier prompt no longer ends the current join; a call without a number is taken as the dialled
           call only when it is the only new call; the entry with the PIN leaves the call history also when another call ended just after
    1-1-3  A call that could not be set up is logged with its Cause_Type and Cause_Value (no number, PIN or CauseString)

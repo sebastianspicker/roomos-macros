@@ -1,5 +1,5 @@
 /********************************************************
-Room_Reset 1-1-3
+Room_Reset 1-2-0
 
 Puts a Cisco RoomOS room back to its defaults after use: stops a presentation, switches selfview off, unmutes the
 microphones and the main video, sets the volume, activates a camera preset, ends Do Not Disturb, clears web views and
@@ -8,6 +8,14 @@ room for some minutes, or a button with a confirmation. Never resets during a ca
 USB mode or privacy mode is active. English and German texts.
 
 Changelog
+1-2-0  The file holds no comments any more outside this header and the settings (smaller); A reset that was skipped
+       more than 10 minutes ago only runs in an empty room; The log says how to repair a damaged storage macro; A
+       device that does not answer the language read no longer stops the start; the storage is also created when the
+       list of macros failed at the start; a panel is saved again when its hash could not be stored; The end of a call
+       or booking leaves a presentation while somebody is in the room; waking up through halfwake resets nothing; USB
+       mode and privacy are asked again right before a reset; The button says how the reset ended, and its question
+       offers "Cancel" first; a fixed place among the buttons; A stronger trigger right after a call end that kept the
+       slides still stops them
 1-1-3  A slow storage write no longer holds back the next trigger; no debounce after the clock was set back;
        the button's widget listeners and texts are set up only with triggers.button; the panel is saved again when its stored hash cannot be read
 1-1-2  A query for a retained state (USB mode, privacy mode) that comes within a second of the last answer is answered once that second is over

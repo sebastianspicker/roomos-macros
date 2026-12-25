@@ -63,9 +63,13 @@ export function createStorage({ storageMacro, template, localScript, legacyStora
     return withTimeout(xapi.Command.Macros.Macro.Get(args), STORAGE_TIMEOUT_MS, `Macros Macro Get ${name}`);
   }
 
+  //The last listing failed, so it is not known whether the storage exists
+  let listFailed = false;
+
   //Missing only when a listing lacks it and a Get by name fails or lacks it too (a failed listing does not count)
   async function storageMissing(name = storageMacro) {
     const macros = await getStorageMacro(undefined, name).catch(() => undefined);
+    listFailed = !macros;
     if (!macros || hasMacro(macros, name)) {
       return false;
     }
@@ -115,7 +119,36 @@ export function createStorage({ storageMacro, template, localScript, legacyStora
     } catch (e) {
       throw storageError(`${name} could not be read: ${e && e.message}`);
     }
-    return parseStore(content, name);
+    try {
+      return parseStore(content, name);
+    } catch (e) {
+      reportBroken(name, e);
+      throw e;
+    }
+  }
+
+  //Text that is no store fails every read and write for good, so it is said once and loudly. Nothing is repaired here: the text may
+  //be worth saving
+  let brokenReported = false;
+  function reportBroken(name, e) {
+    if (name === storageMacro && !brokenReported) {
+      brokenReported = true;
+      console.error({ 'Error': e, 'Message': `${name} is damaged, so this macro can neither read nor store anything (a PIN stays locked). To repair it, delete ${name} in the Macro Editor and restart the macros; what it stored is lost`, 'Associated_Function': 'memLoadStore()' });
+    }
+  }
+
+  //The list of macros can fail at the start (a busy device). Then a missing storage is created at the first access, once, and the
+  //legacy entry is copied before anything else is written (this runs in the queue already, so the copy must not wait for it)
+  async function loadOwnStore() {
+    if (listFailed) {
+      listFailed = false;
+      await ensureStorage();
+      if (legacyStorageMacro) {
+        await migrateLegacyStorage((task) => task());
+      }
+      listFailed = false;
+    }
+    return memLoadStore();
   }
 
   //The entry of this macro, undefined when there is none
@@ -129,7 +162,7 @@ export function createStorage({ storageMacro, template, localScript, legacyStora
       return Promise.reject(invalid);
     }
     return memEnqueue(async () => {
-      const store = await memLoadStore();
+      const store = await loadOwnStore();
       const local = localEntry(store);
       if (local !== undefined && !isPlainObject(local)) {
         throw storageError(`The entry of "${localScript}" in '${storageMacro}' is not an object`);
@@ -146,7 +179,7 @@ export function createStorage({ storageMacro, template, localScript, legacyStora
     let lastError;
     for (let tries = 0; tries < STORAGE_WRITE_ATTEMPTS; tries++) {
       try {
-        const store = await memLoadStore();
+        const store = await loadOwnStore();
         const local = isPlainObject(localEntry(store)) ? localEntry(store) : {};
         change(local);
         store[localScript] = local;
@@ -193,7 +226,7 @@ export function createStorage({ storageMacro, template, localScript, legacyStora
   }
 
   //Once: without an own entry the legacy entry is copied (an own entry wins, the legacy storage is only read; unreadable: skipped)
-  async function migrateLegacyStorage() {
+  async function migrateLegacyStorage(enqueue = memEnqueue) {
     try {
       const own = await memLoadStore().catch(() => undefined);
       if (!own || localEntry(own) !== undefined) {
@@ -213,7 +246,8 @@ export function createStorage({ storageMacro, template, localScript, legacyStora
         return;
       }
       const expected = JSON.stringify(legacy);
-      await memEnqueue(() => saveEntry('the migrated entry', (local) => {
+      listFailed = false;
+      await enqueue(() => saveEntry('the migrated entry', (local) => {
         //defineProperty, so a key like "__proto__" becomes a plain property and never reaches the prototype
         for (const name of Object.keys(legacy)) {
           Object.defineProperty(local, name, { value: legacy[name], enumerable: true, writable: true, configurable: true });

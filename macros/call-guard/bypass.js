@@ -7,6 +7,7 @@ import { createPinGate } from '../shared/pin.js';
 import { listen, guarded } from '../shared/listen.js';
 import { config } from './config.js';
 import { PANEL_ID, PIN_FEEDBACK_ID, END_FEEDBACK_ID, COMMAND_TIMEOUT_MS, TICK_MS, LABEL_RETRY_MS, PROMPT_SECONDS } from './constants.js';
+import { PANEL_ORDER } from '../shared/panelOrder.js';
 
 //A button of an earlier configuration goes away
 export async function removeStalePanel() {
@@ -36,7 +37,7 @@ export function createBypass({ pin, kit, widgets, storage, i18n, log }) {
   function save() {
     return installPanel({
       id: PANEL_ID,
-      xml: kit.panel({ id: PANEL_ID, name: i18n.t('panelName'), location: config.bypass.location, icon: 'Handset' }),
+      xml: kit.panel({ id: PANEL_ID, name: i18n.t('panelName'), location: config.bypass.location, icon: 'Concierge', order: PANEL_ORDER.CALL_GUARD }),
       storage,
       log
     });
@@ -117,8 +118,8 @@ export function createBypass({ pin, kit, widgets, storage, i18n, log }) {
       Title: i18n.t('panelName'),
       Text: i18n.t('bypassActiveText', { min: minutesLeft() }),
       FeedbackId: END_FEEDBACK_ID,
-      'Option.1': i18n.t('endNow'),
-      'Option.2': i18n.t('close'),
+      'Option.1': i18n.t('close'),
+      'Option.2': i18n.t('endNow'),
       Duration: PROMPT_SECONDS
     }), COMMAND_TIMEOUT_MS, 'Prompt Display'));
   }
@@ -129,6 +130,8 @@ export function createBypass({ pin, kit, widgets, storage, i18n, log }) {
       return;
     }
     if (asking) {
+      //Shows the PIN input again when another prompt took its place; the first request gets the answer
+      gate.request({ fresh: true });
       return;
     }
     asking = true;
@@ -144,7 +147,7 @@ export function createBypass({ pin, kit, widgets, storage, i18n, log }) {
 
   //ASSUMPTION, to verify on a device: Event UserInterface Message Prompt Response has { FeedbackId, OptionId } (the number of the option)
   function onPrompt(event) {
-    if (event && event.FeedbackId === END_FEEDBACK_ID && String(event.OptionId) === '1') {
+    if (event && event.FeedbackId === END_FEEDBACK_ID && String(event.OptionId) === '2') {
       end('ended from the button');
     }
   }

@@ -67,3 +67,28 @@ test('a key path that two objects or properties produce is blocked; preflight wr
   const out = literalDeclarations('const config = { a: 1 };\nconst evil = { b: 2 };', new Set(['config']));
   assert.ok(out.text.includes('const config') && !out.text.includes('evil'));
 });
+
+test('the connectors example of Audio_Tuning does not block an update', async () => {
+  const dist = await readFile(new URL('../../../dist/Audio_Tuning.js', import.meta.url), 'utf8');
+  const example = /e\.g\.\s*\/\/ connectors: (\{[^}]*\})/.exec(dist)?.[1];
+  assert.ok(example, 'the example is in the settings block');
+  const device = dist.replace(/\n {2}connectors: \{[^}]*\}/, `\n  connectors: ${example}`);
+  assert.notEqual(device, dist);
+  assert.equal(mergeConfig('Audio_Tuning', dist, device).blocked, undefined);
+});
+
+test('a dist file that lost its block never replaces the settings of a device', () => {
+  const merged = mergeConfig('M', "import xapi from 'xapi';\nrun(1);\n", macroText('M', { config: DEVICE_CONFIG }));
+  assert.match(merged.blocked, /has no configuration block but the macro on the device has one/);
+  assert.equal(mergeConfig('M', 'run(1);\n', 'run(0);\n').content, 'run(1);\n', 'without settings on either side there is nothing to lose');
+});
+
+test('a name that the block of the device declares and the new version uses itself blocks the macro', () => {
+  const dist = macroText('M', { code: "const log = 1;\nfunction run() {}\nrun(log);" });
+  for (const line of ['const log = { a: 1 };', 'const run = {};', "import xapi from 'other';"]) {
+    const merged = mergeConfig('M', dist, macroText('M', { config: `${DEVICE_CONFIG}\n${line}` }));
+    assert.ok(merged.blocked, line);
+    assert.ok(!merged.blocked.includes(VALUE_MARKER));
+  }
+  assert.equal(mergeConfig('M', dist, macroText('M', { config: `${DEVICE_CONFIG}\nconst own = {};` })).blocked, undefined);
+});

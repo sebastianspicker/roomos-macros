@@ -49,7 +49,7 @@ export async function dualScreenOn() {
 
 export function createDialer({ join, rules, i18n, log, history }) {
   const t = i18n.t;
-  //The call that was dialled as host (the host key may be empty, e.g. for the personal room)
+  //The call that was dialled as host, with a host key
   let hostCallId;
   //The call that this dialler started: the device may show another domain for it (Zoom X by Telekom)
   let dialledCallId;
@@ -62,7 +62,7 @@ export function createDialer({ join, rules, i18n, log, history }) {
       Text: t(host ? 'connectingHost' : 'connectingParticipant', { id: meetingId }),
       FeedbackId: FB.connecting,
       Duration: host ? CONNECT_HOST_SECONDS : CONNECT_PARTICIPANT_SECONDS,
-      'Option.1': t('dismiss')
+      'Option.1': t('close')
     }), COMMAND_TIMEOUT_MS, 'Prompt Display'));
   }
 
@@ -87,16 +87,18 @@ export function createDialer({ join, rules, i18n, log, history }) {
     const historyBefore = config.clearCallHistory ? await history.newest() : undefined;
     const number = zoomDialString({ meetingId, passcode, options: codes, hostKey: host ? hostKey : '', domain: rules.domain });
     log.info({ 'Message': `Dialling a Zoom meeting as ${host ? 'host' : 'participant'}`, 'Advanced_Options': names, 'Associated_Function': 'connect()' });
+    //Without the host key Zoom lets a host in as a participant, so the host buttons would do nothing
+    const asHost = host && hostKey !== '';
     let result;
     //The call connected or failed: the prompt is not shown (any more)
     let settled = false;
     try {
       result = await join.dial({
         number,
-        //The engine calls this before the call watchers, so the Zoom Tools of a call that connects at once know it is the host's
+        //The engine calls this before the call watchers, so the Zoom controls of a call that connects at once know it is the host's
         onConnected: (callId) => {
           dialledCallId = String(callId);
-          if (host) {
+          if (asHost) {
             hostCallId = String(callId);
           }
           settled = true;
@@ -112,7 +114,7 @@ export function createDialer({ join, rules, i18n, log, history }) {
           dialledCallId = undefined;
           //The entry of the history holds the dial string with the passcode and the host key
           if (config.clearCallHistory) {
-            history.clear(historyBefore);
+            history.clear(historyBefore, number);
           }
           //ASSUMPTION, to verify on a device: a call the user ended before it connected reports CauseType 'LocalDisconnect'
           const byUser = reason === 'disconnected' && cause && cause.CauseType === 'LocalDisconnect';
@@ -138,9 +140,9 @@ export function createDialer({ join, rules, i18n, log, history }) {
     if (result.callId !== undefined) {
       dialledCallId = result.callId;
     }
-    if (host && result.callId !== undefined) {
+    if (asHost && result.callId !== undefined) {
       hostCallId = result.callId;
-    } else if (!host) {
+    } else if (!asHost) {
       hostCallId = undefined;
     }
     //A call that ended before the answer of Dial came has told the user already

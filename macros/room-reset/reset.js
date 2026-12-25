@@ -3,26 +3,31 @@
 import xapi from 'xapi';
 import { attempt, withTimeout } from '../shared/xapi.js';
 import { isMissing } from '../shared/common.js';
+import { emitAll } from '../shared/listen.js';
 import { createCapabilities } from '../shared/capabilities.js';
 import { TOPICS } from '../shared/bus.js';
 import { config } from './config.js';
-import { LAST_RESET_KEY, COMMAND_TIMEOUT_MS } from './constants.js';
+import { LAST_RESET_KEY, COMMAND_TIMEOUT_MS, DEFERRED_FRESH_MS } from './constants.js';
 
+const KEEPS_PRESENTATION = ['callEnded', 'bookingEnded'];
 const ACTIVE_CALLS = 'SystemUnit State NumberOfActiveCalls';
 //ASSUMPTION, to verify on a device: Status SystemUnit State NumberOfInProgressCalls counts calls that are dialling or ringing
 const IN_PROGRESS_CALLS = 'SystemUnit State NumberOfInProgressCalls';
 //The answer of a status that the device does not have
 const MISSING_REGEX = /no match|not found/i;
 
-//run: actions.run; blocked: peers.blocked; publish: bus.publish; storage: Room_Reset_Storage
-export function createReset({ run, blocked, publish, storage, log }) {
+//run: actions.run; blocked: peers.blocked; refreshPeers: peers.refresh; publish: bus.publish; storage: Room_Reset_Storage
+export function createReset({ run, blocked, refreshPeers = () => Promise.resolve(), publish, storage, log }) {
   const caps = createCapabilities();
   let running = false;
-  //The latest trigger that was skipped (or stopped) because USB mode or privacy was active; it runs when that is over
+  //The latest trigger that was skipped (or stopped) because USB mode or privacy was active, and when: { trigger, at }. It runs
+  //when that is over
   let deferred;
   //The reset that waits for its timer: { trigger, due, timer }
   let pending;
   let lastDoneAt = -Infinity;
+  //The last reset left the presentation alone (a call or booking ended while somebody was there)
+  let lastKept = false;
   const listeners = [];
   const refusedListeners = [];
 
@@ -78,18 +83,22 @@ export function createReset({ run, blocked, publish, storage, log }) {
     return peer === undefined ? undefined : { ...peer, peer: true };
   }
 
+  //True only when the device says so: no local presentation and nobody in the room
+  async function roomLooksEmpty() {
+    const read = (path) => attempt('roomLooksEmpty()', `Reading Status ${path}`, () => withTimeout(xapi.status.get(path), COMMAND_TIMEOUT_MS, `Status ${path}`));
+    if (await read('RoomAnalytics PeoplePresence') !== 'No') {
+      return false;
+    }
+    const shared = await read('Conference Presentation LocalInstance');
+    return Array.isArray(shared) && shared.length === 0;
+  }
+
   //Only the button tells the user why nothing happened
   function refused(trigger, code) {
     if (trigger !== 'button') {
       return;
     }
-    for (const listener of refusedListeners) {
-      try {
-        listener(code);
-      } catch (e) {
-        log.error({ 'Error': e, 'Message': 'A refusal listener failed', 'Associated_Function': 'refused()' });
-      }
-    }
+    emitAll(refusedListeners, [code], log, 'A refusal listener failed', 'refused()');
   }
 
   async function remember(trigger) {
@@ -115,18 +124,21 @@ export function createReset({ run, blocked, publish, storage, log }) {
     }
     running = true;
     try {
-      //Read now, not remembered from an event: a call may have started while the trigger waited
+      //Read now, not remembered from an event: a call may have started while the trigger waited. USB mode and privacy are asked too:
+      //a message that said they are over may not have come from them
+      await refreshPeers();
       const why = await verdict();
       if (why !== undefined) {
         log.info(`Room reset (${trigger}) skipped: ${why.text}`);
         if (why.peer && trigger !== 'button') {
-          deferred = trigger;
+          deferred = { trigger, at: Date.now() };
         }
         refused(trigger, why.code);
         return;
       }
       let stopped;
       const result = await run({
+        trigger,
         proceed: async () => {
           stopped = await verdict();
           return stopped === undefined;
@@ -136,23 +148,18 @@ export function createReset({ run, blocked, publish, storage, log }) {
         const steps = result.done.length + result.skipped.length + result.failed.length;
         log.info(`Room reset (${trigger}) stopped after ${steps} steps: ${stopped.text}`);
         if (stopped.peer && trigger !== 'button') {
-          deferred = trigger;
+          deferred = { trigger, at: Date.now() };
         }
         refused(trigger, 'stopped');
         return;
       }
       log.info(summary(trigger, result));
       lastDoneAt = Date.now();
+      lastKept = result.kept;
       deferred = undefined;
       //Not awaited: a slow write must not hold the next trigger
       remember(trigger);
-      for (const listener of listeners) {
-        try {
-          listener(trigger);
-        } catch (e) {
-          log.error({ 'Error': e, 'Message': 'A reset listener failed', 'Associated_Function': 'execute()' });
-        }
-      }
+      emitAll(listeners, [trigger, result], log, 'A reset listener failed', 'execute()');
       await publish(TOPICS.ROOM_RESET, { trigger, actions: result.done });
     } catch (e) {
       log.error({ 'Error': e, 'Message': `The reset (${trigger}) failed`, 'Associated_Function': 'execute()' });
@@ -189,7 +196,9 @@ export function createReset({ run, blocked, publish, storage, log }) {
     const now = Date.now();
     //since < 0: the clock stepped back
     const since = now - lastDoneAt;
-    if (since >= 0 && since < config.debounceSeconds * 1000) {
+    //A trigger that says more than the end of a call still has something to do
+    const more = lastKept && !KEEPS_PRESENTATION.includes(trigger);
+    if (since >= 0 && since < config.debounceSeconds * 1000 && !more) {
       log.debug(`Trigger "${trigger}" dropped: the room was reset a moment ago`);
       return false;
     }
@@ -200,20 +209,35 @@ export function createReset({ run, blocked, publish, storage, log }) {
       pending.due = now + delayMs;
       arm();
     }
+    //The end of a call or booking keeps a presentation while somebody is there; a trigger that says more takes its place
+    if (KEEPS_PRESENTATION.includes(pending.trigger)) {
+      pending.trigger = trigger;
+    }
     return true;
   }
 
-  //fn(trigger) runs after every reset that was done
+  //fn(trigger, { done, skipped, failed }) runs after every reset that was done
   const onReset = (fn) => { listeners.push(fn); };
 
   //fn(code) runs when a reset of the button did not happen: 'call', 'usb', 'privacy', 'unknown', 'running' or 'stopped'
   const onRefused = (fn) => { refusedListeners.push(fn); };
 
   //USB mode or privacy ended: the trigger that was skipped for them runs now, after the debounce (USB mode may still be restoring)
-  function resume() {
-    if (deferred !== undefined) {
-      request(deferred, { delayMs: config.debounceSeconds * 1000 });
+  //A trigger from long ago says nothing about the room now: it only runs when nobody is there and nothing is presented
+  async function resume() {
+    const job = deferred;
+    if (job === undefined) {
+      return;
     }
+    const age = Date.now() - job.at;
+    if ((age < 0 || age > DEFERRED_FRESH_MS) && !await roomLooksEmpty()) {
+      if (deferred === job) {
+        deferred = undefined;
+        log.info(`The reset (${job.trigger}) that was skipped ${Math.round(Math.abs(age) / 60000)} minutes ago is dropped: the room may be in use`);
+      }
+      return;
+    }
+    request(job.trigger, { delayMs: config.debounceSeconds * 1000 });
   }
 
   return { request, onReset, onRefused, resume };

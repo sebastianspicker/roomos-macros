@@ -24,7 +24,7 @@ test('every widget is synced on start from the live state (English)', async () =
   assert.equal(mock.widgets.get(W.speakerTrack), 'on');
   assert.equal(mock.widgets.has(W.scenes), false, 'no scene matches');
   const xml = xmlOf(mock);
-  assert.match(xml, /<Name>Room Control<\/Name>/);
+  assert.match(xml, /<Name>Room settings<\/Name>/);
   assert.match(xml, /<Icon>Sliders<\/Icon>/);
   assert.match(xml, /<Location>HomeScreen<\/Location>/);
   assert.match(xml, /<PageId>prjRC_page_controls<\/PageId>/);
@@ -61,7 +61,7 @@ test('every widget is synced on start from the live state (German)', async () =>
   assert.equal(mock.widgets.get(W.speakerTrack), 'off');
   assert.equal(mock.widgets.get(W.scenes), 'lecture', 'volume 60, selfview off, Do Not Disturb on: the first scene is active');
   const xml = xmlOf(mock);
-  assert.match(xml, /<Name>Raumsteuerung<\/Name>/);
+  assert.match(xml, /<Name>Raumeinstellungen<\/Name>/);
   assert.match(xml, /<Name>Steuerung<\/Name>/);
   assert.match(xml, /<Name>Szenen<\/Name>/);
   assert.match(xml, /<Name>Vorlesung<\/Name>/);
@@ -112,7 +112,7 @@ test('a language change rebuilds the panel and writes the widgets again', async 
   run.mock.setConfig('UserInterface Language', 'German');
   await advance(run, 1000);
   assert.equal(run.mock.commandsOf('userinterface extensions panel save').length, saves + 1);
-  assert.match(xmlOf(run.mock), /<Name>Raumsteuerung<\/Name>/);
+  assert.match(xmlOf(run.mock), /<Name>Raumeinstellungen<\/Name>/);
   assert.equal(setValues(run.mock, W.volume).length, before + 1);
   assert.equal(run.mock.widgets.get(W.volume), '77');
   assertContract(run.mock, { prefix: PREFIX });

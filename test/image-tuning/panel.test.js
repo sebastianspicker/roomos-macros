@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   boot, restart, bootWithPrelude, cleanupAll, toggle, click, spin, open, writes, shown, saves, xmlOf, hasWidget, rowNames, warnings, errors,
-  pageClosed, advance, setValues, panelClicked, pageOpened, W, P, PANEL, PAGE_IMAGE, PREFIX, userApply
+  pageClosed, advance, setValues, panelClicked, pageOpened, W, P, PANEL, PAGE_IMAGE, PAGE_LOOKS, PREFIX, userApply
 } from './helpers.js';
 import { assertContract } from '../support/contract.js';
 
@@ -21,15 +21,15 @@ test('the panel is saved only when its XML changes', async () => {
 
 test('German texts, and a language change while a page is open saves the panel after it is closed', async () => {
   const run = await boot({ config: { 'UserInterface Language': 'German' } });
-  assert.deepEqual(rowNames(run.mock), ['Helligkeit', 'Weißabgleich', 'Gamma', 'Gegenlichtausgleich', 'Stil 1', 'Stil 2', 'Stil 3', 'Ursprüngliche Werte']);
+  assert.deepEqual(rowNames(run.mock), ['Helligkeit', 'Weißabgleich', 'Gamma', 'Gegenlichtausgleich', 'Speicher 1', 'Speicher 2', 'Speicher 3', 'Ursprüngliche Werte']);
   assert.match(xmlOf(run.mock), /<Name>Bild<\/Name>/);
-  assert.match(xmlOf(run.mock), /<Name>Bildstile<\/Name>/);
+  assert.match(xmlOf(run.mock), /<Name>Eigene Werte<\/Name>/);
   await open(run, PAGE_IMAGE);
   await run.mock.config.set('UserInterface Language', 'English');
   await advance(run, 100);
   assert.equal(saves(run.mock, PANEL).length, 1, 'not while the page is open');
   pageClosed(run.mock, PAGE_IMAGE);
-  await advance(run, 100);
+  await advance(run, 1100);
   assert.equal(saves(run.mock, PANEL).length, 2);
   assert.match(xmlOf(run.mock), /<Name>Brightness<\/Name>/);
   assert.equal(shown(run.mock, W.brightness), '1', 'the values are sent again after the save');
@@ -58,7 +58,7 @@ test('configuration: wrong values fall back to the defaults with a warning', asy
     "language \"fr\" is not valid, 'auto' is used",
     'texts must be an object, the default texts are used'
   ]);
-  assert.deepEqual(rowNames(mock), ['Gamma', 'Backlight compensation', 'Look 1', 'Look 2', 'Look 3', 'Original values']);
+  assert.deepEqual(rowNames(mock), ['Gamma', 'Backlight compensation', 'Memory 1', 'Memory 2', 'Memory 3', 'Original values']);
   assert.match(xmlOf(mock), /<Location>ControlPanel<\/Location>/);
   assert.deepEqual(errors(mock), []);
 });
@@ -116,4 +116,17 @@ test('a click on the panel button followed by PageOpened reads once; two opens 1
   pageOpened(run.mock, PAGE_IMAGE);
   await advance(run, 100);
   assert.equal(reads(), 2);
+});
+
+test('switching pages (the next page opens before the old one closes) never saves the panel in between', async () => {
+  const run = await boot();
+  await open(run, PAGE_IMAGE);
+  await run.mock.config.set('UserInterface Language', 'German');
+  pageOpened(run.mock, PAGE_LOOKS);
+  pageClosed(run.mock, PAGE_IMAGE);
+  await advance(run, 5000);
+  assert.equal(saves(run.mock, PANEL).length, 1, 'a page is still open');
+  pageClosed(run.mock, PAGE_LOOKS);
+  await advance(run, 1100);
+  assert.equal(saves(run.mock, PANEL).length, 2);
 });

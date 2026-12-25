@@ -113,9 +113,8 @@ test('with an outbox only a reference to the target and the body are queued, htt
   ], { outbox });
   assert.deepEqual(await notifier.send(MESSAGE), { sent: 2, failed: 0 });
   assert.deepEqual(http.requests, []);
-  assert.deepEqual(queued.map(r => r.notifyTarget), [0, 1]);
   for (const item of queued) {
-    assert.deepEqual(Object.keys(item).sort(), ['body', 'check', 'notifyTarget']);
+    assert.deepEqual(Object.keys(item).sort(), ['body', 'check']);
   }
   assert.doesNotMatch(JSON.stringify(queued), /SECRET/);
 });
@@ -341,4 +340,32 @@ test('targets with the same host but different ids get different fingerprints', 
   const { notifier } = await notifierOf(targets, { outbox });
   await notifier.send(MESSAGE);
   assert.notEqual(queued[0].check, queued[1].check);
+});
+
+test('a target with an id that moved in the list still gets its waiting message', async () => {
+  let resolve;
+  const queued = [];
+  const outbox = { enqueue: async (request) => { queued.push(request); return true; }, setResolve: (fn) => { resolve = fn; } };
+  const a = { type: 'webhook', id: 'a', url: 'https://hooks.example.test/a' };
+  const b = { type: 'webhook', id: 'b', url: 'https://hooks.example.test/b' };
+  const { notifier } = await notifierOf([a], { outbox });
+  await notifier.send(MESSAGE);
+  createNotifier({ http: {}, outbox, targets: [b, a] });
+  assert.equal(resolve(queued[0])?.url, a.url);
+  createNotifier({ http: {}, outbox, targets: [b] });
+  assert.equal(resolve(queued[0]), null, 'a target that is gone gets nothing');
+});
+
+test('two targets with a copied id on one host each get their own message', async () => {
+  let resolve;
+  const queued = [];
+  const outbox = { enqueue: async (request) => { queued.push(request); return true; }, setResolve: (fn) => { resolve = fn; } };
+  for (const ids of [[1, 1], [1, undefined]]) {
+    queued.length = 0;
+    const targets = ids.map((id, i) => ({ type: 'webhook', ...(id === undefined ? {} : { id }), url: `https://hooks.example.test/${i}` }));
+    const { notifier } = await notifierOf(targets, { outbox });
+    await notifier.send(MESSAGE);
+    assert.deepEqual(queued.map((item) => resolve(item)?.url), targets.map((target) => target.url));
+  }
+  assert.equal(resolve({ body: 'x' }), null, 'an item without a fingerprint belongs to no target');
 });

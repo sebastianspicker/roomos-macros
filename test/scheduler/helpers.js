@@ -1,9 +1,9 @@
 // Helpers of the Scheduler tests: boots dist/Scheduler.js, optionally with another macro configuration
 import { createBooter, cleanupAll } from '../support/macro-harness.js';
-import { envelope, fromPeer, answering, published } from '../support/bus.js';
+import { envelope, fromPeer, forged, answering, published } from '../support/bus.js';
 import { logsOf, logText, messageOf, warnings, errors, infoLines } from '../support/logs.js';
 
-export { cleanupAll, envelope, fromPeer, answering, published, logsOf, logText, messageOf, warnings, errors, infoLines };
+export { cleanupAll, envelope, fromPeer, forged, answering, published, logsOf, logText, messageOf, warnings, errors, infoLines };
 
 export const NAME = 'Scheduler';
 export const PREFIX = 'prjSCH_';
@@ -25,7 +25,7 @@ export const REBOOT_ON = { reboot: { enabled: true } };
 export const UP = { [UPTIME]: '90000' };
 
 // overrides: values of the macro configuration (deep-merged; lists replace); other options go to bootMacro
-export const { boot, restart } = createBooter({ name: NAME });
+export const { boot, restart } = createBooter({ name: NAME, defaults: { extraCommands: answering() }, restartDefaults: { extraCommands: answering() } });
 
 export const advance = (run, ms = 0) => run.clock.advance(ms);
 

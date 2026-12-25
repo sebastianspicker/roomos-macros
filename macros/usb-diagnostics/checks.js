@@ -13,8 +13,8 @@ export function check({ config, status, signal, macros, storage }) {
   const value = (results, path) => (failed(results[path]) ? undefined : results[path].value);
 
   add(value(status, 'SystemUnit ProductPlatform') === 'Room 55', `ProductPlatform is "${text(status['SystemUnit ProductPlatform'])}" (planned: Room 55)`);
-  add(value(config, 'Video Monitors') !== undefined && value(config, 'Video Monitors') !== 'Auto',
-    `Video Monitors is "${text(config['Video Monitors'])}" (USB mode needs Single, not Auto)`);
+  add(value(config, 'Video Monitors') === 'Single',
+    `Video Monitors is "${text(config['Video Monitors'])}" (the planned room needs Single; USB mode sets Dual only while it is on)`);
   add(value(config, 'UserInterface Features HideAll') === 'False', `HideAll is "${text(config['UserInterface Features HideAll'])}" (False outside USB mode)`);
   add(!failed(config['Audio Output HDMI 2 Mode']),
     'Audio Output HDMI 2 Mode exists (USB mode turns it off; otherwise set the Inogeni audio to the analog input only)');

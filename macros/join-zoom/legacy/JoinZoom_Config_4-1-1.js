@@ -24,7 +24,7 @@ const config = {
     version: '4-1-1', // Macro Version Number
     sipPattern: 'zoomcrc.com', // The Zoom CRC SIP address used in your Org
     additionalFlavorText: '', //Flavor text that shows up under the Enter Meeting ID prompt. Max Char = 70
-    securityMode: 'Off', //<"On", "Off"> //Deletes last call from recents if it includes "zoomcrc.com". Does not search and clear pre-existing entries.
+    securityMode: 'Off', //<"On", "Off"> //Deletes every Zoom call from the recents when a call ends, older ones too, because an entry can hold the passcode
     dualScreen: 'Auto', //<“On”, “Off”, “Auto”> //Configure if system is Dual Screen to leverage both screens for Video, Auto will attempt to determine based on HDMI output connectivity
     regex: { // Only change Regex to Match our Orgs Zoom Account rules around Meeting IDs Host Keys and Passcodes
         zoom_SIP: {
@@ -312,7 +312,7 @@ async function handleDualScreen() {
                 break;
             case 'Off':
             case 'off':
-                config.advancedZoomOptions[findDual].mode = true
+                config.advancedZoomOptions[findDual].mode = false
                 break;
             case 'Auto':
             case 'auto':

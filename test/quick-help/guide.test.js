@@ -14,8 +14,8 @@ const withGuide = (extra = {}) => ({ builtInTopics: false, topics: [topic('doc',
 
 test('the guide button appears with web view support and a valid https URL; a tap sends WebView Display with that URL', async () => {
   const run = await boot({ overrides: withGuide(), ...WEB });
-  assert.match(xmlOf(run.mock), /<WidgetId>prjQH_guide_doc<\/WidgetId><Name>Open guide<\/Name>/);
-  assert.match(xmlOf(run.mock), /<WidgetId>prjQH_close_doc<\/WidgetId><Name>Close guide<\/Name>/);
+  assert.match(xmlOf(run.mock), /<WidgetId>prjQH_guide_doc<\/WidgetId><Name>Open web page<\/Name>/);
+  assert.match(xmlOf(run.mock), /<WidgetId>prjQH_close_doc<\/WidgetId><Name>Close web page<\/Name>/);
   await click(run, 'prjQH_guide_doc');
   assert.deepEqual(webDisplays(run.mock).map((e) => e.args), [{ Url: URL }]);
   assert.equal(logsOf(run.mock, 'warn').length, 0);
@@ -115,6 +115,6 @@ test('a failing WebView Display is a warning, nothing more', async () => {
 
 test('the German buttons', async () => {
   const run = await boot({ overrides: withGuide(), config: { ...WEB.config, 'UserInterface Language': 'German' }, docs: WEB.docs });
-  assert.match(xmlOf(run.mock), /<Name>Anleitung öffnen<\/Name>/);
-  assert.match(xmlOf(run.mock), /<Name>Anleitung schließen<\/Name>/);
+  assert.match(xmlOf(run.mock), /<Name>Webseite öffnen<\/Name>/);
+  assert.match(xmlOf(run.mock), /<Name>Webseite schließen<\/Name>/);
 });

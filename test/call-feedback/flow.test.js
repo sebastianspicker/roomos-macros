@@ -381,3 +381,36 @@ test('USB mode that is reported on the bus blocks the question', async () => {
   await call(run, 6);
   assert.equal(prompts(run.mock).length, 0);
 });
+
+test('a new call takes the open question down; a rating that was given already is still sent', async () => {
+  const run = await boot();
+  await call(run, 6);
+  assert.equal(prompts(run.mock).length, 1);
+  await connect(run, '2');
+  assert.deepEqual(run.mock.commandsOf('userinterface message prompt clear').map((r) => r.args), [{ FeedbackId: RATING }]);
+  answer(run.mock, 5);
+  await advance(run, 1000);
+  assert.equal(delivered(run.mock).length, 0, 'the question is closed');
+  await hangUp(run, '2');
+  cleanupAll();
+
+  const second = await boot();
+  await call(second, 6);
+  answer(second.mock, 1);
+  await advance(second, 500);
+  await connect(second, '2');
+  await advance(second, 1000);
+  assert.deepEqual(delivered(second.mock).map((body) => [body.fields.rating, body.fields.problem]), [[1, undefined]]);
+});
+
+test('a call that begins while the device is still showing the question takes it down', async () => {
+  const run = await boot();
+  const hold = run.mock.hold('userinterface message prompt display');
+  await call(run, 6);
+  assert.equal(hold.arrivals, 1);
+  await connect(run, '2');
+  assert.equal(run.mock.commandsOf('userinterface message prompt clear').length, 0);
+  hold.release();
+  await advance(run, 100);
+  assert.deepEqual(run.mock.commandsOf('userinterface message prompt clear').map((c) => c.args.FeedbackId), [RATING]);
+});

@@ -40,6 +40,8 @@ export function createIssues({ storage, delivery, i18n, log }) {
   //Alerts on their way (issue or held item -> alert): stored as alerted, or dropped from held, only once sent
   const firing = new Map();
   let released = false;
+  //The startup grace ends by its timer, not by the clock: the clock may be corrected meanwhile
+  let graceOver = config.startupGraceSeconds <= 0;
   let timer;
   //Alerts are sent one after another
   let sending = Promise.resolve();
@@ -55,7 +57,19 @@ export function createIssues({ storage, delivery, i18n, log }) {
   let kept;
 
   const cooldownMs = () => config.cooldownMinutes * 60000;
-  const inStartup = () => Date.now() < startupEnd;
+  const inStartup = () => !graceOver;
+
+  //A time in the future (the clock was set back) counts as now, else an alert would wait until the clock is there again
+  function clampTimes(now) {
+    for (const [key, time] of lastAlert) {
+      if (time > now) {
+        lastAlert.set(key, now);
+      }
+    }
+    for (const issue of issues.values()) {
+      issue.since = Math.min(issue.since, now);
+    }
+  }
 
   //*****[Storage]************************/
   //Only the alerts of the last cooldown matter, and at most MAX_LAST_ALERTS of them
@@ -247,20 +261,21 @@ export function createIssues({ storage, delivery, i18n, log }) {
     }
   }
 
-  //The time an issue is due: its grace is over, the startup grace is over and the cooldown of its key is over
-  function dueAt(key, issue, now) {
+  //After clampTimes(). The time an issue is due: its grace is over, the startup grace is over and the cooldown of its key is over
+  function dueAt(key, issue) {
     const last = lastAlert.get(key);
-    return Math.max(Math.min(issue.since, now) + issue.graceMs, startupEnd, last === undefined ? 0 : Math.min(last, now) + cooldownMs());
+    return Math.max(issue.since + issue.graceMs, inStartup() ? Infinity : 0, last === undefined ? 0 : last + cooldownMs());
   }
 
   function schedule() {
     clearTimeout(timer);
     timer = undefined;
     const now = Date.now();
+    clampTimes(now);
     let next = Infinity;
     for (const [key, issue] of issues) {
       if (!issue.alerted && !firing.has(issue)) {
-        next = Math.min(next, dueAt(key, issue, now));
+        next = Math.min(next, dueAt(key, issue));
       }
     }
     if (next < Infinity) {
@@ -271,7 +286,8 @@ export function createIssues({ storage, delivery, i18n, log }) {
   function evaluate() {
     timer = undefined;
     const now = Date.now();
-    const due = [...issues].filter(([key, issue]) => !issue.alerted && !firing.has(issue) && dueAt(key, issue, now) <= now);
+    clampTimes(now);
+    const due = [...issues].filter(([key, issue]) => !issue.alerted && !firing.has(issue) && dueAt(key, issue) <= now);
     for (const [key, issue] of due) {
       fire({ ...issue, key }, issue);
     }
@@ -308,7 +324,12 @@ export function createIssues({ storage, delivery, i18n, log }) {
       if (existing) {
         Object.assign(existing, spec);
       } else if (makeRoom(spec, present)) {
-        issues.set(key, { ...spec, kind, since: Date.now(), alerted: false });
+        //It came back before its end was reported: nobody heard that it was over, so the end is not reported and the issue is known
+        const back = held.findIndex((entry) => entry.key === key && entry.resolved && !firing.has(entry));
+        if (back >= 0) {
+          held.splice(back, 1);
+        }
+        issues.set(key, { ...spec, kind, since: Date.now(), alerted: back >= 0 });
         changed = true;
         log.info(`Issue "${key}" opened${inStartup() ? ' (startup grace: it is alerted afterwards if it is still open)' : ''}`);
       }
@@ -332,8 +353,9 @@ export function createIssues({ storage, delivery, i18n, log }) {
   //An alert without a state, e.g. a restart. The same key is not sent again within the cooldown
   function event({ key, kind, code, vars, severity }) {
     const now = Date.now();
+    clampTimes(now);
     const last = lastAlert.get(key);
-    if (last !== undefined && now - Math.min(last, now) < cooldownMs()) {
+    if (last !== undefined && now - last < cooldownMs()) {
       log.info(`Alert "${key}" is not sent again: the last one is less than ${config.cooldownMinutes} minutes old`);
       return;
     }
@@ -364,13 +386,17 @@ export function createIssues({ storage, delivery, i18n, log }) {
 
   //Starts the timers; the checks have reported their first state by now
   function begin() {
-    if (!inStartup()) {
+    const over = () => {
+      graceOver = true;
       releaseHeld();
+      schedule();
+    };
+    //What is left of the grace; the clock may have been set back since the start
+    const left = Math.min(startupEnd - Date.now(), config.startupGraceSeconds * 1000);
+    if (left <= 0) {
+      over();
     } else {
-      setTimeout(() => {
-        releaseHeld();
-        schedule();
-      }, startupEnd - Date.now());
+      setTimeout(over, left);
     }
     schedule();
   }

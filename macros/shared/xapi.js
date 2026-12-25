@@ -18,6 +18,9 @@ export function hasOwn(obj, key) {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
+//How long the device may take to answer a read of a configuration
+const GET_TIMEOUT_MS = 15000;
+
 //The deadline is a chain of short timers rather than one long one, so it also holds when timers fire early
 const TIMEOUT_TICK_MS = 500;
 
@@ -74,8 +77,9 @@ export async function attempt(context, description, task) {
   }
 }
 
+//A read that never answers must not stop the macro that waits for it
 export function getConfig(path, context) {
-  return attempt(context, `Reading "${path}"`, () => configNode(path).get());
+  return attempt(context, `Reading "${path}"`, () => withTimeout(configNode(path).get(), GET_TIMEOUT_MS, `Configuration ${path}`));
 }
 
 //Resolves the paths that could not be set; skipped undefined values are not failures

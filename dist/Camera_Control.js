@@ -1,11 +1,18 @@
 /********************************************************
-Camera_Control 1-0-3
+Camera_Control 1-1-0
 
 A camera panel for the touch panel: camera presets, pan/tilt (D-pad) and zoom with a speed slider, a camera
 selector for devices with two cameras, an optional composite of both cameras, and pausing of automatic tracking
 (SpeakerTrack) while the camera is moved by hand. English and German texts.
 
 Changelog
+1-1-0  The file holds no comments any more outside this header and the settings (smaller); The log says how to repair
+       a damaged storage macro; A device that does not answer the language read no longer stops the start; the storage
+       is also created when the list of macros failed at the start; a panel is saved again when its hash could not be
+       stored; A changed preset list is noticed at once (documented name of the event); A restart while a button is
+       held stops the camera; tracking stays off while a button is held and when Room_Control switched it off; Views
+       instead of presets, "Manual" and "Follow speaker" as names; clearer texts; a fixed place among the buttons; The
+       stop at the start is tried again and comes also when the cameras can be read only later
 1-0-3  A move while SpeakerTrack is being switched on again pauses it again
 1-0-2  A failed SpeakerTrack resume is tried again (3 times, 30 s apart); a failed first panel save is tried again after a minute;
        the panel is saved again when its stored hash cannot be read
@@ -45,7 +52,6 @@ Script Dependencies:
 ********************************************************/
 import xapi from 'xapi';
 
-//Configuration that is edited on the device
 //[Camera_Control Configuration Start]************************/
 const config = {
   // Where the panel button is shown: 'HomeScreen', 'HomeScreenAndCallControls' (also during calls), 'CallControls' or 'ControlPanel'
@@ -90,16 +96,10 @@ const config = {
 };
 //[Camera_Control Configuration End]************************/
 
-//DO NOT EDIT below this LINE. You do so at your own risk :)
 
-//Tree-shaking would inline unchanged values of the object above, so a value edited on the device would have no effect.
-//Rollup must see config passed to a call that may change it. The object stays extensible (not sealed), so the macro can add
-//a default for a key that an older block lacks
 Object.assign(config, {});
 
-//Generic helpers around the xAPI, shared by the bundled macros: sleep, key paths, safe config access and the transition queue
 
-//*****[Helpers]************************/
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -116,7 +116,8 @@ function hasOwn(obj, key) {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-//The deadline is a chain of short timers rather than one long one, so it also holds when timers fire early
+const GET_TIMEOUT_MS = 15000;
+
 const TIMEOUT_TICK_MS = 500;
 
 function withTimeout(promise, ms, label) {
@@ -143,12 +144,10 @@ function withTimeout(promise, ms, label) {
   });
 }
 
-//'Video Output Connector 2 MonitorRole' -> xapi.Config.Video.Output.Connector[2].MonitorRole
 function configNode(path) {
   return path.split(' ').reduce((node, part) => node[part], xapi.Config);
 }
 
-//Runs one xAPI call; a failure is logged and resolves undefined so the calling sequence carries on
 async function attempt(context, description, task) {
   try {
     return await task();
@@ -159,27 +158,23 @@ async function attempt(context, description, task) {
 }
 
 function getConfig(path, context) {
-  return attempt(context, `Reading "${path}"`, () => configNode(path).get());
+  return attempt(context, `Reading "${path}"`, () => withTimeout(configNode(path).get(), GET_TIMEOUT_MS, `Configuration ${path}`));
 }
 
-//A macro's data in its own storage macro ("var memory = {...}", one entry per macro), and a one-time legacy migration
 
 const STORAGE_MAX_LENGTH = 512 * 1024;
 const STORAGE_TIMEOUT_MS = 15000;
 const STORAGE_WRITE_ATTEMPTS = 3;
 const PARSE_ATTEMPTS = 50;
 const KEY_REGEX = /^[A-Za-z0-9_.$-]{1,128}$/;
-//Object property names that would reach the prototype of the storage object; never used as a macro name
 const RESERVED_NAMES = ['__proto__', 'constructor', 'prototype'];
 
-//code 'NOT_FOUND': the key is not stored; 'STORAGE_ERROR': the storage macro could not be read, parsed or written
 function storageError(message, code = 'STORAGE_ERROR') {
   const error = new Error(message);
   error.code = code;
   return error;
 }
 
-//"var memory = {...}" with or without ";" (Join Zoom writes it); the object ends at one of the last '}' (skips a trailing comment)
 function parseStore(content, name) {
   if (content.length > STORAGE_MAX_LENGTH) {
     throw storageError(`${name} is larger than ${STORAGE_MAX_LENGTH} characters`);
@@ -194,19 +189,16 @@ function parseStore(content, name) {
       }
       break;
     } catch {
-      //Not valid JSON up to this '}', the previous one is tried
     }
     end = content.lastIndexOf('}', end - 1);
   }
   throw storageError(`${name} parse error: no JSON object found`);
 }
 
-//The macro in the answer of a Macros Macro Get; RoomOS may resolve with an empty list for a missing macro
 function hasMacro(answer, name) {
   return Boolean(answer) && [].concat(answer.Macro || []).some(macro => macro && macro.Name === name);
 }
 
-//A key of read and write: a short string of safe characters that is not a reserved name; null when it is fine
 function keyProblem(key) {
   if (typeof key !== 'string' || !KEY_REGEX.test(key) || RESERVED_NAMES.includes(key)) {
     return storageError(`Invalid storage key ${JSON.stringify(String(key)).slice(0, 140)}`, 'STORAGE_ERROR');
@@ -214,8 +206,6 @@ function keyProblem(key) {
   return null;
 }
 
-//storageMacro is created from template when missing; localScript: the key of this macro's entry; legacyStorageMacro: only
-//read, for the migration; logValues: false logs only the key and the length of a written value
 function createStorage({ storageMacro, template, localScript, legacyStorageMacro, logValues = true }) {
   if (RESERVED_NAMES.includes(localScript)) {
     throw new Error(`"${localScript}" cannot be used as a storage key`);
@@ -225,17 +215,17 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     return withTimeout(xapi.Command.Macros.Macro.Get(args), STORAGE_TIMEOUT_MS, `Macros Macro Get ${name}`);
   }
 
-  //Missing only when a listing lacks it and a Get by name fails or lacks it too (a failed listing does not count)
+  let listFailed = false;
+
   async function storageMissing(name = storageMacro) {
     const macros = await getStorageMacro(undefined, name).catch(() => undefined);
+    listFailed = !macros;
     if (!macros || hasMacro(macros, name)) {
       return false;
     }
     return getStorageMacro({ Name: name }, name).then(answer => !hasMacro(answer, name), () => true);
   }
 
-  //Creates the storage macro only when it is missing twice, so existing data is never overwritten; it is read with Macros
-  //Macro Get, so no runtime restart is needed. Then the legacy entry is copied once
   async function memoryInit() {
     await ensureStorage();
     if (legacyStorageMacro) {
@@ -256,7 +246,6 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     await sleep(500);
   }
 
-  //A write replaces the whole storage macro: one read or write at a time, so overlapping writes keep each other's keys
   let memQueue = Promise.resolve();
 
   function memEnqueue(task) {
@@ -277,10 +266,34 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     } catch (e) {
       throw storageError(`${name} could not be read: ${e && e.message}`);
     }
-    return parseStore(content, name);
+    try {
+      return parseStore(content, name);
+    } catch (e) {
+      reportBroken(name, e);
+      throw e;
+    }
   }
 
-  //The entry of this macro, undefined when there is none
+  let brokenReported = false;
+  function reportBroken(name, e) {
+    if (name === storageMacro && !brokenReported) {
+      brokenReported = true;
+      console.error({ 'Error': e, 'Message': `${name} is damaged, so this macro can neither read nor store anything (a PIN stays locked). To repair it, delete ${name} in the Macro Editor and restart the macros; what it stored is lost`, 'Associated_Function': 'memLoadStore()' });
+    }
+  }
+
+  async function loadOwnStore() {
+    if (listFailed) {
+      listFailed = false;
+      await ensureStorage();
+      if (legacyStorageMacro) {
+        await migrateLegacyStorage((task) => task());
+      }
+      listFailed = false;
+    }
+    return memLoadStore();
+  }
+
   function localEntry(store) {
     return hasOwn(store, localScript) ? store[localScript] : undefined;
   }
@@ -291,7 +304,7 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
       return Promise.reject(invalid);
     }
     return memEnqueue(async () => {
-      const store = await memLoadStore();
+      const store = await loadOwnStore();
       const local = localEntry(store);
       if (local !== undefined && !isPlainObject(local)) {
         throw storageError(`The entry of "${localScript}" in '${storageMacro}' is not an object`);
@@ -303,17 +316,15 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     });
   }
 
-  //Read, change(local), save, verify(written) the read-back entry; retried, as a parallel save of another macro can drop it
   async function saveEntry(description, change, verify) {
     let lastError;
     for (let tries = 0; tries < STORAGE_WRITE_ATTEMPTS; tries++) {
       try {
-        const store = await memLoadStore();
+        const store = await loadOwnStore();
         const local = isPlainObject(localEntry(store)) ? localEntry(store) : {};
         change(local);
         store[localScript] = local;
         const content = `var memory = ${JSON.stringify(store, null, 4)}`;
-        //Longer content could be saved but never read again, so nothing is saved and trying again does not help
         if (content.length > STORAGE_MAX_LENGTH) {
           throw Object.assign(storageError(`Writing ${description} to '${storageMacro}' failed: the content (${content.length} characters) exceeds ${STORAGE_MAX_LENGTH}`, 'STORAGE_ERROR'), { final: true });
         }
@@ -338,7 +349,6 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     if (invalid) {
       return Promise.reject(invalid);
     }
-    //The value is copied now: a change by the caller while the write waits or runs must not fail the verification
     const expected = JSON.stringify(value);
     if (expected === undefined) {
       return Promise.reject(storageError(`The value of "${key}" cannot be stored: it has no JSON form`, 'STORAGE_ERROR'));
@@ -354,8 +364,7 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     });
   }
 
-  //Once: without an own entry the legacy entry is copied (an own entry wins, the legacy storage is only read; unreadable: skipped)
-  async function migrateLegacyStorage() {
+  async function migrateLegacyStorage(enqueue = memEnqueue) {
     try {
       const own = await memLoadStore().catch(() => undefined);
       if (!own || localEntry(own) !== undefined) {
@@ -375,8 +384,8 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
         return;
       }
       const expected = JSON.stringify(legacy);
-      await memEnqueue(() => saveEntry('the migrated entry', (local) => {
-        //defineProperty, so a key like "__proto__" becomes a plain property and never reaches the prototype
+      listFailed = false;
+      await enqueue(() => saveEntry('the migrated entry', (local) => {
         for (const name of Object.keys(legacy)) {
           Object.defineProperty(local, name, { value: legacy[name], enumerable: true, writable: true, configurable: true });
         }
@@ -395,10 +404,8 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
   };
 }
 
-//Logger of a macro: every line is an object with the macro name first
 const LEVELS = ['debug', 'info', 'warn', 'error'];
 
-//console[level] is looked up on every call, so a replaced console is honoured
 function createLogger(macro) {
   const logger = {};
   for (const level of LEVELS) {
@@ -410,7 +417,6 @@ function createLogger(macro) {
   return logger;
 }
 
-//Texts of a macro in English and German, with the language following UserInterface Language of the device
 
 const pad = (n) => (n < 10 ? '0' : '') + n;
 
@@ -418,8 +424,6 @@ function pick(table, key) {
   return table && hasOwn(table, key) && typeof table[key] === 'string' ? table[key] : undefined;
 }
 
-//texts: { en: {...}, de: {...} }; overrides (optional, same shape) win over texts;
-//language: 'auto' follows the device, 'en' or 'de' is fixed
 function createI18n({ texts, overrides, language = 'auto' }) {
   const fixed = language === 'en' || language === 'de' ? language : undefined;
   const listeners = [];
@@ -458,7 +462,6 @@ function createI18n({ texts, overrides, language = 'auto' }) {
     return text.replace(/\{(\w+)\}/g, (match, name) => (vars && hasOwn(vars, name) ? String(vars[name]) : match));
   }
 
-  //Reads the language and, for 'auto', follows later changes; resolves the language
   async function init() {
     if (fixed) {
       return current;
@@ -476,13 +479,11 @@ function createI18n({ texts, overrides, language = 'auto' }) {
     return date === undefined ? new Date() : new Date(date);
   }
 
-  //'HH:MM', 24 hours
   function formatTime(date) {
     const d = toDate(date);
     return isNaN(d.getTime()) ? '' : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
-  //de: 'DD.MM.YYYY', en: 'YYYY-MM-DD'
   function formatDate(date) {
     const d = toDate(date);
     if (isNaN(d.getTime())) {
@@ -503,8 +504,6 @@ function createI18n({ texts, overrides, language = 'auto' }) {
   };
 }
 
-//Hash of texts, shared by the panel install and the outbox of notify.js
-//FNV-1a, 32 bit, as 8 hex digits: tells whether a text (e.g. the XML of a panel) changed
 function hashText(text) {
   const str = String(text);
   let hash = 0x811c9dc5;
@@ -515,26 +514,21 @@ function hashText(text) {
   return hash.toString(16).padStart(8, '0');
 }
 
-//Builders for the XML of UI extensions (RoomOS 11, Extensions version 1.11) and the install of a panel
 
 const XML_VERSION = '1.11';
 const LOCATIONS$1 = ['HomeScreen', 'HomeScreenAndCallControls', 'CallControls', 'ControlPanel', 'Hidden'];
 const ID_REGEX = /^[A-Za-z0-9_-]+$/;
-//The values of the Options of a widget (icon, style, align, fontSize, columns, size)
 const OPTION_REGEX = /^[A-Za-z0-9_.#-]+$/;
-//Drops the characters that XML 1.0 does not allow (control characters except tab, newline and carriage return)
 const stripInvalidXml = (value) => Array.from(String(value)).filter((ch) => {
   const code = ch.charCodeAt(0);
   return code >= 0x20 || code === 0x09 || code === 0x0A || code === 0x0D;
 }).join('');
-const COMMAND_TIMEOUT_MS$2 = 15000;
+const COMMAND_TIMEOUT_MS$3 = 15000;
 
-//*****[Builders]***********************/
 const tag = (name, content) => `<${name}>${content}</${name}>`;
 const textTag = (name, value) => tag(name, escapeXml(stripInvalidXml(value)));
 const defined = (value) => value !== undefined && value !== null;
 
-//'size=2;icon=power', keys with an undefined value are left out
 function options(map) {
   return Object.keys(map).filter(key => defined(map[key])).map(key => {
     if (!OPTION_REGEX.test(String(map[key]))) {
@@ -564,7 +558,6 @@ function makeBuilders(checkId) {
   const joined = (items) => (items || []).filter(Boolean).join('');
 
   return {
-    //pages empty: the panel is an action button. icon is a built-in RoomOS icon name (Info, Camera, Help, Language, Microphone, Sliders, ...)
     panel({ id: panelId, name, location = 'HomeScreen', icon = 'Info', color, order, activityType = 'Custom', pages = [] }) {
       if (!LOCATIONS$1.includes(location)) {
         throw new Error(`Invalid panel location "${location}"`);
@@ -592,7 +585,6 @@ function makeBuilders(checkId) {
         hideRowNames ? textTag('Options', 'hideRowNames=1') : ''
       ].join(''));
     },
-    //A row without any widget is left out (an empty row is invalid)
     row({ name, widgets }) {
       const content = joined(widgets);
       return content ? tag('Row', (defined(name) ? textTag('Name', name) : '') + content) : '';
@@ -611,7 +603,6 @@ function makeBuilders(checkId) {
   };
 }
 
-//Builders that also require every id to start with prefix (the prefix of the macro)
 function createPanelKit(prefix) {
   if (!ID_REGEX.test(prefix)) {
     throw new Error(`Invalid prefix "${prefix}"`);
@@ -623,10 +614,8 @@ function createPanelKit(prefix) {
   });
 }
 
-//*****[Install]************************/
 const validId = (value) => ID_REGEX.test(value);
 
-//Every PanelId in an Extensions List answer
 function collectPanelIds(node, ids = []) {
   if (node === null || typeof node !== 'object') {
     return ids;
@@ -645,10 +634,6 @@ function collectPanelIds(node, ids = []) {
   return ids;
 }
 
-//Saves the panel only when it is missing on the device or its XML changed since the last save
-//(the hash is kept in the storage of the macro; without storage only a missing panel is saved).
-//Saving a panel drops its widget values, so callers reset their widget cache after { saved: true }.
-//ok: the panel with this XML is on the device afterwards (saved now, or unchanged); false when it is invalid or the save failed
 async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
   if (!validId(id)) {
     log.error({ 'Message': `Invalid PanelId "${id}", the panel is not saved`, 'Associated_Function': 'installPanel()' });
@@ -659,7 +644,7 @@ async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
 
   let missing = false;
   try {
-    const list = await withTimeout(xapi.Command.UserInterface.Extensions.List(), COMMAND_TIMEOUT_MS$2, 'UserInterface Extensions List');
+    const list = await withTimeout(xapi.Command.UserInterface.Extensions.List(), COMMAND_TIMEOUT_MS$3, 'UserInterface Extensions List');
     missing = !collectPanelIds(list).includes(id);
   } catch (e) {
     log.warn({ 'Error': e, 'Message': 'The panel list cannot be read, the stored hash decides', 'Associated_Function': 'installPanel()' });
@@ -667,25 +652,29 @@ async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
 
   let changed = false;
   let unknownHash = false;
+  let replaces = false;
   if (storage) {
     let stored;
     try {
       stored = await storage.read(key);
     } catch (e) {
-      //NOT_FOUND: the panel was never saved with a hash. Another error: the hash is unknown, so the panel is saved again
       if (!e || e.code !== 'NOT_FOUND') {
         unknownHash = true;
         log.warn({ 'Error': e, 'Message': `The hash of the panel "${id}" cannot be read, the panel is saved again`, 'Associated_Function': 'installPanel()' });
       }
     }
     changed = unknownHash || stored !== hash;
+    replaces = Boolean(stored) && stored !== hash;
   }
   if (!missing && !changed) {
     return { saved: false, ok: true };
   }
+  if (replaces) {
+    await storage.write(key, '').catch((e) => log.warn({ 'Error': e, 'Message': `The old hash of the panel "${id}" cannot be cleared`, 'Associated_Function': 'installPanel()' }));
+  }
 
   try {
-    await withTimeout(xapi.Command.UserInterface.Extensions.Panel.Save({ PanelId: id }, xml), COMMAND_TIMEOUT_MS$2, `Panel Save ${id}`);
+    await withTimeout(xapi.Command.UserInterface.Extensions.Panel.Save({ PanelId: id }, xml), COMMAND_TIMEOUT_MS$3, `Panel Save ${id}`);
   } catch (e) {
     log.error({ 'Error': e, 'Message': `Saving the panel "${id}" failed`, 'Associated_Function': 'installPanel()' });
     return { saved: false, ok: false };
@@ -700,12 +689,193 @@ async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
   return { saved: true, ok: true };
 }
 
-//Widget events and values of UI extensions: dispatch by exact id, cached SetValue and a guard against slider feedback
+
+const COMMAND_TIMEOUT_MS$2 = 15000;
+const MAX_TEXT_LENGTH = 255;
+const MAX_RECEIVED_LENGTH = 4096;
+const QUERY_ANSWER_INTERVAL_MS = 1000;
+const ENVELOPE_VERSION = 1;
+const QUERY_TOPIC = '$query';
+
+const TOPICS = {
+  TRACKING_SET: 'camera/tracking-set'
+};
+
+function hasProtoKey(value) {
+  const stack = [value];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (node === null || typeof node !== 'object') {
+      continue;
+    }
+    for (const key of Object.keys(node)) {
+      if (key === '__proto__') {
+        return true;
+      }
+      stack.push(node[key]);
+    }
+  }
+  return false;
+}
+
+function createBus({ from, log = createLogger(from) }) {
+  const handlers = new Map(); //topic -> [{ fn }], one entry per subscribe() call
+  const retained = new Map(); //topic -> getData
+  const waiters = new Set(); //{ topic, resolve }
+  const lastAnswer = new Map(); //topic -> time of the last answer to a query
+  const lateAnswers = new Map(); //topic -> timer of the answer that waits for the interval
+  let started = false;
+
+  async function publish(topic, data) {
+    if (typeof topic !== 'string' || !topic) {
+      log.warn({ 'Message': 'Bus publish needs a topic', 'Associated_Function': 'publish()' });
+      return false;
+    }
+    try {
+      const text = JSON.stringify({ v: ENVELOPE_VERSION, from, topic, data });
+      if (typeof text !== 'string' || text.length > MAX_TEXT_LENGTH) {
+        log.warn({ 'Message': `Message for "${topic}" not sent: ${text && text.length} characters exceed ${MAX_TEXT_LENGTH}`, 'Associated_Function': 'publish()' });
+        return false;
+      }
+      await withTimeout(xapi.Command.Message.Send({ Text: text }), COMMAND_TIMEOUT_MS$2, 'Message Send');
+      return true;
+    } catch (e) {
+      log.warn({ 'Error': e, 'Message': `Message for "${topic}" could not be sent`, 'Associated_Function': 'publish()' });
+      return false;
+    }
+  }
+
+  function subscribe(topic, fn) {
+    if (!handlers.has(topic)) {
+      handlers.set(topic, []);
+    }
+    const entry = { fn };
+    handlers.get(topic).push(entry);
+    return () => {
+      handlers.set(topic, (handlers.get(topic) || []).filter(h => h !== entry));
+    };
+  }
+
+  async function publishRetained(topic) {
+    try {
+      await publish(topic, await retained.get(topic)());
+    } catch (e) {
+      log.warn({ 'Error': e, 'Message': `The state of "${topic}" could not be read`, 'Associated_Function': 'publishRetained()' });
+    }
+  }
+
+  function retain(topic, getData) {
+    retained.set(topic, getData);
+    if (started) {
+      publishRetained(topic);
+    }
+  }
+
+  function query(topic, timeoutMs = 2000) {
+    return new Promise((resolve) => {
+      const waiter = {
+        topic,
+        resolve: (data) => {
+          clearTimeout(timer);
+          waiters.delete(waiter);
+          resolve(data);
+        }
+      };
+      waiters.add(waiter);
+      const timer = setTimeout(() => waiter.resolve(undefined), timeoutMs);
+      publish(QUERY_TOPIC, { topic }).then((sent) => {
+        if (!sent) {
+          waiter.resolve(undefined);
+        }
+      });
+    });
+  }
+
+  function deliver(topic, data, sender) {
+    for (const waiter of [...waiters]) {
+      if (waiter.topic === topic) {
+        waiter.resolve(data);
+      }
+    }
+    for (const { fn } of [...(handlers.get(topic) || [])]) {
+      try {
+        Promise.resolve(fn(data, sender)).catch(e => logHandlerError(e, topic));
+      } catch (e) {
+        logHandlerError(e, topic);
+      }
+    }
+  }
+
+  function logHandlerError(e, topic) {
+    log.error({ 'Error': e, 'Message': `A handler of "${topic}" failed`, 'Associated_Function': 'deliver()' });
+  }
+
+  function onMessage(event) {
+    const text = event && event.Text;
+    if (typeof text !== 'string' || text[0] !== '{' || text.length > MAX_RECEIVED_LENGTH) {
+      return;
+    }
+    let envelope;
+    try {
+      envelope = JSON.parse(text);
+    } catch {
+      return;
+    }
+    if (!isPlainObject(envelope) || envelope.v !== ENVELOPE_VERSION || typeof envelope.topic !== 'string' || typeof envelope.from !== 'string') {
+      return;
+    }
+    if (envelope.from === from || hasProtoKey(envelope.data)) {
+      return;
+    }
+    if (envelope.topic === QUERY_TOPIC) {
+      const wanted = isPlainObject(envelope.data) ? envelope.data.topic : undefined;
+      if (typeof wanted === 'string' && retained.has(wanted)) {
+        answerQuery(wanted);
+      }
+      return;
+    }
+    deliver(envelope.topic, envelope.data, envelope.from);
+  }
+
+  function answerQuery(topic) {
+    if (lateAnswers.has(topic)) {
+      return;
+    }
+    const answer = () => {
+      lateAnswers.delete(topic);
+      lastAnswer.set(topic, Date.now());
+      publishRetained(topic);
+    };
+    const wait = lastAnswer.has(topic) ? Math.min(lastAnswer.get(topic) + QUERY_ANSWER_INTERVAL_MS - Date.now(), QUERY_ANSWER_INTERVAL_MS) : 0;
+    if (wait <= 0) {
+      answer();
+      return;
+    }
+    lateAnswers.set(topic, setTimeout(answer, wait));
+  }
+
+  function start() {
+    if (started) {
+      return;
+    }
+    try {
+      xapi.Event.Message.Send.on(onMessage);
+    } catch (e) {
+      log.error({ 'Error': e, 'Message': 'Listening for messages failed', 'Associated_Function': 'start()' });
+      return;
+    }
+    started = true;
+    for (const topic of retained.keys()) {
+      publishRetained(topic);
+    }
+  }
+
+  return { start, publish, subscribe, retain, query };
+}
+
 
 const COMMAND_TIMEOUT_MS$1 = 5000;
-//After a slider was released the device may still send older status; feedback in that window would snap the slider back
 const RELEASE_WINDOW_MS = 1500;
-//A drag whose 'released' event got lost does not block the widget for good
 const DRAG_STALE_MS = 10000;
 
 function createWidgets({ log = createLogger('widgets') } = {}) {
@@ -726,8 +896,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //'pressed' or a numeric 'changed' (a toggle sends 'on'/'off') starts a drag, 'released' ends it.
-  //Only a widget that sent numeric 'changed' events is a slider and keeps the guard for RELEASE_WINDOW_MS
   function track(event) {
     const id = event.WidgetId;
     const now = Date.now();
@@ -752,7 +920,7 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
       return false;
     }
     const age = Date.now() - state.last;
-    return state.down ? age < DRAG_STALE_MS : state.slider && age < RELEASE_WINDOW_MS;
+    return age >= 0 && (state.down ? age < DRAG_STALE_MS : state.slider && age < RELEASE_WINDOW_MS);
   }
 
   function onAction(event) {
@@ -760,7 +928,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
       return;
     }
     track(event);
-    //The user changed the widget, so the device may no longer show the value that was sent last
     cache.delete(event.WidgetId);
     const handler = handlers.get(event.WidgetId);
     if (handler) {
@@ -775,7 +942,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //One listener per event for all widgets and panels; calling start() again does nothing
   function start() {
     if (started) {
       return;
@@ -789,7 +955,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //Resolves true when the value was sent
   async function set(id, value) {
     const text = String(value);
     if (cache.get(id) === text || dragging(id)) {
@@ -824,14 +989,11 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     onPanel: (panelId, handler) => { panelHandlers.set(panelId, handler); },
     set,
     unset,
-    //After a panel was saved the device has dropped all values
     reset: () => { cache.clear(); },
     start
   };
 }
 
-//The first call runs at once, calls within ms afterwards run once, with the latest arguments, when ms have passed.
-//fn must handle its own errors
 function throttle(fn, ms) {
   let last = -Infinity;
   let timer;
@@ -843,7 +1005,7 @@ function throttle(fn, ms) {
   }
 
   return (...args) => {
-    const wait = last + ms - Date.now();
+    const wait = Math.min(ms, last + ms - Date.now());
     if (wait <= 0) {
       clearTimeout(timer);
       timer = undefined;
@@ -867,7 +1029,6 @@ function throttle(fn, ms) {
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
-//A value between min and max -> 0..255 of the slider widget
 function toSlider(value, min, max) {
   const number = Number(value);
   if (isNaN(number)) {
@@ -876,7 +1037,6 @@ function toSlider(value, min, max) {
   return Math.round((clamp(number, min, max) - min) / (max - min) * 255);
 }
 
-//0..255 of the slider widget -> a value between min and max
 function fromSlider(value, min, max) {
   const number = Number(value);
   if (isNaN(number)) {
@@ -893,9 +1053,7 @@ function isOn(value) {
   return value === true || String(value).toLowerCase() === 'on';
 }
 
-//Helpers that many macros repeat (not in xapi.js, which USB Mode bundles whole)
 
-//Resolves true when the command worked, false after a logged failure; label is what a timeout says
 function runCommand(description, task, { context = 'runCommand()', timeoutMs = 15000, label = description } = {}) {
   return attempt(context, description, async () => {
     await withTimeout(task(), timeoutMs, label);
@@ -903,24 +1061,20 @@ function runCommand(description, task, { context = 'runCommand()', timeoutMs = 1
   }).then(Boolean);
 }
 
-//Resolves true when the alert was shown; description is what the log says when it fails
 function showAlert$1(title, text, seconds, context, description = 'Showing the alert') {
   return runCommand(description, () => xapi.Command.UserInterface.Message.Alert.Display({
     Title: title, Text: text, Duration: seconds
   }), { context, label: 'Alert Display' });
 }
 
-//Whether an error says that a path does not exist (pattern: how broad)
 function isMissing(e, pattern = /no match|not found|unknown/i) {
   return pattern.test(String(e && e.message !== undefined ? e.message : e));
 }
 
-//What the device supports, asked through xapi.doc() or, where that is missing, by trying the call
 
 const PROBE_TIMEOUT_MS = 5000;
+const MAX_SECOND_TRIES = 5;
 
-//ASSUMPTION, to verify on a device: xapi.doc(path) resolves with the documentation of the node as an object whose
-//ValueSpace has type 'Literal' (Value: [...]) or 'Integer' (Min, Max as strings), and rejects when the path does not exist
 function doc(path) {
   if (typeof xapi.doc !== 'function') {
     return Promise.reject(new Error('xapi.doc is not available'));
@@ -928,12 +1082,27 @@ function doc(path) {
   return withTimeout(Promise.resolve().then(() => xapi.doc(path)), PROBE_TIMEOUT_MS, `doc ${path}`);
 }
 
-//The definitive results are cached per instance, so each path is asked once; a timeout or another error is not cached
 function createCapabilities() {
   const cache = new Map();
+  let secondTries = MAX_SECOND_TRIES;
 
-  //load resolves { value, definitive }; only a definitive result is kept (also while it is still being loaded).
-  //detailed() resolves the whole result, cached() only its value
+  async function docTwice(path) {
+    try {
+      return await doc(path);
+    } catch (e) {
+      if (typeof xapi.doc !== 'function' || isMissing(e) || secondTries <= 0) {
+        throw e;
+      }
+      secondTries--;
+      try {
+        return await doc(path);
+      } catch (again) {
+        secondTries = isMissing(again) ? secondTries : 0;
+        throw again;
+      }
+    }
+  }
+
   function detailed(key, load) {
     if (!cache.has(key)) {
       const promise = load().then((result) => {
@@ -948,22 +1117,18 @@ function createCapabilities() {
   }
   const cached = (key, load) => detailed(key, load).then((result) => result.value);
 
-  //doc first; when that fails or does not exist, the path counts if a get resolves.
-  //false is definitive only when doc and get both say the path is missing
   async function probe(docPath, get) {
     let docMissing;
     try {
       await doc(docPath);
       return { value: true, definitive: true };
     } catch (e) {
-      //No doc for the path (or no doc function): try to read it
       docMissing = typeof xapi.doc !== 'function' || isMissing(e);
     }
     try {
       await withTimeout(Promise.resolve().then(get), PROBE_TIMEOUT_MS, `get ${docPath}`);
       return { value: true, definitive: true };
     } catch (e) {
-      //Without xapi.doc a missing path and an empty list answer alike ("No match on address expression"): false, but it is not kept
       return { value: false, definitive: isMissing(e) && docMissing && typeof xapi.doc === 'function' };
     }
   }
@@ -979,7 +1144,6 @@ function createCapabilities() {
     return statusProbe(path).then((result) => result.value);
   }
 
-  //Without xapi.doc a command cannot be probed (calling it would run it), so fallback is the answer
   function hasCommand(path, options) {
     return commandProbe(path, options).then((result) => result.value);
   }
@@ -990,7 +1154,7 @@ function createCapabilities() {
         return { value: fallback, definitive: true };
       }
       try {
-        await doc(`Command ${path}`);
+        await docTwice(`Command ${path}`);
         return { value: true, definitive: true };
       } catch (e) {
         return { value: false, definitive: isMissing(e) };
@@ -998,21 +1162,18 @@ function createCapabilities() {
     });
   }
 
-  //{ type: 'Literal', values: [...] }, { type: 'Integer', min, max } or undefined
   function valueSpace(path) {
     return cached(`valuespace ${path}`, async () => {
       try {
-        const space = (await doc(`Configuration ${path}`)).ValueSpace;
+        const space = (await docTwice(`Configuration ${path}`)).ValueSpace;
         if (space.type === 'Literal') {
           return { value: { type: 'Literal', values: [].concat(space.Value).map(String) }, definitive: true };
         }
         if (space.type === 'Integer' && isFinite(Number(space.Min)) && isFinite(Number(space.Max))) {
           return { value: { type: 'Integer', min: Number(space.Min), max: Number(space.Max) }, definitive: true };
         }
-        //An unexpected shape stays the same
         return { value: undefined, definitive: true };
       } catch (e) {
-        //No doc, or a timeout
         return { value: undefined, definitive: typeof xapi.doc !== 'function' || isMissing(e) };
       }
     });
@@ -1030,22 +1191,18 @@ function createCapabilities() {
     });
   }
 
-  //probe*: the same questions, resolving { value, definitive }; definitive false means the answer is not known (a timeout ...),
-  //so a caller can keep an earlier answer instead of treating it as missing
   return {
     hasConfig, hasStatus, hasCommand, valueSpace, productPlatform,
     probeConfig: configProbe, probeStatus: statusProbe, probeCommand: commandProbe
   };
 }
 
-//Shared checks of the configuration block, one export each (a bundle holds only the ones it uses); keep the comments short, they are bundled
 const ICON_REGEX = /^[A-Za-z0-9_-]+$/;
 
 const configWarn = (log, context = 'checkConfig()') => (message) => log.warn({ 'Message': message, 'Associated_Function': context });
 
 const isWhole = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
 
-//rows: [[key, fallback], ...]
 function checkFlags(config, rows, warn) {
   for (const [key, fallback] of rows) {
     if (typeof config[key] !== 'boolean') {
@@ -1055,7 +1212,6 @@ function checkFlags(config, rows, warn) {
   }
 }
 
-//rows: [[key, fallback, min, max], ...]
 function checkNumbers(config, rows, warn) {
   for (const [key, fallback, min, max] of rows) {
     if (!isWhole(config[key], min, max)) {
@@ -1079,70 +1235,61 @@ function checkIcon(config, fallback, warn) {
   }
 }
 
-//Default texts; single texts can be overridden in config.texts
 const texts = {
   en: {
     panelName: 'Camera',
-    pagePresets: 'Presets',
-    pageControl: 'Control',
-    rowPresets: 'Camera presets',
+    pagePresets: 'Views',
+    pageControl: 'Manual',
+    rowPresets: 'Camera views',
     rowCamera: 'Camera',
     rowMove: 'Move',
     rowZoom: 'Zoom',
     rowSpeed: 'Speed',
-    rowTracking: 'Automatic tracking',
+    rowTracking: 'Follow speaker',
     noPtz: 'No connected camera can be moved.',
     camera: 'Camera {id}',
     composite: 'Both',
-    preset: 'Preset {id}',
+    preset: 'View {id}',
     alertTitle: 'Camera',
-    switchFailed: 'The camera could not be switched.',
-    presetFailed: 'The preset "{name}" could not be activated.'
+    switchFailed: 'Camera not switched. Please try again.',
+    presetFailed: 'View "{name}" did not work. Please try again or move the camera by hand.'
   },
   de: {
     panelName: 'Kamera',
-    pagePresets: 'Presets',
-    pageControl: 'Steuern',
-    rowPresets: 'Kamera-Presets',
+    pagePresets: 'Ansichten',
+    pageControl: 'Manuell',
+    rowPresets: 'Kameraansichten',
     rowCamera: 'Kamera',
     rowMove: 'Bewegen',
     rowZoom: 'Zoom',
     rowSpeed: 'Geschwindigkeit',
-    rowTracking: 'Automatische Verfolgung',
+    rowTracking: 'Sprecher verfolgen',
     noPtz: 'Keine angeschlossene Kamera lässt sich bewegen.',
     camera: 'Kamera {id}',
     composite: 'Beide',
-    preset: 'Preset {id}',
+    preset: 'Ansicht {id}',
     alertTitle: 'Kamera',
-    switchFailed: 'Die Kamera konnte nicht umgeschaltet werden.',
-    presetFailed: 'Das Preset "{name}" konnte nicht aktiviert werden.'
+    switchFailed: 'Kamera nicht umgeschaltet. Bitte erneut versuchen.',
+    presetFailed: 'Ansicht "{name}" ging nicht. Bitte erneut versuchen oder die Kamera von Hand bewegen.'
   }
 };
 
-//The name a macro runs under on the device
 
-//RoomOS 11.28+ runs macros as ES modules (QuickJS) without CommonJS globals,
-//so the macro name comes from import.meta.url, falling back to the shipped macro name.
-//The name is the key in the macro's storage, so only plain names are accepted.
-//url is only passed by tests; Rollup bundles this module into the macro, so import.meta.url is the macro's own file
 function detectMacroName(fallback, url) {
-  try {
-    const source = url !== undefined ? url : (typeof import.meta !== 'undefined' ? import.meta.url : undefined);
-    if (source) {
-      const name = decodeURIComponent(String(source).split(/[?#]/)[0].split('/').pop()).replace(/\.m?js$/i, '');
-      if (/^[A-Za-z0-9_.-]{1,64}$/.test(name) && !RESERVED_NAMES.includes(name)) {
-        return name;
-      }
-    }
-  } catch {
-    //Malformed URL, the shipped name is used
-  }
-  return fallback;
+  const name = rawMacroName(url);
+  return name !== undefined && /^[A-Za-z0-9_.-]{1,64}$/.test(name) && !RESERVED_NAMES.includes(name) ? name : fallback;
 }
 
-//Constants shared by the Camera_Control modules
+function rawMacroName(url) {
+  try {
+    const source = url !== undefined ? url : (typeof import.meta !== 'undefined' ? import.meta.url : undefined);
+    return source ? decodeURIComponent(String(source).split(/[?#]/)[0].split('/').pop()).replace(/\.m?js$/i, '') || undefined : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
-//The name is the key in Camera_Control_Storage, so detectMacroName only accepts plain names (else the shipped name is used)
+
 const macroName = detectMacroName('Camera_Control');
 
 const STORAGE_MACRO = 'Camera_Control_Storage';
@@ -1164,33 +1311,24 @@ const W = {
   tracking: 'prjCAM_tracking',
   info: 'prjCAM_info'
 };
-//The key of the camera selector for both cameras in one picture
 const COMPOSITE = 'composite';
 
 const SPEED_KEY = 'speed';
 const PAUSE_KEY = 'trackingPause';
 
-//A Stop of a ramp that failed is sent once more after this long
 const STOP_RETRY_MS = 500;
-//The deadline of a tracking pause is kept in the storage at most this often while the camera is moved
 const PAUSE_STORE_MS = 2000;
-//A resume of SpeakerTrack that failed is tried again after this long, at most RESUME_RETRIES times
 const RESUME_RETRY_MS = 30000;
 const RESUME_RETRIES = 3;
-//A panel that could not be saved is saved again after this long
 const INSTALL_RETRY_MS = 60000;
 const COMMAND_TIMEOUT_MS = 15000;
 const ALERT_SECONDS = 10;
-//The speed of the slider is kept in the storage at most this often while it is dragged
 const SPEED_STORE_MS = 1500;
-//Connectors 1..N are asked for their CameraControl CameraId
 const CONNECTOR_PROBE = 8;
 const LOCATIONS = ['HomeScreen', 'HomeScreenAndCallControls', 'CallControls', 'ControlPanel'];
 const MAX_PRESETS_LIMIT = 50;
 
-//The live state of the device that the panel follows: status listeners (registered before the first read), events and a snapshot
 
-//key -> path of the status; the values are the raw strings of the device
 const SOURCES = [
   ['mainSource', ['Video', 'Input', 'MainVideoSource']],
   ['speakerTrack', ['Cameras', 'SpeakerTrack', 'Status']],
@@ -1198,8 +1336,6 @@ const SOURCES = [
   ['calls', ['SystemUnit', 'State', 'NumberOfActiveCalls']]
 ];
 
-//The source ids in a value of Status Video Input MainVideoSource: a number, a text such as '1' or '1,2', an array of them,
-//or an object with the id in SourceId / id / value
 function sourceIdsOf(value, depth = 0) {
   if (value === undefined || value === null || depth > 3) {
     return [];
@@ -1214,8 +1350,6 @@ function sourceIdsOf(value, depth = 0) {
   return String(value).split(/[\s,;]+/).filter(Boolean);
 }
 
-//Status Video Input Source answers an array of { id, ConnectorId, ... } on a device and an object keyed by the source id in other
-//shapes; both are accepted. Resolves a Map of source id -> connector id (texts)
 function parseSources(answer) {
   const map = new Map();
   const add = (id, item) => {
@@ -1237,7 +1371,6 @@ function parseSources(answer) {
   return map;
 }
 
-//Does the answer of a status event mention the Connected status of a camera? (Position events of a moving camera do not)
 function mentionsConnected(node, depth = 0) {
   if (!isPlainObject(node) || depth > 3) {
     return false;
@@ -1248,13 +1381,11 @@ function mentionsConnected(node, depth = 0) {
 function createLive({ log }) {
   const raw = {};
   const listeners = [];
-  //source id -> connector id from Status Video Input Source; undefined while that cannot be read (the source id is then the connector id)
   let sources;
   let sourcesBusy = false;
   let sourcesAgain = false;
   let fallbackLogged = false;
 
-  //The raw value of a status as the snapshot keeps it: a text, the source ids of MainVideoSource joined by commas
   function normalize(key, value) {
     if (key === 'mainSource') {
       const ids = sourceIdsOf(value);
@@ -1263,24 +1394,18 @@ function createLive({ log }) {
     return value === undefined || value === null ? undefined : String(value);
   }
 
-  //The decoded state; a value the device did not report is undefined
   function snapshot() {
     const calls = raw.calls === undefined || raw.calls === '' ? NaN : Number(raw.calls);
     const ids = raw.mainSource === undefined || raw.mainSource === '' ? undefined : raw.mainSource.split(',');
     return {
-      //The source ids of Status Video Input MainVideoSource as text, for example '1' or '1,2' (a composite may report several)
       mainSource: ids === undefined ? undefined : ids.join(','),
-      //The connector ids of those sources through Status Video Input Source[n] ConnectorId (undefined for a source without one)
       mainConnectors: ids === undefined ? undefined : ids.map((id) => (sources === undefined ? id : sources.get(id))),
       speakerTrack: raw.speakerTrack === 'Active' ? true : raw.speakerTrack === 'Inactive' ? false : undefined,
-      //true / false when the device reports the availability of SpeakerTrack, undefined when it cannot be read
       speakerTrackAvailable: raw.speakerTrackAvailability === undefined || raw.speakerTrackAvailability === '' ? undefined : raw.speakerTrackAvailability === 'Available',
       calls: isNaN(calls) ? undefined : calls
     };
   }
 
-  //fn(key, payload) runs on every status or event after it was registered. Keys: the SOURCES, 'cameras' (a camera
-  //connected or disconnected), 'pageOpened' and 'pageClosed' (payload: the PageId), 'presetListUpdated'
   const onChange = (fn) => { listeners.push(fn); };
 
   function notify(key, payload) {
@@ -1301,7 +1426,6 @@ function createLive({ log }) {
     }
   }
 
-  //Reads Status Video Input Source; a source without a connector, or a status that cannot be read, leaves the source id as it is
   async function loadSources() {
     try {
       const answer = await withTimeout(Promise.resolve().then(() => xapi.Status.Video.Input.Source.get()), COMMAND_TIMEOUT_MS, 'Status Video Input Source');
@@ -1320,7 +1444,6 @@ function createLive({ log }) {
     }
   }
 
-  //One read at a time; a change that arrives while one runs makes it run again, so an older answer never wins
   async function refreshSources() {
     if (sourcesBusy) {
       sourcesAgain = true;
@@ -1337,7 +1460,6 @@ function createLive({ log }) {
     }
   }
 
-  //The listeners come first; an event that arrives while the initial value is read is newer and wins
   async function start() {
     const seen = {};
     for (const [key, path] of SOURCES) {
@@ -1357,10 +1479,8 @@ function createLive({ log }) {
     });
     listen(xapi.Event, ['UserInterface', 'Extensions', 'Event', 'PageOpened'], (event) => notify('pageOpened', event && event.PageId));
     listen(xapi.Event, ['UserInterface', 'Extensions', 'Event', 'PageClosed'], (event) => notify('pageClosed', event && event.PageId));
-    //ASSUMPTION, to verify on a device: Event Camera PresetListUpdated exists; where it does not, the list is read when a page opens
-    listen(xapi.Event, ['Camera', 'PresetListUpdated'], () => notify('presetListUpdated'));
+    listen(xapi.Event, ['CameraPresetListUpdated'], () => notify('presetListUpdated'));
     await Promise.all([refreshSources(), ...SOURCES.map(async ([key, path]) => {
-      //An unknown status (SpeakerTrack on a device without it) stays undefined
       let value;
       try {
         value = await withTimeout(path.reduce((node, part) => node[part], xapi.Status).get(), COMMAND_TIMEOUT_MS, `Status ${path.join(' ')}`);
@@ -1373,7 +1493,6 @@ function createLive({ log }) {
     })]);
   }
 
-  //Reads one status again (a command may have failed or an event may have been missed); resolves true when the value was read
   async function refresh(key) {
     const source = SOURCES.find(([name]) => name === key);
     if (!source) {
@@ -1396,10 +1515,7 @@ function createLive({ log }) {
   return { start, snapshot, onChange, refresh };
 }
 
-//The connected cameras and the video input connector of each
 
-//Status Cameras Camera answers an array of { id, Connected, ... } on a device and an object keyed by the camera id in other
-//shapes; both are accepted. Resolves [{ id, connected }]
 function parseCameras(answer) {
   const found = [];
   if (Array.isArray(answer)) {
@@ -1420,8 +1536,6 @@ function parseCameras(answer) {
 
 const read = (node, label) => withTimeout(Promise.resolve().then(() => node.get()), COMMAND_TIMEOUT_MS, label);
 
-//What a camera can do: Status Cameras Camera <n> Capabilities Options holds 'p' / 't' for pan / tilt and 'z' for zoom.
-//Where Options cannot be read, a camera that reports a position (Position Pan) counts as one that can pan, tilt and zoom
 async function capabilitiesOf(id, log) {
   try {
     const value = await read(xapi.Status.Cameras.Camera[Number(id)].Capabilities.Options, `Status Cameras Camera ${id} Capabilities Options`);
@@ -1441,8 +1555,6 @@ async function capabilitiesOf(id, log) {
   }
 }
 
-//{ lowest, claimed } of the connectors 1..CONNECTOR_PROBE: lowest: camera id -> the lowest connector whose CameraControl CameraId is
-//that camera; claimed: connector -> the camera id it names (any camera, also a connector that is not the lowest)
 async function connectorMap(log) {
   const named = [];
   const ids = [];
@@ -1474,9 +1586,6 @@ async function connectorMap(log) {
   return { lowest, claimed };
 }
 
-//Resolves [{ id, connector, canMove, canZoom }] of the connected cameras by id, undefined when the cameras cannot be read.
-//connector (text): the connector whose CameraControl CameraId is the camera, else the connector with the number of the camera, unless
-//another camera has that connector (then undefined: the camera cannot be selected). canMove: pan or tilt, canZoom: zoom
 async function readCameras(log) {
   let answer;
   try {
@@ -1506,13 +1615,10 @@ async function readCameras(log) {
 
 const signature = (cameras) => JSON.stringify(cameras.map((camera) => [camera.id, camera.connector, camera.canMove, camera.canZoom]));
 
-//What Camera_Control and Room_Control share: the SpeakerTrack check and the camera commands
 
-//SpeakerTrack is usable when the device says it is available; only when that cannot be read, when the command exists
 function createSupported(caps, snapshot) {
   const supported = { speakerTrack: false };
   let commandExists = false;
-  //Resolves true when speakerTrack changed
   function update() {
     const available = snapshot().speakerTrackAvailable;
     const next = available === undefined ? commandExists : available;
@@ -1529,14 +1635,11 @@ function createSupported(caps, snapshot) {
   return { supported, init, update };
 }
 
-//Commands that resolve true when they worked; a failure is logged under context and resolves false
 function createCameraCommands(context, timeoutMs) {
   const run = (description, task) => runCommand(description, task, { context, timeoutMs });
   return {
     run,
-    //The presets of the panel carry the id as text, so it is made a number
     activatePreset: (presetId) => run('Camera Preset Activate', () => xapi.Command.Camera.Preset.Activate({ PresetId: Number(presetId) })),
-    //The camera presets as [{ PresetId, Name }]; undefined when the list cannot be read
     listPresets: () => attempt(context, 'Camera Preset List', async () => {
       const answer = await withTimeout(xapi.Command.Camera.Preset.List(), timeoutMs, 'Camera Preset List');
       return [].concat((answer && answer.Preset) || []);
@@ -1548,24 +1651,18 @@ function createCameraCommands(context, timeoutMs) {
   };
 }
 
-//The xAPI commands of Camera_Control. Each resolves true when the command worked; a failure is logged and resolves false
 
 const shared = createCameraCommands('Camera_Control', COMMAND_TIMEOUT_MS);
 const { run } = shared;
 const { activatePreset, listPresets, setSpeakerTrack, showAlert } = shared;
 
-//params: { Pan: 'Left', PanSpeed: 7 } | { Tilt: 'Up', TiltSpeed: 7 } | { Zoom: 'In', ZoomSpeed: 7 } | { Pan: 'Stop' } ...
 const ramp = (cameraId, params) => run('Camera Ramp', () => xapi.Command.Camera.Ramp({ CameraId: Number(cameraId), ...params }));
 
 const resetPosition = (cameraId) => run('Camera PositionReset', () => xapi.Command.Camera.PositionReset({ CameraId: Number(cameraId) }));
 
-//connectors: one connector id, or several for the composite (with a layout, unless it is undefined)
 const setMainVideoSource = (connectors, layout) => run('Video Input SetMainVideoSource', () => xapi.Command.Video.Input.SetMainVideoSource(
   connectors.length === 1 ? { ConnectorId: Number(connectors[0]) } : { ConnectorId: connectors.map(Number), ...(layout === undefined ? {} : { Layout: layout }) }));
 
-//ASSUMPTION, to verify on a device: xapi.doc('Command Video Input SetMainVideoSource') resolves an object with the parameters as keys,
-//Layout: { ValueSpace: { type: 'Literal', Value: [...] } }. Resolves true / false when the layout is / is not in the value space,
-//undefined when that cannot be read
 async function layoutAllowed(layout) {
   if (typeof xapi.doc !== 'function') {
     return undefined;
@@ -1577,27 +1674,19 @@ async function layoutAllowed(layout) {
       return [].concat(space.Value).map(String).includes(layout);
     }
   } catch {
-    //No documentation of the command
   }
   return undefined;
 }
 
-//SpeakerTrack: is it available, and pausing it while someone moves the camera by hand
 
-//The first manual movement while SpeakerTrack is active switches it off ("paused"); activating a preset counts as a manual
-//movement. It is switched on again after config.resumeTrackingSeconds without movement or at the end of a call.
-//Someone else changing SpeakerTrack in the meantime ends the pause without a command. The pause and the deadline of the resume
-//(epoch ms) are kept in the storage, so a restart of the macro goes on where it was. Nothing is paused on a device without
-//SpeakerTrack (supported.speakerTrack)
 function createTracking({ storage, snapshot, refresh, supported, log }) {
   let paused = false;
+  let held = false;
   let timer;
   let pausing;
   let resuming;
-  //When the pause began, and when SpeakerTrack is switched on again (epoch ms; null: never by time)
   let since = 0;
   let deadline = null;
-  //The value (true / false) that the status of SpeakerTrack is expected to report as the result of a command of this macro
   let expected;
   let lastCalls;
   let resumeTries = 0;
@@ -1606,7 +1695,6 @@ function createTracking({ storage, snapshot, refresh, supported, log }) {
     storage.write(PAUSE_KEY, value).catch((e) => log.warn({ 'Error': e, 'Message': 'The tracking pause could not be stored', 'Associated_Function': 'persist()' }));
   }
 
-  //A new deadline is stored at most every PAUSE_STORE_MS; a pause that ended meanwhile is not written again
   const persistSoon = throttle(() => {
     if (paused) {
       persist({ since, deadline });
@@ -1618,11 +1706,13 @@ function createTracking({ storage, snapshot, refresh, supported, log }) {
     timer = undefined;
   }
 
-  //(Re)starts the countdown to the resume (ms: the time left, else the full time)
   function arm(ms = config.resumeTrackingSeconds * 1000) {
     disarm();
     if (ms > 0) {
       deadline = Date.now() + ms;
+      if (held) {
+        return;
+      }
       timer = setTimeout(() => {
         timer = undefined;
         resume('no manual movement for a while');
@@ -1632,7 +1722,6 @@ function createTracking({ storage, snapshot, refresh, supported, log }) {
     }
   }
 
-  //The pause is over without a command (SpeakerTrack was changed by someone else)
   function forget(reason) {
     if (!paused) {
       return;
@@ -1667,7 +1756,6 @@ function createTracking({ storage, snapshot, refresh, supported, log }) {
     if (snapshot().speakerTrack === true) {
       return;
     }
-    //The pause stays owned (timer and storage) so SpeakerTrack is not left off for good
     if (resumeTries++ < RESUME_RETRIES) {
       paused = true;
       arm(RESUME_RETRY_MS);
@@ -1691,7 +1779,6 @@ function createTracking({ storage, snapshot, refresh, supported, log }) {
     persist({ since, deadline });
   }
 
-  //Call before a manual movement (also a preset); resolves when SpeakerTrack is off (or does not have to be switched off)
   function beforeMove() {
     if (!config.pauseTracking || !supported.speakerTrack) {
       return Promise.resolve();
@@ -1704,7 +1791,6 @@ function createTracking({ storage, snapshot, refresh, supported, log }) {
     if (pausing) {
       return pausing;
     }
-    //A move during a resume waits for it and then pauses again (the device runs the commands in order)
     if (resuming) {
       return resuming.then(beforeMove, beforeMove);
     }
@@ -1718,20 +1804,23 @@ function createTracking({ storage, snapshot, refresh, supported, log }) {
     return pausing;
   }
 
-  //A movement ended: the countdown starts again
+  function hold() {
+    held = true;
+    disarm();
+  }
+
   function touch() {
+    held = false;
     if (paused) {
       arm();
       persistSoon();
     }
   }
 
-  //The user switched SpeakerTrack on or off with the toggle of the panel
   function manualChange() {
-    forget('SpeakerTrack was switched on the panel');
+    forget('SpeakerTrack was switched on a panel');
   }
 
-  //key: a key of live.js
   function onLive(key) {
     if (key === 'speakerTrack') {
       const value = snapshot().speakerTrack;
@@ -1749,15 +1838,12 @@ function createTracking({ storage, snapshot, refresh, supported, log }) {
     }
   }
 
-  //Takes over a pause that a macro before a restart left in the storage: a deadline that has passed resumes at once, one in the
-  //future goes on with the time that is left
   async function start() {
     lastCalls = snapshot().calls;
     let stored;
     try {
       stored = await storage.read(PAUSE_KEY);
     } catch {
-      //Nothing stored
     }
     if (!stored) {
       return;
@@ -1785,13 +1871,13 @@ function createTracking({ storage, snapshot, refresh, supported, log }) {
   return {
     start,
     beforeMove,
+    hold,
     touch,
     manualChange,
     onLive
   };
 }
 
-//Manual movement: pan, tilt and zoom ramps with a safety stop, and the reset of the position
 
 const MOVES = {
   up: { axis: 'tilt', param: 'Tilt', value: 'Up', speed: 'TiltSpeed' },
@@ -1803,13 +1889,9 @@ const MOVES = {
 };
 const PARAMS = { pan: 'Pan', tilt: 'Tilt', zoom: 'Zoom' };
 
-//targets(kind): the ids of the cameras to move now, kind 'move' (pan, tilt, centre) or 'zoom'; getSpeed(): 1..15;
-//tracking: see tracking.js; onManual(): called for every manual movement
 function createMotion({ targets, getSpeed, tracking, onManual, log }) {
-  //axis -> { move, cameras, timer, released }: the movements that were started and not stopped yet
   const ramps = new Map();
 
-  //The movement of an axis is stopped when no press of its button arrives for this long (a maximum hold time)
   function armSafety(axis, entry) {
     clearTimeout(entry.timer);
     entry.timer = setTimeout(() => {
@@ -1821,7 +1903,6 @@ function createMotion({ targets, getSpeed, tracking, onManual, log }) {
     }, config.rampSafetyStopSeconds * 1000);
   }
 
-  //Stop for one axis of one camera; a failure is tried once more (unless that camera moves on this axis again by then)
   async function stopCamera(axis, id) {
     const params = { [PARAMS[axis]]: 'Stop' };
     if (await ramp(id, params)) {
@@ -1837,7 +1918,6 @@ function createMotion({ targets, getSpeed, tracking, onManual, log }) {
     }
   }
 
-  //Stops the movement of one axis on the cameras it was started on
   function stopAxis(axis) {
     const entry = ramps.get(axis);
     if (!entry) {
@@ -1846,7 +1926,9 @@ function createMotion({ targets, getSpeed, tracking, onManual, log }) {
     ramps.delete(axis);
     clearTimeout(entry.timer);
     entry.released = true;
-    tracking.touch();
+    if (ramps.size === 0) {
+      tracking.touch();
+    }
     return Promise.all(entry.cameras.map((id) => stopCamera(axis, id))).then(() => undefined);
   }
 
@@ -1859,21 +1941,19 @@ function createMotion({ targets, getSpeed, tracking, onManual, log }) {
     const previous = ramps.get(spec.axis);
     let dropped = [];
     if (previous) {
-      //The same button again (or a repeated event while it is held) on the same cameras only extends the hold time
       if (previous.move === move && previous.cameras.length === cameras.length && cameras.every((id) => previous.cameras.includes(id))) {
         armSafety(spec.axis, previous);
         return;
       }
-      //Cameras that the new movement does not cover are stopped now; the others get the new safety stop below
       clearTimeout(previous.timer);
       previous.released = true;
       dropped = previous.cameras.filter((id) => !cameras.includes(id)).map((id) => stopCamera(spec.axis, id));
     }
     const entry = { move, cameras, timer: undefined, released: false };
     ramps.set(spec.axis, entry);
-    //The button may never report its release
     armSafety(spec.axis, entry);
     onManual();
+    tracking.hold();
     await tracking.beforeMove();
     if (entry.released) {
       await Promise.all(dropped);
@@ -1888,7 +1968,6 @@ function createMotion({ targets, getSpeed, tracking, onManual, log }) {
     await Promise.all(dropped);
   }
 
-  //Another press or change event of a button that is held: the safety stop starts again
   function rearm(move) {
     const spec = MOVES[move];
     const entry = spec && ramps.get(spec.axis);
@@ -1897,7 +1976,6 @@ function createMotion({ targets, getSpeed, tracking, onManual, log }) {
     }
   }
 
-  //A release only counts for the movement that is running: the release of an older direction on the same axis is ignored
   function stop(move) {
     if (!hasOwn(MOVES, move)) {
       return Promise.resolve();
@@ -1906,7 +1984,6 @@ function createMotion({ targets, getSpeed, tracking, onManual, log }) {
     return entry && entry.move === move ? stopAxis(MOVES[move].axis) : Promise.resolve();
   }
 
-  //Moves every target back to its home position
   async function center() {
     const cameras = targets('move');
     onManual();
@@ -1914,38 +1991,43 @@ function createMotion({ targets, getSpeed, tracking, onManual, log }) {
     await Promise.all(cameras.map((id) => resetPosition(id)));
   }
 
-  return { start, rearm, stop, center };
+  async function stopAll(cameras) {
+    await Promise.all(cameras.flatMap(({ id, canMove, canZoom }) => [...(canMove ? ['pan', 'tilt'] : []), ...(canZoom ? ['zoom'] : [])]
+      .filter((axis) => !ramps.has(axis))
+      .map(async (axis) => {
+        if (!await ramp(id, { [PARAMS[axis]]: 'Stop' })) {
+          await sleep(STOP_RETRY_MS);
+          if (!ramps.has(axis)) {
+            await ramp(id, { [PARAMS[axis]]: 'Stop' });
+          }
+        }
+      })));
+  }
+
+  return { start, rearm, stop, stopAll, center };
 }
 
-//The panel: XML, handlers of the widgets and the sync of every widget with the state of the device
+const PANEL_ORDER = {
+  CAMERA: 6};
+
 
 const PAD = ['up', 'down', 'left', 'right'];
 
 function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, supported, updateSupported, tracking, cameras: initialCameras, speed: initialSpeed }) {
   const t = i18n.t;
   let cameras = initialCameras || [];
-  //The last read of the cameras failed: they are read again when a page of the panel opens
   let camerasReadFailed = initialCameras === undefined;
-  //[{ id, name }] of the presets the page shows (at most config.maxPresets)
   let presets = [];
   let presetsCut = 0;
-  //The preset that was activated last; the device has no status for it, so it stays until the camera is moved by hand
   let activePreset;
-  //The camera or COMPOSITE that was selected last; the D-pad uses it while the main video source is not a camera
   let lastTarget;
-  //The macro switched to the composite (or the device reports both cameras) and no other source was reported since: a report of
-  //only one camera of the pair then still counts as the composite
   let compositeSticky = false;
-  //A source switch or a preset activation is running: taps on the selector and the presets are ignored
   let busy = false;
-  //true while a page of this panel is the open one; the panel is not saved then (saving can close the page on the device)
   let ownPageOpen = false;
   let panelDirty = false;
   let speed = initialSpeed;
   let storedSpeed = initialSpeed;
-  //Widgets are only written after the panel exists on the device
   let ready = false;
-  //What each widget shows as far as this macro knows: a value the user just pressed is already on the widget and needs no echo
   const known = new Map();
   let installing = Promise.resolve();
   let installTimer;
@@ -1953,16 +2035,10 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
   const canMove = () => cameras.some((camera) => camera.canMove);
   const canZoom = () => cameras.some((camera) => camera.canZoom);
   const hasControl = () => canMove() || canZoom();
-  //The cameras that have a connector (the others cannot be selected)
   const selectable = () => cameras.filter((camera) => camera.connector !== undefined);
-  //The cameras of the composite: the two with the lowest ids and different connectors
   const compositeCameras = () => selectable().filter((camera, i, list) => list.findIndex((other) => other.connector === camera.connector) === i).slice(0, 2);
   const compositeOffered = () => config.composite.enabled && compositeCameras().length >= 2;
 
-  //*****[Selection]**********************/
-  //The camera (its id), COMPOSITE or undefined (the main video source is not a camera, or unknown) that the main video source shows.
-  //Some devices report only one connector of the composite: after the composite was selected that still counts as the composite
-  //until another source is reported
   function selection() {
     const connectors = snapshot().mainConnectors;
     if (connectors === undefined) {
@@ -1990,7 +2066,6 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
     return undefined;
   }
 
-  //The ids of the cameras the D-pad (kind 'move') and the zoom (kind 'zoom') move now (only cameras that can)
   function targets(kind = 'move') {
     const current = selection();
     if (current !== undefined) {
@@ -2007,7 +2082,6 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
     return chosen.filter((camera) => (kind === 'zoom' ? camera.canZoom : camera.canMove)).map((camera) => camera.id);
   }
 
-  //*****[XML]****************************/
   function presetName(preset) {
     const labels = config.presetLabels;
     const label = hasOwn(labels, preset.id) && labels[preset.id] !== null && typeof labels[preset.id] === 'object' ? labels[preset.id][i18n.lang()] : undefined;
@@ -2030,7 +2104,6 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
       }));
     }
     if (!hasControl()) {
-      //A device whose cameras cannot move (or without a camera) still gets the panel, with a note
       pages.push(kit.page({ id: PAGE_CONTROL, name: t('pageControl'), rows: [kit.row({ widgets: [kit.text({ id: W.info, text: t('noPtz') })] })] }));
     } else {
       const rows = [];
@@ -2053,11 +2126,9 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
       }
       pages.push(kit.page({ id: PAGE_CONTROL, name: t('pageControl'), rows }));
     }
-    return kit.panel({ id: PANEL_ID, name: t('panelName'), location: config.location, icon: config.icon, pages });
+    return kit.panel({ id: PANEL_ID, name: t('panelName'), location: config.location, icon: config.icon, order: PANEL_ORDER.CAMERA, pages });
   }
 
-  //*****[Sync]***************************/
-  //Writes a value to a widget unless the widget shows it already
   async function show(id, value) {
     const text = String(value);
     if (!ready || known.get(id) === text) {
@@ -2122,8 +2193,6 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
     syncTracking();
   }
 
-  //*****[Install]************************/
-  //Saves the panel when it changed (or is missing); a saved panel has lost its widget values, so everything is written again
   async function install() {
     clearTimeout(installTimer);
     installTimer = undefined;
@@ -2143,8 +2212,6 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
     syncAll();
   }
 
-  //One install at a time (language, camera and preset changes can come quickly).
-  //While a page of this panel is open the panel is never saved: the request waits until the page is closed or another page opens
   function rebuild() {
     if (ownPageOpen) {
       panelDirty = true;
@@ -2163,11 +2230,17 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
     }
   }
 
-  //*****[Cameras and presets]************/
+  let stoppedOnce = false;
   let camerasBusy = false;
   let camerasAgain = false;
 
-  //A camera connected or disconnected: the selector, the connectors and the panel follow
+  function stopMoving() {
+    if (!stoppedOnce && !camerasReadFailed) {
+      stoppedOnce = true;
+      motion.stopAll(cameras);
+    }
+  }
+
   async function refreshCameras() {
     if (camerasBusy) {
       camerasAgain = true;
@@ -2181,6 +2254,7 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
         camerasReadFailed = next === undefined;
         if (next !== undefined && signature(next) !== signature(cameras)) {
           cameras = next;
+          stopMoving();
           await rebuild();
         }
       } while (camerasAgain);
@@ -2189,7 +2263,6 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
     }
   }
 
-  //Reads the presets of the device; the panel is saved again when the list changed (unless rebuildOnChange is false)
   async function readPresets({ rebuildOnChange }) {
     const list = await listPresets();
     if (list === undefined) {
@@ -2219,7 +2292,6 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
     }
   }
 
-  //One read at a time; a request that arrives while one runs makes it run once more afterwards, so an older read never overwrites a newer one
   let presetsRun;
   let presetsAgain = false;
 
@@ -2250,8 +2322,6 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
     }
   }
 
-  //*****[Live]***************************/
-  //The key of a state of live.js
   function onLive(key, payload) {
     if (key === 'mainSource') {
       syncCamera();
@@ -2259,7 +2329,6 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
       syncTracking();
     } else if (key === 'speakerTrackAvailability') {
       if (updateSupported()) {
-        //The row comes or goes: render the panel again, install it and sync
         rebuild();
       }
     } else if (key === 'cameras') {
@@ -2284,7 +2353,6 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
     }
   }
 
-  //*****[Handlers]***********************/
   const motion = createMotion({ targets, getSpeed: () => speed, tracking, onManual: clearPreset, log });
 
   function storeSpeed() {
@@ -2332,7 +2400,6 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
     }
     busy = true;
     known.set(W.camera, key);
-    //A device that reports only one connector of the composite must not turn the selector back to that camera
     const wasSticky = compositeSticky;
     compositeSticky = key === COMPOSITE;
     let ok = false;
@@ -2345,7 +2412,6 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
       lastTarget = key;
       return;
     }
-    //The widget shows what was pressed: alert and show the real source again
     compositeSticky = wasSticky;
     known.delete(W.camera);
     alert(t('switchFailed'));
@@ -2368,14 +2434,12 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
     known.set(W.presets, preset.id);
     let ok = false;
     try {
-      //A preset is a manual framing: SpeakerTrack is paused like for a manual move, before the preset moves the camera
       await tracking.beforeMove();
       ok = await activatePreset(preset.id);
     } finally {
       busy = false;
     }
     if (ok) {
-      //The list may have changed while the command ran: a preset that is gone has no highlight
       activePreset = presets.some((entry) => entry.id === preset.id) ? preset.id : undefined;
       syncPresets();
       return;
@@ -2442,6 +2506,7 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
   }
 
   async function start() {
+    stopMoving();
     await refreshPresets({ rebuildOnChange: false });
     await rebuild();
   }
@@ -2449,11 +2514,9 @@ function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, support
   return { registerHandlers, start, rebuild, onLive };
 }
 
-//Entry point: the Camera_Control panel with camera presets, pan/tilt/zoom, an optional composite and pausing of tracking
 
 const log = createLogger(macroName);
 
-//A wrong value in the configuration falls back to the default instead of breaking the panel
 function checkConfig() {
   const warn = configWarn(log);
   checkOneOf(config, 'location', LOCATIONS, 'HomeScreenAndCallControls', warn);
@@ -2480,7 +2543,6 @@ function checkConfig() {
   }
 }
 
-//The speed kept in the storage, else the one of the configuration
 async function readSpeed(storage) {
   try {
     const stored = await storage.read(SPEED_KEY);
@@ -2488,14 +2550,12 @@ async function readSpeed(storage) {
       return stored;
     }
   } catch {
-    //Nothing stored yet
   }
   return config.speed;
 }
 
 async function init() {
   checkConfig();
-  //Widget events are listened to from the start; the handlers are registered before the panel exists
   const widgets = createWidgets({ log });
   widgets.start();
   const storage = createStorage({ storageMacro: STORAGE_MACRO, template: STORAGE_TEMPLATE, localScript: macroName, logValues: false });
@@ -2509,20 +2569,23 @@ async function init() {
   const kit = createPanelKit(PREFIX);
   const caps = createCapabilities();
   const live = createLive({ log });
-  //let: a listener may read it before it is assigned (a const would throw)
   let ui = undefined;
   const { supported, init: initSupported, update: updateSupported } = createSupported(caps, live.snapshot);
   const tracking = createTracking({ storage, snapshot: live.snapshot, refresh: live.refresh, supported, log });
-  //The listeners of the live state come before its first read
   live.onChange((key) => tracking.onLive(key));
   live.onChange((key, payload) => ui && ui.onLive(key, payload));
   await live.start();
   await initSupported();
   await tracking.start();
+  const bus = createBus({ from: macroName, log });
+  bus.subscribe(TOPICS.TRACKING_SET, (data) => {
+    if (data && typeof data.on === 'boolean') {
+      tracking.manualChange();
+    }
+  });
+  bus.start();
   const speed = await readSpeed(storage);
-  //undefined: the read failed (the ui reads again when a page opens); [] is a device without a camera
   const cameras = await readCameras(log);
-  //No await between reading the cameras and the ui, so no camera event is missed
   ui = createUi({ kit, widgets, storage, i18n, log, snapshot: live.snapshot, refresh: live.refresh, supported, updateSupported, tracking, cameras, speed });
   ui.registerHandlers();
   i18n.onChange(() => ui.rebuild());

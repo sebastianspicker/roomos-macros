@@ -3,12 +3,21 @@ import { message } from './macro-harness.js';
 
 export const envelope = (topic, data, from = 'Fake_Sender') => JSON.stringify({ v: 1, from, topic, data });
 
-// A message from another macro arrives
-export const fromPeer = (mock, topic, data, from) => message(mock, envelope(topic, data, from));
+// mock -> { topic: data }: what the other macros published last
+const peerStates = new WeakMap();
+
+// A message from another macro arrives. It is the owner of the topic: with answering() it answers later queries with this state
+export function fromPeer(mock, topic, data, from) {
+  peerStates.set(mock, { ...peerStates.get(mock), [topic]: data });
+  return message(mock, envelope(topic, data, from));
+}
+
+// A message of somebody who does not own the topic: the owner still answers with its own state
+export const forged = (mock, topic, data) => message(mock, envelope(topic, data, 'Somebody'));
 
 // extraCommands entry for Message Send of a device with macros that answer the queries of the macro under test
-// (answers: { topic: data }; a topic without an entry gets no answer)
-export function answering(answers, { from } = {}) {
+// (answers: { topic: data }, until fromPeer sends another state; a topic without an entry gets no answer)
+export function answering(initial = {}, { from } = {}) {
   return {
     'message send': (args, _body, { mock, emitLater }) => {
       mock.records.push({ kind: 'message send', args });
@@ -20,6 +29,7 @@ export function answering(answers, { from } = {}) {
         sent = undefined;
       }
       const topic = sent?.data?.topic;
+      const answers = { ...initial, ...peerStates.get(mock) };
       if (sent?.topic === '$query' && Object.hasOwn(answers, topic)) emitLater('Message Send', { Text: envelope(topic, answers[topic], from) });
       return {};
     }

@@ -288,7 +288,8 @@ export function createGuard({ mute, privacy, storage, i18n, log }) {
       Title: i18n.t('alertTitle'),
       Text: i18n.t('guardText'),
       FeedbackId: GUARD_FEEDBACK_ID,
-      'Option.1': i18n.t('guardUnmute'),
+      'Option.1': i18n.t('guardStay'),
+      'Option.2': i18n.t('guardUnmute'),
       Duration: GUARD_PROMPT_SECONDS
     }), COMMAND_TIMEOUT_MS, 'Prompt Display'));
   }
@@ -363,7 +364,7 @@ export function createGuard({ mute, privacy, storage, i18n, log }) {
 
   //ASSUMPTION, to verify on a device: Event UserInterface Message Prompt Response has { FeedbackId, OptionId } (the number of the option)
   async function onPromptResponse(event) {
-    if (!event || event.FeedbackId !== GUARD_FEEDBACK_ID || String(event.OptionId) !== '1') {
+    if (!event || event.FeedbackId !== GUARD_FEEDBACK_ID || String(event.OptionId) !== '2') {
       return;
     }
     promptShown = false;

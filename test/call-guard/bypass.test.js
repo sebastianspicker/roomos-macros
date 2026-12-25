@@ -27,12 +27,12 @@ test('an invalid PIN: an error, no button', async () => {
 test('with a valid PIN the button is saved, with the prefix, at the configured location', async () => {
   const run = await boot({ overrides: { bypass: { pin: PIN, location: 'ControlPanel' } } });
   const xml = run.mock.panelXml.get(PANEL);
-  assert.match(xml, /<Name>Allow other call<\/Name>/);
+  assert.match(xml, /<Name>Allow call \(PIN\)<\/Name>/);
   assert.match(xml, /<Location>ControlPanel<\/Location>/);
   assert.ok(run.mock.macros.has(STORAGE_NAME));
   assertContract(run.mock, { prefix: PREFIX });
   const german = await boot({ overrides: { ...WITH_BYPASS, language: 'de' } });
-  assert.match(german.mock.panelXml.get(PANEL), /<Name>Anderen Anruf erlauben<\/Name>/);
+  assert.match(german.mock.panelXml.get(PANEL), /<Name>Anruf freigeben \(PIN\)<\/Name>/);
 });
 
 test('button, PIN, then every call is allowed for the configured minutes; the button shows the time', async () => {
@@ -49,7 +49,7 @@ test('button, PIN, then every call is allowed for the configured minutes; the bu
   await advance(run, 2 * MINUTE);
   assert.equal(labels(run.mock).at(-1), 'Calls allowed: 3 min');
   await advance(run, 3 * MINUTE + 20000);
-  assert.equal(labels(run.mock).at(-1), 'Allow other call');
+  assert.equal(labels(run.mock).at(-1), 'Allow call (PIN)');
   await calls(run, [outgoing('4', 'x@evil.example')]);
   assert.deepEqual(disconnects(run.mock), [{ CallId: 1 }, { CallId: 4 }], 'blocked again after the time');
   assertContract(run.mock, { prefix: PREFIX });
@@ -85,16 +85,17 @@ test('a tap while the bypass runs shows the time left with End now and asks no P
   assert.equal(prompts(run.mock).length, before);
   assert.equal(endPrompts(run.mock).length, 1);
   assert.equal(endPrompts(run.mock)[0].Text, 'Other calls are allowed for another 6 min.');
-  assert.equal(endPrompts(run.mock)[0]['Option.1'], 'End now');
+  assert.equal(endPrompts(run.mock)[0]['Option.1'], 'Close', 'the option that changes nothing comes first');
+  assert.equal(endPrompts(run.mock)[0]['Option.2'], 'End now');
   //Close changes nothing
-  promptResponse(run.mock, 'prjCG_fb_end', '2');
+  promptResponse(run.mock, 'prjCG_fb_end', '1');
   await advance(run, 100);
   await calls(run, [outgoing('1', 'x@evil.example')]);
   assert.deepEqual(disconnects(run.mock), []);
   //End now ends it
-  promptResponse(run.mock, 'prjCG_fb_end', '1');
+  promptResponse(run.mock, 'prjCG_fb_end', '2');
   await advance(run, 100);
-  assert.equal(labels(run.mock).at(-1), 'Allow other call');
+  assert.equal(labels(run.mock).at(-1), 'Allow call (PIN)');
   await calls(run, [outgoing('2', 'x@evil.example')]);
   assert.deepEqual(disconnects(run.mock), [{ CallId: 2 }]);
   assert.ok(run.mock.logs.some((l) => l.level === 'info' && JSON.stringify(l.args).includes('ended from the button')));
@@ -108,7 +109,7 @@ test('a clock that is set back does not make the bypass longer: it ends', async 
   await advance(run, 10000);
   await calls(run, [outgoing('1', 'x@evil.example')]);
   assert.deepEqual(disconnects(run.mock), [{ CallId: 1 }]);
-  assert.equal(labels(run.mock).at(-1), 'Allow other call');
+  assert.equal(labels(run.mock).at(-1), 'Allow call (PIN)');
 });
 
 test('the time is counted in ticks: a clock that jumps forward ends the bypass at once, not later', async () => {
@@ -134,7 +135,7 @@ test('standby ends the bypass', async () => {
   await unlock(run);
   run.mock.setStatus('Standby State', 'Standby');
   await advance(run, 100);
-  assert.equal(labels(run.mock).at(-1), 'Allow other call');
+  assert.equal(labels(run.mock).at(-1), 'Allow call (PIN)');
   await calls(run, [outgoing('1', 'x@evil.example')]);
   assert.deepEqual(disconnects(run.mock), [{ CallId: 1 }]);
 });
@@ -176,4 +177,17 @@ test('bypass.minutes outside 1 to 60 falls back to 10 with a warning', async () 
   await unlock(run);
   assert.equal(labels(run.mock).at(-1), 'Calls allowed: 10 min');
   assert.equal(run.mock.logs.filter((l) => l.level === 'warn' && JSON.stringify(l.args).includes('bypass.minutes')).length, 1);
+});
+
+test('a PIN input that another prompt replaced is shown again with the next tap', async () => {
+  const run = await boot({ overrides: WITH_BYPASS });
+  await tap(run);
+  await tap(run);
+  assert.equal(prompts(run.mock).length, 1, 'a double tap asks once');
+  await advance(run, 5000);
+  await tap(run);
+  assert.equal(prompts(run.mock).length, 2);
+  await enterPin(run);
+  await calls(run, [outgoing('1', 'x@evil.example')]);
+  assert.deepEqual(disconnects(run.mock), [], 'one entry of the PIN is enough');
 });

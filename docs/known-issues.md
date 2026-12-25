@@ -22,8 +22,8 @@ device answers differently, a feature can stay silent or fail.
 - Standby ends USB mode. If the device goes to standby during a USB session, USB mode ends, as it did in Cisco's
   original macro. We don't know yet whether a Room 55 with a running laptop picture goes to standby at all. If it
   happens, touch the panel to wake the device and start USB mode again, and tell us when it happened.
-- If the device refuses a setting that USB mode can't work without, USB mode ends with the alert "USB Mode Could Not
-  Start" ("USB-Modus konnte nicht starten") and the room is set back. Please send the log line that names the setting.
+- If the device refuses a setting that USB mode can't work without, USB mode ends with the alert "Laptop mode could
+  not start" ("Laptop-Modus konnte nicht starten") and the room is set back. Please send the log line that names the setting.
 
 ## Zoom and SIP calls
 
@@ -34,22 +34,15 @@ device answers differently, a feature can stay silent or fail.
   Zoom call is hung up the next time the macros restart.
 - A call that was allowed through Call_Guard's PIN button is hung up if the macros restart during that call, for
   example when someone saves a macro. Don't save macros while such a call is running.
-- If you join a Zoom meeting as host without a host key, you join as a participant, but the panel still shows the host
-  buttons such as "End meeting". They don't work for a participant.
-- A typo in Join_Zoom's `clearCallHistory` setting keeps the call history, and with it the passcode in the recent
-  calls. Check the setting after editing it.
 - A failed call now writes its cause to the log, in a line "The call could not be set up" with `Cause_Type` and
   `Cause_Value`. Please include that line when you report a call that didn't connect.
 
 ## Panels and room settings
 
-- Once Settings_Pro's "Hide all UI" has hidden the whole user interface, there is no way back on the touch panel. Set
-  the configuration `UserInterface Features HideAll` back to `False` in the web interface of the device.
-- Room_Reset catches up on a reset it skipped while privacy mode or USB mode was on as soon as that mode ends, even
-  hours later, and stops a running presentation. End privacy mode before the next lecture starts, or check the room
-  afterwards.
-- Soft_Mute's privacy mode ends by itself after a call if the device unmutes the microphones when a call ends. Switch
-  privacy mode on again after the call.
+- Once Settings_Pro's "Hide all UI" has hidden the whole user interface, there is no way back on the touch panel. The
+  macro asks before it does that. Set
+  the configuration `UserInterface Features HideAll` back to `False` in the web interface of the device. With the option
+  `restoreUiOnStandby` of Settings_Pro, the user interface comes back when the device goes into standby.
 - If the storage macro of Image_Tuning or Audio_Tuning is deleted, the tuned values become the new starting point, and
   "Reset" then changes nothing although it reports success. Don't delete those storage macros.
 - If `xapi.doc` doesn't answer when Image_Tuning or Audio_Tuning starts, the panel stays as it was and the settings are
@@ -63,12 +56,10 @@ This concerns Help_Button, Call_Feedback, Health_Monitor and Room_Usage.
 
 - The device's HTTP client has to be on (`HttpClient Mode: On`). Messages wait until it is, and are sent as soon as you
   switch it on.
-- If one of several targets fails for a long time, the others wait too. Use one target per macro for now.
-- Health_Monitor's example for the INOGENI watches a video input, but the INOGENI is connected to a video output. Don't
-  copy that example as it is.
 - Room_Usage's figures name nobody, but they can point to a person: a people count of 1 or 2 in a small room at a
-  known time is enough. The optional no-show message gives the times of one booking, which tells who booked the room.
-  It is off by default. Talk to your data protection officer before you switch it on.
+  known time is enough. Set `metrics.minPeople` to `3` to leave such counts out. The optional no-show message gives the
+  times of one booking, which tells who booked the room. It is off by default. Talk to your data protection officer
+  before you switch it on.
 
 ## Storage on the device
 
@@ -80,7 +71,8 @@ macros still use storage. The two diagnostic macros can be deleted after the dev
 [Open an issue](https://github.com/sebastianspicker/roomos-macros/issues/new/choose) with the bug report template. Please include:
 
 1. The device model (for example Room 55) and the RoomOS version. The web interface of the device shows both.
-2. The macro and its version, from the second line of the macro in the Macro Editor (for example `Join_Zoom 1-0-3`).
+2. The macro and its version, from the second line of the macro in the Macro Editor (for example `Join_Zoom 1-1-0`).
+   USB_Mode_Version_2 has it in the `Version:` line of its header.
 3. What you did, what happened and what you expected, with the time to the minute.
 4. The log lines around that time, copied from the log in the Macro Editor. The macros don't log PINs, passcodes or
    phone numbers, but check before you post.

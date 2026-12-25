@@ -1,5 +1,5 @@
 /********************************************************
-Join_Zoom 1-0-5
+Join_Zoom 1-1-0
 
 Join Zoom meetings from the touch panel with one macro: a form (meeting ID, passcode, role, host key) or step-by-step prompts,
 the Zoom dial string with the advanced options, an optional personal room (with an optional PIN), the in-call panel "Zoom Tools"
@@ -33,6 +33,18 @@ SOFTWARE.
 Rewrite: Sebastian J. Spicker
 
 Changelog:
+   1-1-0  The file holds no comments any more outside this header and the settings (smaller); Ending the meeting for
+          everybody asks first; the history entry of a call shown under another domain is removed; a wrong
+          clearCallHistory counts as true; The log says how to repair a damaged storage macro; A device that does not
+          answer the language read no longer stops the start; the storage is also created when the list of macros
+          failed at the start; a panel is saved again when its hash could not be stored; A PIN prompt that is gone is
+          shown again with the next tap; Host buttons only with a host key; with two Zoom calls the tools follow the
+          one that is left; the meeting ID of the personal room is no longer in the saved panel; the idle timer leaves
+          an open input of the personal room alone; Clearer texts; "Delete stored data" asks before it deletes the
+          personal room; the panel "Zoom controls" in a call; a fixed place among the buttons; The question before the
+          personal room is deleted ends after two minutes and with every reset of the form; Clearing the history never
+          takes an older call; a call that was only guessed after a dial without an answer gets no PIN and is not hung
+          up
    1-0-5  Hangs up only a call that is surely the dialled one; Recents cleanup also after a newer entry
    1-0-3  A call that could not be set up is logged with its Cause_Type and Cause_Value (no meeting ID, passcode or CauseString)
    1-0-3  The call the macro dialled itself gets the Zoom Tools and the history clearing whatever domain the device shows (Zoom X by Telekom)

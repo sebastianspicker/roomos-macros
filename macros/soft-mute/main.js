@@ -49,9 +49,10 @@ function checkConfig() {
     config.privacy.enabled = config.privacy.enabled === true;
     config.privacy.muteVideo = config.privacy.muteVideo !== false;
     config.privacy.doNotDisturb = config.privacy.doNotDisturb !== false;
+    config.privacy.endOnStandby = config.privacy.endOnStandby !== false;
   } else {
     log.warn({ 'Message': 'privacy must be an object, privacy mode is switched off', 'Associated_Function': 'checkConfig()' });
-    config.privacy = { enabled: false, muteVideo: true, doNotDisturb: true };
+    config.privacy = { enabled: false, muteVideo: true, doNotDisturb: true, endOnStandby: true };
   }
   checkFlags(config, [['keepMutedAfterCall', false], ['muteOnWake', false], ['muteOnCallStart', false], ['removeUpstreamPanel', true]], configWarn(log));
   config.muteGuard = checkGuard(config.muteGuard);

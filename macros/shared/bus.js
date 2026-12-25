@@ -4,7 +4,7 @@ import { withTimeout, isPlainObject } from './xapi.js';
 import { createLogger } from './log.js';
 
 const COMMAND_TIMEOUT_MS = 15000;
-//The real limit of Message Send is unverified: 255 is a conservative value until it is checked on a device.
+//The API documents 8192 characters for Message Send (RoomOS 11.28); 255 is a cautious value until that is checked on a device.
 //A longer Text is not sent at all rather than cut or rejected by the device
 const MAX_TEXT_LENGTH = 255;
 //Received texts above this are ignored before JSON.parse
@@ -20,7 +20,8 @@ export const TOPICS = {
   ROOM_RESET: 'room-reset/done',
   ROOM_RESET_REQUEST: 'room-reset/request',
   SCHEDULER_REBOOT: 'scheduler/reboot',
-  ROOM_OCCUPIED: 'room/occupied'
+  ROOM_OCCUPIED: 'room/occupied',
+  TRACKING_SET: 'camera/tracking-set'
 };
 
 //True when a parsed value has an own key named __proto__ at any depth

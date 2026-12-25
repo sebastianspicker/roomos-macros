@@ -30,8 +30,9 @@ export function createDisplay({ i18n, log }) {
       Title: i18n.t('promptTitle'),
       Text: text,
       FeedbackId: FB_END,
-      'Option.1': i18n.t('optionEnd'),
-      'Option.2': i18n.t('optionContinue'),
+      //The option that changes nothing comes first, in every question of the collection
+      'Option.1': i18n.t('optionContinue'),
+      'Option.2': i18n.t('optionEnd'),
       Duration: PROMPT_SECONDS
     }), COMMAND_TIMEOUT_MS, 'Prompt Display'));
   }
@@ -43,7 +44,7 @@ export function createDisplay({ i18n, log }) {
 
   function start() {
     //ASSUMPTION, to verify on a device: Event UserInterface Message Prompt Response has { FeedbackId, OptionId } (the number of the option,
-    //1 = End call). Only that option of this prompt ends the calls; Continue, a dismissed or timed out prompt do nothing
+    //2 = End call). Only that option of this prompt ends the calls; Keep call, a dismissed or timed out prompt do nothing
     listen(xapi.Event, ['UserInterface', 'Message', 'Prompt', 'Response'], guarded(log, 'Handling the prompt', (event) => {
       if (event && event.FeedbackId === FB_END && String(event.OptionId) === OPTION_END && Date.now() <= promptUntil) {
         promptUntil = 0;

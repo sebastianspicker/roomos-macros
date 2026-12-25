@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   boot, cleanup, until, quiesce, settle, click, hasCommand, usbState, usbStore, storageWith, room55StoredDefaults, timers,
   assertNoUnexpectedLogs, storedBoot, usbConfig, bootEnabled, alertTitles, panelUpdates, configSets, savedDefaults, selfviewSets,
-  ENABLE, DISABLE, PRESENTING, MACRO_NAME, ALERT, INCOMPLETE, LINE_MODE, LINE_TYPE
+  ENABLE, DISABLE, PRESENTING, MACRO_NAME, ALERT, INCOMPLETE, LINE_MODE, LINE_TYPE, replaceIn
 } from './harness.js';
 
 after(cleanup);
@@ -477,7 +477,7 @@ test('without saved defaults, disabling applies the safe restore and marks it in
   assert.equal(mock.getConfig('Audio Output Line 1 Mode'), 'Off', 'microphones off the line output');
   assert.equal(mock.getConfig('Audio Output HDMI 2 Mode'), 'On', 'HDMI 2 audio back on');
   assert.equal(mock.commandsOf('video selfview set').at(-1).args.FullscreenMode, 'Off', 'self-view fullscreen off');
-  assert.ok(mock.commandsOf(ALERT).some((c) => c.args?.Title === 'Settings Not Fully Restored'), 'restore incomplete alert');
+  assert.ok(mock.commandsOf(ALERT).some((c) => c.args?.Title === 'Settings not fully restored'), 'restore incomplete alert');
   // The UI is back after this single Disable: Enable visible, Disable hidden, nothing left to press
   assert.equal(panelUpdates(mock, 'prjUSB_widget_disabled', mark).at(-1), 'Auto', 'Enable button visible');
   assert.equal(panelUpdates(mock, 'prjUSB_widget_enabled', mark).at(-1), 'Hidden', 'Disable button hidden');
@@ -533,4 +533,82 @@ test('restore: a new Enable within the 30 s cancels the retry', T, async () => {
   assert.equal(await timers.step(mock), true);
   assert.equal(configSets(mock, LINE_TYPE, sets).length, 0, 'the retry restored nothing');
   assert.equal(usbState(mock), true, 'USB mode stays on');
+});
+
+test('a setting that was changed after an incomplete restore is kept, only what USB mode left behind comes from the stored defaults', T, async () => {
+  const mock = await boot({
+    ...storedWith(baseSaved(), INCOMPLETE_STATUS),
+    //the HDMI 2 audio is still off from USB mode; since then somebody chose the loudspeaker for the line output
+    config: { 'Audio Output HDMI 2 Mode': 'Off', [LINE_MODE]: 'On', [LINE_TYPE]: 'Loudspeaker', 'Video Monitors': 'Single' }
+  });
+  await settle(mock);
+  click(mock, ENABLE);
+  await until(() => usbState(mock) === true, { message: 'USB mode on' });
+  await quiesce(mock);
+  click(mock, DISABLE);
+  await until(() => usbState(mock) === false, { message: 'USB mode off' });
+  await quiesce(mock);
+  assert.equal(mock.getConfig(LINE_TYPE), 'Loudspeaker');
+  assert.equal(mock.getConfig('Audio Output HDMI 2 Mode'), 'On');
+});
+
+test('outside USB mode the start does not touch the role and the offset of output 2 of a room with two screens', T, async () => {
+  const roles = { 'Video Output Connector 2 MonitorRole': 'Auto', [OFFSET_2]: '-1' };
+  const mock = await boot({ ...storedBoot(false), config: { 'Video Monitors': 'Dual', ...roles } });
+  await settle(mock);
+  assert.deepEqual(mock.configLog.filter((entry) => entry.path in roles), []);
+});
+
+test('what USB mode left behind after an incomplete restore never becomes the default: HideAll, the capture resolution, the safe values', T, async () => {
+  const RESOLUTION = 'Video Output Connector 2 Resolution';
+  const HIDE = 'UserInterface Features HideAll';
+  const saved = { ...baseSaved(), audioOut_1: { mode: 'On', outputType: 'Loudspeaker' }, outputResolution_capture: '3840_2160_30', outputResolution_connector: 2 };
+  const mock = await boot({
+    ...storedWith(saved, INCOMPLETE_STATUS),
+    edit: replaceIn("captureOutputResolution: ''", "captureOutputResolution: '1920_1080_60'"),
+    //the line output has the safe value, hidden UI and resolution are those of USB mode
+    config: { [HIDE]: 'True', [RESOLUTION]: '1920_1080_60', [LINE_MODE]: 'Off', [LINE_TYPE]: 'Loudspeaker', [HDMI_2]: 'On', 'Video Monitors': 'Single' }
+  });
+  await settle(mock);
+  click(mock, ENABLE);
+  await until(() => usbState(mock) === true, { message: 'USB mode on' });
+  await quiesce(mock);
+  click(mock, DISABLE);
+  await until(() => usbState(mock) === false, { message: 'USB mode off' });
+  await quiesce(mock);
+  assert.deepEqual([HIDE, RESOLUTION, LINE_MODE, LINE_TYPE].map((path) => mock.getConfig(path)), ['False', '3840_2160_30', 'On', 'Loudspeaker']);
+});
+
+test('Video Monitors Auto after an incomplete restore: a room that is not set for USB mode any more is left alone', T, async () => {
+  const mock = await boot({
+    ...storedWith(baseSaved(), INCOMPLETE_STATUS),
+    config: { 'Video Monitors': 'Auto', [LINE_MODE]: 'On', [LINE_TYPE]: 'Loudspeaker' }
+  });
+  await quiesce(mock);
+  assert.deepEqual([LINE_MODE, LINE_TYPE].map((path) => mock.getConfig(path)), ['On', 'Loudspeaker']);
+});
+
+test('a start that ends before it changed anything does not cancel the retry of the restore', T, async () => {
+  const mock = await boot({ ...storedWith(baseSaved()), config: usbConfig, status: PRESENTING });
+  await settle(mock);
+  timers.hold(30000);
+  mock.failConfigSet(LINE_MODE, undefined, { times: 2 });
+  click(mock, DISABLE);
+  await until(() => timers.waiting() === 1, { message: 'the retry is planned' });
+  await quiesce(mock);
+  assert.equal(mock.getConfig(LINE_MODE), 'On');
+  mock.setStatus('SystemUnit State NumberOfActiveCalls', '1');
+  click(mock, ENABLE);
+  await quiesce(mock);
+  assert.ok(alertTitles(mock).includes('A call is running'));
+  await timers.step(mock);
+  assert.equal(mock.getConfig(LINE_MODE), 'Off');
+  assert.deepEqual(usbStore(mock).usbMode_Status, { state: false, fts: false });
+});
+
+test('Video Monitors Auto after an incomplete restore: a user interface that is still hidden is shown again', T, async () => {
+  const HIDE = 'UserInterface Features HideAll';
+  const mock = await boot({ ...storedWith(baseSaved(), INCOMPLETE_STATUS), config: { 'Video Monitors': 'Auto', [HIDE]: 'True' } });
+  await quiesce(mock);
+  assert.equal(mock.getConfig(HIDE), 'False');
 });

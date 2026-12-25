@@ -334,3 +334,28 @@ test('a restart after the start of a booking suppresses the no-show notice', asy
   await advance(second, 20 * MINUTE);
   assert.equal(events(second.mock, 'no-show').length, 0);
 });
+
+test('people who come in after the end of an interval count for the next one', async () => {
+  const run = await boot({ status: { ...RICH, [PEOPLE]: '1' } });
+  const boundary = Date.parse(at(15));
+  await advance(run, boundary - run.clock.now + 1);
+  assert.equal(events(run.mock, 'room-usage').length, 0, 'the sample that closes the interval comes later');
+  set(run, PEOPLE, '9');
+  await advance(run, 500);
+  set(run, PEOPLE, '6');
+  await advance(run, 16 * MINUTE);
+  assert.deepEqual(events(run.mock, 'room-usage').map((fields) => [fields.peopleMax, fields.peopleAvg]), [[1, 1], [9, 6]]);
+});
+
+test('metrics.minPeople: few people are not counted in the message, an empty room and more people are', async () => {
+  const overrides = { ...TARGETS, metrics: { minPeople: 3 } };
+  const run = await boot({ overrides, status: { ...RICH, [PEOPLE]: '2' } });
+  await advance(run, 16 * MINUTE);
+  set(run, PEOPLE, '0');
+  await advance(run, 15 * MINUTE);
+  set(run, PEOPLE, '3');
+  await advance(run, 30 * MINUTE);
+  const sent = events(run.mock, 'room-usage');
+  assert.deepEqual([sent[0].peopleBelow, sent[0].peopleMax, sent[0].peopleAvg, sent[0].peopleSamples], [3, undefined, undefined, undefined]);
+  assert.deepEqual([sent.at(-1).peopleBelow, sent.at(-1).peopleMax], [undefined, 3]);
+});

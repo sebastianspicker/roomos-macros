@@ -194,7 +194,7 @@ test('a dial that ends with another cause before it connected shows the alert', 
   run.mock.emit('CallDisconnect', { CallId: '1', CauseType: 'RemoteDisconnect' });
   await advance(run);
   assert.equal(alerts(run.mock).length, 1);
-  assert.match(alerts(run.mock)[0].Text, /could not be connected/);
+  assert.match(alerts(run.mock)[0].Text, /could not be called/);
 });
 
 test('a call that does not connect within two minutes shows the alert and frees the next dial', async () => {
@@ -216,20 +216,20 @@ test('a host call that connects while the dial is answered gets the host page', 
     extraCommands: {
       dial: (args, _body, api) => {
         api.mock.records.push({ kind: 'dial', args });
-        api.status.set('Call', [{ id: '1', Status: 'Connected', CallType: 'Video', RemoteNumber: args.Number }]);
+        api.status.set('Call', [{ id: '1', Status: 'Connected', CallType: 'Video', RemoteNumber: '123456789@zoomcrc.com' }]);
         return { CallId: 1 };
       }
     }
   });
-  //host with an empty host key: the dial string alone does not tell the host
+  //the device shows the call without the host key: the number alone does not tell the host
   await tap(run, W.meetingIdEnter);
   await answer(run, FB.meetingId, '123456789');
   await tap(run, W.passcodeEnter);
   await answer(run, FB.passcode, '4242');
   await tap(run, W.role, 'host');
-  await answer(run, FB.hostKey, '');
+  await answer(run, FB.hostKey, '12345678');
   await tap(run, W.connect);
-  assert.deepEqual(dials(run.mock), ['123456789.4242.504@zoomcrc.com']);
+  assert.deepEqual(dials(run.mock), ['123456789.4242.504.12345678@zoomcrc.com']);
   await advance(run);
   assert.ok(run.mock.panels.has(TOOLS_PANEL));
   assert.ok(hasWidget(run.mock, tool('ToggleRecord'), TOOLS_PANEL), 'host page');

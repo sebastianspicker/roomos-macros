@@ -5,7 +5,7 @@ export const config = {
   location: 'ControlPanel',
 
   // Icon of the panel button. The name must be an icon that RoomOS has built in (for example 'Volume', 'Microphone', 'Sliders')
-  icon: 'Volume',
+  icon: 'Media',
 
   // The settings on the panel, in this order. A setting the device does not have is left out. Everyday settings:
   // 'DefaultVolume', 'RingVolume', 'LineLevel', 'OutputHdmiLevel', 'MicLevel', 'MicNoiseReduction', 'MicDereverberation',
@@ -26,7 +26,8 @@ export const config = {
   // Connector settings are looked for on the connectors 1 to maxConnectors (1 to 16)
   maxConnectors: 8,
 
-  // The connectors to offer per type, e.g. { Microphone: [2, 3] }; [] means all that were found. HDMI is the HDMI input, Line the line
+  // The connectors to offer per type; [] means all that were found. Keep every type in the list (the deploy tool compares it), e.g.
+  // connectors: { Microphone: [2, 3], USBMicrophone: [], HDMI: [], Line: [], OutputHDMI: [], USBC: [] }. HDMI is the HDMI input, Line the line
   // out, OutputHDMI the HDMI output, USBC the USB-C input
   connectors: { Microphone: [], USBMicrophone: [], HDMI: [], Line: [], OutputHDMI: [], USBC: [] },
 
@@ -37,7 +38,7 @@ export const config = {
   // written to the sections given. 0 = off. Use an equalizer that the Audio Console does not use
   eqEditor: { equalizerId: 0, sections: [1, 2, 3] },
 
-  // Looks of the administrator, at most 6, each with a button on the page "Profiles", e.g.
+  // Looks of the administrator, at most 6, each with a button on the page "My settings", e.g.
   // looks: [{ name: { en: 'Lecture', de: 'Vortrag' }, values: { DefaultVolume: 60, 'MicLevel.2': 18, NoiseRemoval: 'On' } }]
   looks: [],
 

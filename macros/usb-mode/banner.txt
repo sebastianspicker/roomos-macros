@@ -30,9 +30,9 @@ or implied.
  *                    	Ported to ES modules for the QuickJS macro runtime (RoomOS 11.28+),
  *                    	so USB Mode keeps working after the CommonJS/transpile deprecation
  *
- * Version: 2-6-2
+ * Version: 2-7-0
  * Released: 03/24/21
- * Last Update: 11/08/2026
+ * Last Update: 12/25/2026
  *    2-2-12: QuickJS / ES module fix for RoomOS 11.28+ (no more CommonJS globals) - Sebastian J. Spicker
  *    2-3-0:  Refactor, English/German texts, storage compatible with other macros - Sebastian J. Spicker
  *    2-4-0:  Grace period for HDMI dropouts, recovery after a reboot in USB mode, HideAll restored,
@@ -50,6 +50,18 @@ or implied.
  *            where it is; the settings an incomplete restore could not set are tried once more after 30 s - Sebastian J. Spicker
  *    2-6-2:  Enable is refused with an alert while the privacy mode of Soft_Mute is on (USB mode would otherwise keep its
  *            muted microphones and Do Not Disturb as the room defaults) - Sebastian J. Spicker
+ *    2-7-0:  The file holds no comments any more outside this header and the settings (smaller); The log says how to
+ *            repair a damaged storage macro; USB mode does not start during a call; it ends with an alert when the
+ *            laptop gets no camera picture; Outside USB mode the role and offset of output 2 are only set for the
+ *            touch panel avatar on a single screen; A restart in USB mode survives a platform read that fails; Video
+ *            Monitors set to Auto, or native passthrough switched on meanwhile, no longer leave the room in USB mode;
+ *            The capture resolution is restored also when its option was removed; changes made after an incomplete
+ *            restore are kept; The welcome prompt goes away with USB mode; the example PIN 0000 gives a warning; The
+ *            buttons are called "Meeting on my laptop" and "End laptop mode" and come first on the home screen; a new
+ *            name, icon, colour or place reaches rooms that have the buttons already; shorter texts that name AV/IT
+ *            support; Settings that USB mode left behind (HideAll, capture resolution, safe values) never become the
+ *            defaults; a start that ends or is refused before it began changes nothing; privacy is checked again
+ *            right before the start - Sebastian J. Spicker
  *
  *    This USB Mode macro requires additional hardware for full operation
  *       Please review the setup documentation before you proceed

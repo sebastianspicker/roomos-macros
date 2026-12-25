@@ -1,7 +1,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  boot, restart, cleanupAll, advance, widget, tool, hasWidget, TOOLS_PANEL, dtmf, connectCall, endCall, setCalls, logs
+  boot, restart, cleanupAll, advance, widget, tool, hasWidget, TOOLS_PANEL, dtmf, connectCall, endCall, setCalls, logs, choose
 } from './helpers.js';
 import { joinPanel, soundsPlayed, OFF } from './flow.js';
 
@@ -27,6 +27,7 @@ test('the Zoom Tools are saved when a Zoom call connects and removed when it end
   await connectCall(run, ZOOM);
   assert.equal(shown(run.mock), true);
   assert.equal(run.mock.panels.get(TOOLS_PANEL).Visibility, 'Auto');
+  assert.match(run.mock.panelXml.get(TOOLS_PANEL), /<Order>1<\/Order>.*<Location>CallControls<\/Location><Icon>Sliders<\/Icon><Name>Zoom controls<\/Name>/);
   await endCall(run);
   assert.equal(shown(run.mock), false);
 });
@@ -62,14 +63,19 @@ test('the host page only for a host call: a participant has no host buttons', as
   assert.equal(hasWidget(run.mock, tool('AdmitWaitingRoomParticipants'), TOOLS_PANEL), false);
 });
 
-test('a call that was dialled as host has the host page', async () => {
+test('a call that was dialled as host with a host key has the host page, without a key it is a participant for Zoom', async () => {
   const run = await boot({ overrides: OFF });
-  await joinPanel(run, { hostKey: '' });
+  await joinPanel(run, { hostKey: '12345678' });
   await connectCall(run, '123456789.4242.504@zoomcrc.com');
   assert.equal(hasWidget(run.mock, tool('ToggleRecord'), TOOLS_PANEL), true);
   assert.equal(hasWidget(run.mock, tool('AdmitWaitingRoomParticipants'), TOOLS_PANEL), true);
   assert.equal(hasWidget(run.mock, tool('EnterWaitingRoom'), TOOLS_PANEL), false);
   assert.equal(hasWidget(run.mock, tool('DualScreenMode'), TOOLS_PANEL), false);
+  cleanupAll();
+  const without = await boot({ overrides: OFF });
+  await joinPanel(without, { hostKey: '' });
+  await connectCall(without, '123456789.4242.504@zoomcrc.com');
+  assert.equal(hasWidget(without.mock, tool('ToggleRecord'), TOOLS_PANEL), false);
 });
 
 test('a remote number with the host-key form is a host call, one without the host key is not', async () => {
@@ -449,4 +455,71 @@ test('clearCallHistory false: a failed dial clears nothing', async () => {
   await advance(run, 130000);
   assert.deepEqual(run.mock.recordsOf('callhistory get'), []);
   assert.deepEqual(deletes(run.mock), []);
+});
+
+test('clearCallHistory finds the entry of a dialled call that the device shows under another domain', async () => {
+  const run = await boot({ overrides: { ...OFF, clearCallHistory: true } });
+  run.mock.history = [{ CallHistoryId: '8', CallbackNumber: 'sip:other@example.test' }];
+  await joinPanel(run);
+  await connectCall(run, '123456789.4242.504@lej.zmeu.us');
+  run.mock.history.unshift({ CallHistoryId: '9', CallbackNumber: 'sip:123456789.4242.504@lej.zmeu.us' });
+  await endCall(run);
+  await advance(run, 6000);
+  assert.deepEqual(deletes(run.mock), ['9']);
+});
+
+test('a clearCallHistory that is no true or false clears', async () => {
+  const run = await boot({ overrides: { ...OFF, clearCallHistory: 'yes' } });
+  run.mock.history = [];
+  await connectCall(run, ZOOM);
+  written(run.mock);
+  await endCall(run);
+  await advance(run, 6000);
+  assert.deepEqual(deletes(run.mock), ['9']);
+});
+
+//*****[End the meeting for everybody]*****/
+const END_FB = 'prjZOOM_fb_end_meeting';
+const endCodes = (mock) => dtmf(mock).filter((args) => args.DTMFString === '*175').length;
+
+test('ending the meeting for everybody asks first, and only the second option sends the code', async () => {
+  const run = await boot();
+  await connectCall(run, HOST);
+  await press(run, 'EndMeeting');
+  assert.equal(endCodes(run.mock), 0, 'the tap alone sends nothing');
+  const prompt = run.mock.ui.filter((entry) => entry.kind === 'prompt display').at(-1).args;
+  assert.equal(prompt.FeedbackId, END_FB);
+  assert.equal(prompt['Option.1'], 'Keep meeting running');
+  assert.equal(prompt['Option.2'], 'End for everyone');
+  await choose(run, END_FB, '1');
+  assert.equal(endCodes(run.mock), 0);
+  await choose(run, END_FB, '2');
+  assert.equal(endCodes(run.mock), 0, 'the question is answered');
+  await press(run, 'EndMeeting');
+  await choose(run, END_FB, '2');
+  assert.equal(endCodes(run.mock), 1);
+});
+
+test('the answer to the question of an earlier call ends nothing', async () => {
+  const run = await boot();
+  await connectCall(run, HOST);
+  await press(run, 'EndMeeting');
+  await endCall(run);
+  await connectCall(run, HOST, '2');
+  await choose(run, END_FB, '2');
+  assert.equal(endCodes(run.mock), 0);
+});
+
+test('with two Zoom calls the tools follow the one that is left', async () => {
+  const run = await boot();
+  const zoomCall = (id, RemoteNumber) => ({ id, Status: 'Connected', RemoteNumber, CallType: 'Video' });
+  setCalls(run.mock, [zoomCall('1', ZOOM)]);
+  await advance(run, 1000);
+  setCalls(run.mock, [zoomCall('1', ZOOM), zoomCall('2', HOST)]);
+  await advance(run, 1000);
+  assert.equal(hasWidget(run.mock, tool('ToggleRecord'), TOOLS_PANEL), true);
+  setCalls(run.mock, [zoomCall('1', ZOOM)]);
+  await advance(run, 1000);
+  assert.equal(shown(run.mock), true);
+  assert.equal(hasWidget(run.mock, tool('ToggleRecord'), TOOLS_PANEL), false, 'the call that is left is one of a participant');
 });

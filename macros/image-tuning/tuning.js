@@ -3,7 +3,7 @@ import { createTuningState } from '../shared/tuningState.js';
 import { middleOf } from '../shared/valueSpace.js';
 import { SATURATION, BACKLIGHT, BASELINE_KEY, BW_KEY, COMMAND_TIMEOUT_MS } from './constants.js';
 
-//cameras: [{ id, settings }] of settings.js, the rest as in createTuningState (without storage black and white is kept for this run only)
+//cameras: [{ id, settings }] of settings.js (addCamera adds to this list), the rest as in createTuningState (without storage black and white is kept for this run only)
 export function createTuning({ cameras, storage, log, onChange, onWriteFailed }) {
   //camera id -> the saturation before black and white was switched on
   const bw = new Map();
@@ -125,8 +125,8 @@ export function createTuning({ cameras, storage, log, onChange, onWriteFailed })
     state.apply(id, levelOps(setting, target, value));
   }
 
-  async function loadBw() {
-    for (const camera of cameras) {
+  async function loadBw(list = cameras) {
+    for (const camera of list) {
       const setting = bwSetting(camera.id);
       if (!setting || !storage) {
         continue;
@@ -162,8 +162,11 @@ export function createTuning({ cameras, storage, log, onChange, onWriteFailed })
     return count;
   }
 
+  //A camera that was connected after the start
+  const addCamera = (camera) => state.addGroup(camera, () => loadBw([camera]));
+
   return {
-    ...state, setAuto, setBacklight: (id, on) => state.set(id, BACKLIGHT, on ? 'On' : 'Off'), setBw, isBw,
+    ...state, addCamera, setAuto, setBacklight: (id, on) => state.set(id, BACKLIGHT, on ? 'On' : 'Off'), setBw, isBw,
     hasBw: (id) => Boolean(bwSetting(id)), reset
   };
 }

@@ -37,7 +37,9 @@ after(() => {
 
 const probeLines = (mock) => mock.logs.filter((l) => l.level === 'log' && String(l.args[0]).startsWith('[probe] ')).map((l) => String(l.args[0]));
 // Timestamps and durations of the run are the only things that may differ
+//(and the name of one event, which the old macro asked for under a name that Cisco's documentation does not have)
 const normalise = (line) => line
+  .replace(/Camera PresetListUpdated/g, 'CameraPresetListUpdated')
   .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, '<time>')
   .replace(/"(now|parsedMs)":\d+/g, '"$1":<ms>')
   .replace(/"seconds":-?[\d.]+/g, '"seconds":<s>');

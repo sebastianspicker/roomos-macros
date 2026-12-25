@@ -358,7 +358,7 @@ test('End: when the request cannot be sent, the log warns and the alert does not
   assert.ok(logs(run.mock, 'warn').some((l) => JSON.stringify(l.args).includes('could not be sent')));
   const alert = alerts(run.mock).at(-1).args;
   assert.equal(alert.Title, 'Ended: Lecture');
-  assert.equal(alert.Text, 'The room could not be asked for a reset.');
+  assert.equal(alert.Text, 'The room was not reset. Please check it before you leave.');
 });
 
 // --- The state of the presentation --------------------------------------------------------------------------------------
@@ -479,4 +479,27 @@ test('End: a failing Do Not Disturb step is treated the same way', async () => {
   run.mock.clearFailures();
   await pressEnd(run);
   assert.equal(requests(run.mock).length, 1);
+});
+
+test('reminder: a presentation that only the room sees does not count', async () => {
+  const local = [{ id: '1', Source: '2', SendingMode: 'LocalOnly' }];
+  const run = await boot({ overrides: { scenes: [QUIET] }, status: { [CALLS]: '1', [SHARING]: local } });
+  await press(run, 'quiet');
+  await advance(run, 3 * MINUTE);
+  assert.equal(alerts(run.mock).length, 1);
+  await press(run, 'quiet');
+  run.mock.setStatus(SHARING, [{ ...local[0], SendingMode: 'LocalRemote' }]);
+  await advance(run, 3 * MINUTE);
+  assert.equal(alerts(run.mock).length, 1, 'the far end sees it');
+});
+
+test('End: a scene that another one without an End button replaced is not ended by the highlight', async () => {
+  const run = await boot({ overrides: { scenes: [{ ...QUIET, shareReminderMinutes: 0 }, OTHER] } });
+  await press(run, 'quiet');
+  await press(run, 'other');
+  run.mock.setStatus('Audio Volume', '30');
+  await advance(run, 5000);
+  await pressEnd(run);
+  assert.deepEqual(requests(run.mock), []);
+  assert.equal(alerts(run.mock).at(-1).args.Title, 'Nothing to end');
 });

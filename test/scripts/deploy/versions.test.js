@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { withTmp, fakeDevice, runCli, macroText } from './fake-device.js';
+import { withTmp, fakeDevice, runCli, macroText, DEVICE_CONFIG } from './fake-device.js';
 
 //A deployable file whose line 2 is the banner "<Name> <version>"
 const withVersion = (name, version, options) => macroText(name, { ...options, version });
@@ -97,4 +97,14 @@ test('the version display does not leak anything but the version of the content'
   const result = await runCli(['--host', 'room', '--allow-downgrade'], { device, dist });
   assert.doesNotMatch(result.all, /SECRET/);
   assert.match(result.stdout, /\(device unknown -> repo 1-0-0\)/);
+});
+
+test('an edit outside the settings with the same version is replaced with a warning; other settings give none', async () => {
+  const dist = { Alpha: macroText('Alpha') };
+  const edited = fakeDevice({ Alpha: { content: macroText('Alpha', { config: DEVICE_CONFIG, code: 'run(2);' }) } });
+  const plan = await runCli(['--host', 'room'], { device: edited, dist });
+  assert.equal(plan.code, 0);
+  assert.match(plan.stdout, /Alpha: the device has the same version 1-0-0 with other code outside the settings/);
+  const older = fakeDevice({ Alpha: { content: macroText('Alpha', { config: DEVICE_CONFIG, version: '0-9-0' }) } });
+  assert.doesNotMatch((await runCli(['--host', 'room'], { device: older, dist })).stdout, /with other code/);
 });

@@ -260,12 +260,12 @@ test('closeAfterSelect: false never closes a panel', async () => {
 
 test('a German UI gives German panel texts; a language change installs the panel again and re-syncs the widget', async () => {
   const run = await boot({ config: { [LANG]: 'German' } });
-  assert.equal(panelName(run.mock), 'Sprache');
+  assert.equal(panelName(run.mock), 'Sprache / Language');
   assert.equal(run.mock.widgets.get(LIST), 'German');
   assert.equal(saves(run.mock).length, 1);
 
   await setLanguage(run, 'English');
-  assert.equal(panelName(run.mock), 'Language');
+  assert.equal(panelName(run.mock), 'Language / Sprache');
   assert.equal(saves(run.mock).length, 2);
   assert.equal(run.mock.widgets.get(LIST), 'English');
   // the value was sent after the second save, the save drops the widget values on a device
@@ -289,7 +289,7 @@ test('closeAfterSelect: false with a German to English switch: the panel is not 
   await tap(run, 'English');
   assert.deepEqual(languageSets(run.mock), ['English']);
   assert.equal(saves(run.mock).length, 1, 'no Panel Save while the page is open');
-  assert.equal(panelName(run.mock), 'Sprache');
+  assert.equal(panelName(run.mock), 'Sprache / Language');
   assert.equal(panelCloses(run.mock).length, 0);
   assert.equal(run.mock.widgets.get(LIST), 'English');
   await advance(run, 60000);
@@ -298,7 +298,7 @@ test('closeAfterSelect: false with a German to English switch: the panel is not 
   pageClosed(run.mock, PAGE);
   await advance(run);
   assert.equal(saves(run.mock).length, 2, 'one save after the page was closed');
-  assert.equal(panelName(run.mock), 'Language');
+  assert.equal(panelName(run.mock), 'Language / Sprache');
   assert.equal(run.mock.widgets.get(LIST), 'English');
   const commands = run.mock.commands.map((c) => c.key);
   assert.ok(commands.lastIndexOf('userinterface extensions widget setvalue') > commands.lastIndexOf('userinterface extensions panel save'));
@@ -317,7 +317,7 @@ test('a language change with the own page open: several changes give one save, a
   pageOpened(run.mock, 'panel_1_page');
   await advance(run);
   assert.equal(saves(run.mock).length, 2);
-  assert.equal(panelName(run.mock), 'Language');
+  assert.equal(panelName(run.mock), 'Language / Sprache');
 });
 
 test('closeAfterSelect: true with a language switch closes the panel and saves it afterwards', async () => {

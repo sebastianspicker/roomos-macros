@@ -6,6 +6,8 @@ import { say, ask } from './context.js';
 import { events } from './events.js';
 
 const PANEL_ID = 'prjPROBE_panel';
+//A message that starts like the one that was sent (without the characters a device may drop) is the probe's own
+const startOf = (text) => text.replace(/[^ -~]/g, '').slice(0, 24);
 const MESSAGE_LENGTHS = [255, 256, 1024, 4096, 8192];
 
 const PANEL_XML = '<Extensions><Version>1.11</Version><Panel><Order>99</Order><PanelId>prjPROBE_panel</PanelId>'
@@ -28,21 +30,21 @@ export async function askUi() {
     await ask('Command TextInput Display without Duration (retry)', () => xapi.command('UserInterface Message TextInput Display', display));
   }
 
-  //Subscribed first: which length comes back for each length sent
-  let received = null;
-  let receivedText = null;
+  //Subscribed first: which length comes back for each length sent. Other macros send messages too, so every text is kept until the
+  //own one is looked for; the text of another macro is never logged
+  let texts = [];
   try {
     const off = xapi.event.on('Message Send', event => {
-      receivedText = event && typeof event.Text === 'string' ? event.Text : null;
-      received = receivedText === null ? null : receivedText.length;
+      if (event && typeof event.Text === 'string') {
+        texts.push(event.Text);
+      }
     });
     events.track(off);
   } catch (e) {
     say(`Message Send listener: <unavailable: ${errorText(e)}>`);
   }
   const send = async (text, compare) => {
-    received = null;
-    receivedText = null;
+    texts = [];
     let resolved = true;
     let error;
     try {
@@ -52,11 +54,13 @@ export async function askUi() {
       error = errorText(e);
     }
     await sleep(1000);
-    const result = { sent: text.length, resolved, error, receivedLength: received };
+    //The own text may arrive cut or changed: it still begins like the one that was sent
+    const own = texts.find((entry) => entry === text) || texts.find((entry) => startOf(entry) === startOf(text));
+    const result = { sent: text.length, resolved, error, receivedLength: own === undefined ? null : own.length };
     if (compare) {
-      result.unchanged = receivedText === text;
+      result.unchanged = own === text;
       if (!result.unchanged) {
-        result.received = receivedText; //the probe's own test text
+        result.received = own === undefined ? null : own; //the probe's own test text
       }
     }
     return result;

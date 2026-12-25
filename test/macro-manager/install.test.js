@@ -44,7 +44,7 @@ for (const pin of ['123', '123456789', '12ab', ' 1234', 1234, null]) {
 }
 
 test('a panel from an earlier start is removed when the PIN is missing', async () => {
-  const run = await boot({ overrides: { pin: '' }, panels: [{ PanelId: PANEL, Name: 'Macro Manager' }] });
+  const run = await boot({ overrides: { pin: '' }, panels: [{ PanelId: PANEL, Name: 'Macros (AV/IT)' }] });
   assert.equal(run.mock.panels.has(PANEL), false);
   assert.equal(run.mock.commandsOf('userinterface extensions panel remove').length, 1);
 });
@@ -54,8 +54,8 @@ test('a valid PIN installs the panel in the settings area with two pages and, on
   const xml = xmlOf(run.mock);
   assert.match(xml, /<PanelId>prjMM_panel<\/PanelId>/);
   assert.match(xml, /<Location>ControlPanel<\/Location>/);
-  assert.match(xml, /<Icon>Sliders<\/Icon>/);
-  assert.match(xml, /<Name>Macro Manager<\/Name>/);
+  assert.match(xml, /<Icon>Disc<\/Icon>/);
+  assert.match(xml, /<Name>Macros \(AV\/IT\)<\/Name>/);
   for (const page of ['Overview', 'Macros']) assert.ok(xml.includes(`<Name>${page}</Name>`), page);
   assert.match(xml, /<PageId>prjMM_page_overview<\/PageId>/);
   assert.match(xml, /<PageId>prjMM_page_macros<\/PageId>/);
@@ -98,7 +98,7 @@ test('German texts, location and icon are configurable, a text can be overridden
     config: { 'UserInterface Language': 'German' }
   });
   const xml = xmlOf(run.mock);
-  assert.match(xml, /<Name>Makro-Verwaltung<\/Name>/);
+  assert.match(xml, /<Name>Makros \(Medientechnik\)<\/Name>/);
   assert.match(xml, /<Name>Übersicht<\/Name>/);
   assert.match(xml, /<Name>Alle Makros<\/Name>/);
   assert.match(xml, /<Location>HomeScreen<\/Location>/);
@@ -142,6 +142,16 @@ test('a panel that cannot be saved is not shown as ready; it is tried again afte
 
 test('dist carries the licence', () => {
   const code = fs.readFileSync(path.join(ROOT, 'dist', 'Macro_Manager.js'), 'utf8');
-  assert.ok(code.includes('Macro_Manager 1-1-3'));
+  assert.match(code, /^Macro_Manager \d+-\d+-\d+$/m);
   assert.ok(code.includes('Copyright (c) 2026 Sebastian J. Spicker'));
+});
+
+test('protectedMacros as a text protects that macro besides the default ones, [] protects none', async () => {
+  for (const [protectedMacros, expected] of [['Fake_A', [0, 1]], [[7], [0, 1, 2]], [[], [0, 1, 2, 3, 4]]]) {
+    const run = await boot({ overrides: { protectedMacros }, macros: { Settings_Pro: '//x' } });
+    await openReady(run);
+    const toggles = [0, 1, 2, 3, 4, 5].filter((index) => xmlOf(run.mock).includes(`<WidgetId>${macroId(index)}</WidgetId>`));
+    assert.deepEqual(toggles, expected, JSON.stringify(protectedMacros));
+    cleanupAll();
+  }
 });

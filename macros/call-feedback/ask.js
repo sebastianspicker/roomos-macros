@@ -75,6 +75,10 @@ export function createAsk({ calls, peers, delivery, storage, i18n, log }) {
       promptTimer = undefined;
       finishUnanswered('timeout').catch((e) => log.error({ 'Error': e, 'Message': 'Closing the question failed', 'Associated_Function': 'display()' }));
     }, config.promptSeconds * 1000 + PROMPT_SLACK_MS);
+    //A call that began while the device was showing the question
+    if (calls.running()) {
+      cancel();
+    }
     return true;
   }
 
@@ -224,6 +228,12 @@ export function createAsk({ calls, peers, delivery, storage, i18n, log }) {
     clearTimeout(retryTimer);
     askTimer = undefined;
     retryTimer = undefined;
+    if (open) {
+      //The question about the last call must not lie over the new one. A rating that was given already is still sent
+      const feedbackId = open.stage === 'rating' ? FB_RATING : FB_PROBLEM;
+      attempt('cancel()', 'Taking the question down', () => withTimeout(xapi.Command.UserInterface.Message.Prompt.Clear({ FeedbackId: feedbackId }), COMMAND_TIMEOUT_MS, 'Prompt Clear'));
+      finishUnanswered('a new call began').catch((e) => log.error({ 'Error': e, 'Message': 'Closing the question failed', 'Associated_Function': 'cancel()' }));
+    }
   }
 
   //The answer to a question: the number of the option, 1 to 5

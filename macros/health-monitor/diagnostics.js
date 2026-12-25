@@ -42,7 +42,9 @@ function toIssues(value) {
 
 //Resolves the kinds of issue that are watched
 export async function startDiagnostics({ issues, caps, log }) {
-  if (!await caps.hasStatus(PATH)) {
+  //Only a definite "missing" switches the check off, not a lookup that failed
+  const probe = await caps.probeStatus(PATH);
+  if (!probe.value && probe.definitive) {
     log.info(`Status ${PATH} does not exist on this device, the diagnostics check is off`);
     return [];
   }

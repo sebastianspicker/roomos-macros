@@ -8,6 +8,7 @@ import { createScheduler } from '../shared/schedule.js';
 import { macroName, STORAGE_MACRO, STORAGE_TEMPLATE } from './constants.js';
 import { checkConfig } from './validate.js';
 import { createPeers } from '../shared/peers.js';
+import { createStep } from '../shared/listen.js';
 import { createIdle } from './idle.js';
 import { createRecorder } from './lastRun.js';
 import { createReboot } from './reboot.js';
@@ -17,13 +18,7 @@ import { createProfiles } from './profiles.js';
 const log = createLogger(macroName);
 
 //One part that fails to start must not stop the others
-async function step(what, task) {
-  try {
-    await task();
-  } catch (e) {
-    log.error({ 'Error': e, 'Message': `${what} failed to start, the rest keeps working`, 'Associated_Function': 'step()' });
-  }
-}
+const step = createStep(log);
 
 async function init() {
   checkConfig(log);
@@ -40,16 +35,18 @@ async function init() {
   const bus = createBus({ from: macroName, log });
   bus.start();
   const peers = createPeers({ bus, log, watchUsb: () => config.idle.noUsbMode, watchPrivacy: () => config.idle.noPrivacy });
+  //The profiles must not write the settings of USB mode while it is active, whatever idle.noUsbMode says
+  const usbPeers = config.idle.noUsbMode ? peers : createPeers({ bus, log, watchUsb: () => true, watchPrivacy: () => false });
   const caps = createCapabilities();
   const idle = createIdle({ peers, caps, log });
   //The first query is answered (or not) before the first job can ask whether the room is idle
-  await step('The state of USB mode and privacy', () => peers.start());
+  await step('The state of USB mode and privacy', () => Promise.all([peers.start(), usbPeers === peers ? undefined : usbPeers.start()]));
   //Timers: all of them are those of this scheduler
   const scheduler = createScheduler({ log });
   const recorder = createRecorder({ storage, log });
   await step('The record of the last runs', () => recorder.load());
   await step('The standby times', () => createStandby({ idle, scheduler, record: recorder.record, log }).start());
-  await step('The profiles', () => createProfiles({ idle, peers, scheduler, record: recorder.record, caps, log }).start());
+  await step('The profiles', () => createProfiles({ idle, peers: usbPeers, scheduler, record: recorder.record, caps, log }).start());
   if (config.reboot.enabled) {
     await step('The reboot', () => createReboot({ idle, storage, publish: bus.publish, scheduler, record: recorder.record, log }).start());
   }

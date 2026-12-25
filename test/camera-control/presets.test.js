@@ -34,11 +34,11 @@ test('the language change at runtime renames the presets', async () => {
   assert.match(xmlOf(run.mock), /<Name>Kamera<\/Name>/);
 });
 
-test('a preset without a name shows Preset <id>', async () => {
+test('a preset without a name shows View <id>', async () => {
   const run = await boot();
   run.mock.cameraPresets.push({ PresetId: '4', Name: '', CameraId: '1' });
   await visit(run, PAGE_PRESETS);
-  assert.deepEqual(groupOf(run.mock, W.presets).map((o) => o.name), ['Whole room', 'Preset 4']);
+  assert.deepEqual(groupOf(run.mock, W.presets).map((o) => o.name), ['Whole room', 'View 4']);
 });
 
 test('the last activated preset is highlighted', async () => {
@@ -87,15 +87,15 @@ test('the list is read again when a page of the panel opens', async () => {
   assert.equal(hasPage(run.mock, PAGE_CONTROL), true);
 });
 
-test('Event Camera PresetListUpdated reads the list again; an unchanged list does not save the panel', async () => {
+test('Event CameraPresetListUpdated reads the list again; an unchanged list does not save the panel', async () => {
   const run = await boot();
   const saves = () => run.mock.commandsOf('userinterface extensions panel save').length;
   const before = saves();
-  run.mock.emit('Camera PresetListUpdated', {});
+  run.mock.emit('CameraPresetListUpdated', {});
   await advance(run, 100);
   assert.equal(saves(), before);
   run.mock.cameraPresets.push({ PresetId: '2', Name: 'Stored on the device', CameraId: '1' });
-  run.mock.emit('Camera PresetListUpdated', {});
+  run.mock.emit('CameraPresetListUpdated', {});
   await advance(run, 100);
   assert.equal(saves(), before + 1);
   assert.equal(groupOf(run.mock, W.presets).length, 2);
@@ -107,7 +107,7 @@ test('no presets on the device: no presets page, and one appears when it is stor
   await visit(run, PAGE_CONTROL);
   assert.equal(hasPage(run.mock, PAGE_PRESETS), false);
   run.mock.cameraPresets.push({ PresetId: '1', Name: 'Back', CameraId: '1' });
-  run.mock.emit('Camera PresetListUpdated', {});
+  run.mock.emit('CameraPresetListUpdated', {});
   await advance(run, 100);
   assert.equal(hasPage(run.mock, PAGE_PRESETS), true);
 });
@@ -176,7 +176,7 @@ test('a preset that is removed on the device while it is highlighted loses the h
   await tap(run, W.presets, '2');
   pageOpened(run.mock, 'prjCAM_something_else');
   removePreset(run.mock, '2');
-  run.mock.emit('Camera PresetListUpdated', {});
+  run.mock.emit('CameraPresetListUpdated', {});
   await advance(run, 100);
   assert.deepEqual(groupOf(run.mock, W.presets), [{ key: '1', name: 'Podium' }]);
   assert.equal(run.mock.widgets.has(W.presets), false, 'the highlight is gone');
@@ -197,7 +197,7 @@ test('a preset that is removed while its Activate is in flight gets no highlight
   await advance(run);
   assert.equal(hold.arrivals, 1);
   removePreset(run.mock, '2');
-  run.mock.emit('Camera PresetListUpdated', {});
+  run.mock.emit('CameraPresetListUpdated', {});
   await advance(run, 100);
   assert.deepEqual(groupOf(run.mock, W.presets), [{ key: '1', name: 'Podium' }]);
   hold.release();
@@ -224,10 +224,10 @@ test('reads of the preset list run one at a time; the newest read wins even when
   });
   manual = true;
   run.mock.cameraPresets.push({ PresetId: '3', Name: 'Third', CameraId: '1' });
-  run.mock.emit('Camera PresetListUpdated', {});
+  run.mock.emit('CameraPresetListUpdated', {});
   await advance(run, 100);
   run.mock.cameraPresets.push({ PresetId: '4', Name: 'Fourth', CameraId: '1' });
-  run.mock.emit('Camera PresetListUpdated', {});
+  run.mock.emit('CameraPresetListUpdated', {});
   await advance(run, 100);
   assert.equal(waiting.length, 1, 'one read in flight, the second request waits');
   waiting.shift()();
@@ -245,7 +245,7 @@ test('the panel is not saved while a page of it is open; it is saved when the pa
   pageOpened(run.mock, PAGE_PRESETS);
   await advance(run, 100);
   run.mock.cameraPresets.push({ PresetId: '3', Name: 'Third', CameraId: '1' });
-  run.mock.emit('Camera PresetListUpdated', {});
+  run.mock.emit('CameraPresetListUpdated', {});
   await advance(run, 100);
   german(run);
   await advance(run, 100);
@@ -263,7 +263,7 @@ test('a page of another macro opening ends the wait; the close of a page of anot
   const before = saves(run.mock);
   pageOpened(run.mock, PAGE_CONTROL);
   run.mock.cameraPresets.push({ PresetId: '2', Name: 'Second', CameraId: '1' });
-  run.mock.emit('Camera PresetListUpdated', {});
+  run.mock.emit('CameraPresetListUpdated', {});
   await advance(run, 100);
   pageClosed(run.mock, 'other_page');
   await advance(run, 100);

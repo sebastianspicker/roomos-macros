@@ -39,6 +39,12 @@ function checkAnswer(xml, what) {
   return tree;
 }
 
+//undefined when the answer has no <Content>: that is not an empty macro
+const contentOf = node => {
+  const content = childOf(node, 'Content');
+  return content && textOf(content);
+};
+
 //The macros of the device: Map name -> { active, content, bytes }
 export async function readMacros(send, timeoutMs) {
   const tree = checkAnswer(await send(command(['Macros', 'Macro', 'Get'], { Content: 'True' }), timeoutMs * 2), 'Reading the macros');
@@ -46,8 +52,8 @@ export async function readMacros(send, timeoutMs) {
   for (const node of descendants(tree, 'Macro')) {
     const name = textOf(childOf(node, 'Name')).trim();
     if (name) {
-      const content = textOf(childOf(node, 'Content'));
-      macros.set(name, { active: textOf(childOf(node, 'Active')).trim().toLowerCase() === 'true', content, bytes: byteLength(content) });
+      const content = contentOf(node);
+      macros.set(name, { active: textOf(childOf(node, 'Active')).trim().toLowerCase() === 'true', content, bytes: byteLength(content ?? '') });
     }
   }
   return macros;
@@ -57,7 +63,7 @@ export async function readMacros(send, timeoutMs) {
 export async function readMacro(send, name, timeoutMs) {
   const tree = checkAnswer(await send(command(['Macros', 'Macro', 'Get'], { Name: name, Content: 'True' }), timeoutMs * 2), `Reading ${name}`);
   const node = descendants(tree, 'Macro').find(macro => textOf(childOf(macro, 'Name')).trim() === name);
-  return node && { active: textOf(childOf(node, 'Active')).trim().toLowerCase() === 'true', content: textOf(childOf(node, 'Content')) };
+  return node && { active: textOf(childOf(node, 'Active')).trim().toLowerCase() === 'true', content: contentOf(node) };
 }
 
 //Throws a DeviceError when the device refuses

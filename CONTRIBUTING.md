@@ -59,9 +59,9 @@ The git hook also refuses to commit files that may hold secrets: `deploy-backups
 | `scripts/simulator/` | An offline RoomOS device: an xapi mock, device profiles (Room 55, Desk Pro, Codec Pro, Board Pro), a virtual clock and a macro runner. The tests and the deploy preflight use it |
 | `test/<slug>/` | Tests of one macro. They boot `dist/<Name>.js` on the simulator |
 | `test/shared/`, `test/scripts/`, `test/simulator/` | Tests of `macros/shared/`, `scripts/` and `scripts/simulator/` |
-| `test/collection/` | Checks over every macro in `dist/`: behaviour on every device profile, missing settings, texts, banners and size |
+| `test/collection/` | Checks over the macros in `dist/`: behaviour on every device profile (every macro but USB_Mode_Version_2, which has its own tests), missing settings, texts, buttons, banners and size |
 | `test/support/` | Test helpers: booting a macro, user events, inline fixture macros, temporary directories |
-| `docs/` | The deploy guide, Collection_Probe and its assumption table, the USB Mode device test, known issues and the roadmap |
+| `docs/` | The architecture, the deploy guide and the one for the Room 55, Collection_Probe and its assumption table, the USB Mode device test, known issues and the roadmap. `docs/assets/` holds the images ([rules](docs/assets/README.md)) |
 
 ## Rules that ESLint enforces
 
@@ -73,9 +73,10 @@ The git hook also refuses to commit files that may hold secrets: `deploy-backups
   `scripts/deploy/`.
 - Only `scripts/deploy/transport.js` uses `node:https`, `node:tls` and `node:net`, and only `scripts/deploy.js` uses
   `node:child_process`. No `fetch`, `WebSocket` or other network access in `scripts/` or `test/`.
-- Tests create and delete files only through `test/support/tmp.js` (`makeTempDir()`, `removeTempDir()`). They use no
-  network and no child process, except `test/scripts/deploy/tls.test.js`, which runs a TLS server on 127.0.0.1 and the
-  openssl CLI.
+- Tests delete, copy and rename files only through `test/support/tmp.js` (`makeTempDir()`, `removeTempDir()`), and they
+  write only into its temporary directories. They use no network and no child process, with two exceptions:
+  `test/scripts/deploy/tls.test.js` runs a TLS server on 127.0.0.1 and the openssl CLI, and
+  `test/scripts/deploy-room55.test.js` runs the script with a stand-in for `node`.
 
 ## Changing a macro
 
@@ -90,8 +91,9 @@ needs:
    `macros/shared/` reaches every macro that bundles the module, so each of them needs a new version.
 3. An updated README and device test table when the behaviour changes.
 
-Comments in `macros/` end up in `dist/` and count against the size budgets: 150 KB per macro and 2000 KB for all of
-`dist/` (`npm run size`).
+The build leaves out the comment lines of `macros/`, except in the banner and the settings block, and checks that the
+program stays the same (`scripts/stripComments.js`). The size budgets are 135 KB per macro and 1740 KB for all of `dist/`
+(`npm run size`).
 
 Some shipped text names repository paths: the banners cite `docs/collection-probe.md` and
 `docs/usb-mode-device-test.md`, and Audio_Tuning cites `test/audio-tuning`. Moving those files changes `dist/`.
@@ -116,7 +118,7 @@ alive with `Object.assign(config, {});` below the block. Don't use `Object.seal`
 
 ## Adding a macro
 
-1. Create `macros/<slug>/` with `main.js`, `config.js`, `constants.js`, `banner.txt`, `README.md` and any other modules,
+1. Create `macros/<slug>/` with `main.js`, `config.js`, `constants.js`, `texts.js`, `banner.txt`, `README.md` and any other modules,
    all directly in that folder. Import `./config.js` first in `main.js`, so the settings block sits at the top of the
    deployed file.
 2. Add the macro to the list in `scripts/collection.js`: `name` is the device name (for example `Soft_Mute`), `slug` the
@@ -124,7 +126,8 @@ alive with `Object.assign(config, {});` below the block. Don't use `Object.seal`
    `test/collection/contract.test.js` boots the macro on every device profile and checks that it logs nothing
    unexpected, leaves no unhandled rejection, sets only widgets that exist in its panels, uses its prefix for IDs, doesn't
    save a panel again on restart and uses no API that RoomOS 11 lacks.
-3. Give the macro its own prefix for panel and widget IDs (`prjUSB_`, `prjRC_`, ...).
+3. Give the macro its own prefix for panel and widget IDs (`prjUSB_`, `prjRC_`, ...). A button gets its place from
+   `macros/shared/panelOrder.js` and an icon that no other button of the home screen has (see Buttons below).
 4. Keep its data in its own storage macro named `<Device_Name>_Storage`, created with `createStorage` from
    `macros/shared/storage.js`.
 5. Write the texts in English and German (see Texts below).
@@ -133,7 +136,8 @@ alive with `Object.assign(config, {});` below the block. Don't use `Object.seal`
    lacks a device path or behaviour, add it in `scripts/simulator/`.
 7. Document the settings in the macro's README and add a device test table: what to check on a real device and what
    should happen.
-8. Add the macro to the list in the root `README.md`.
+8. Add the macro to the list in the root `README.md` with a pictogram in `docs/assets/pictograms/`, and correct the number of macros there and in
+   `docs/architecture.md`.
 9. Run `npm run build` and `npm run check`.
 
 ## The message bus
@@ -145,14 +149,29 @@ collection:
 
 | Topic | Published by | Read by |
 | --- | --- | --- |
-| `usb-mode/state` `{ active }` (retained) | USB_Mode_Version_2 | Soft_Mute (Mute_Guard), Room_Reset, Scheduler, Call_Feedback; Help_Button asks with `$query` |
-| `privacy/state` `{ active }` (retained) | Soft_Mute (privacy mode) | Room_Reset, Scheduler, Call_Feedback |
+| `usb-mode/state` `{ active }` (retained) | USB_Mode_Version_2 | Soft_Mute, Room_Reset, Scheduler, Call_Feedback; Help_Button asks with `$query` |
+| `privacy/state` `{ active }` (retained) | Soft_Mute (privacy mode) | USB_Mode_Version_2, Room_Reset, Scheduler, Call_Feedback |
 | `room-reset/request` | Room_Control (End button of a lecture scene) | Room_Reset |
 | `room-reset/done` | Room_Reset | no macro of the collection (for other macros) |
 | `scheduler/reboot` | Scheduler | no macro of the collection (for other macros) |
-| `room/occupied` | Room_Usage | no macro of the collection (for other macros) |
+| `room/occupied` (retained) | Room_Usage | no macro of the collection (for other macros) |
+| `camera/tracking-set` `{ on }` | Room_Control (toggle or scene) | Camera_Control, which then ends its own tracking pause |
 
 A new topic goes into `TOPICS` and into this table, and the README of the macro that publishes it describes its data.
+
+## Buttons
+
+`test/collection/panels.test.js` looks at the buttons of the whole collection side by side:
+
+- A name says what the user wants to do, in the words of a lecturer: "Meeting on my laptop", not "Enable USB Mode".
+- The order is fixed in `macros/shared/panelOrder.js`: what a lecturer needs first comes first, because the home screen
+  shows about five buttons at once. What AV/IT support needs sits in the control panel.
+- An icon is one that RoomOS has built in, and no two buttons of the home screen share one.
+- Colour shows a state only (microphone, privacy, laptop mode), always together with a different name. White has a
+  contrast of at least 4.5:1 on it.
+- A question offers the option that changes nothing first. An error says what to do next, and names AV/IT support when
+  the user can't help themselves.
+- The guide of Quick_Help names the buttons as they are.
 
 ## Texts
 
@@ -190,7 +209,7 @@ limits.
 
 ## Automation and security coverage
 
-General CI runs on Dependabot-authored pull requests or manual dispatch, across Node 22.15.0, 22, 24 and 26.
+General CI runs on every pull request with Node 22.15.0, and on Dependabot pull requests and manual dispatch across Node 22.15.0, 22, 24 and 26.
 Ordinary pushes and human-authored PRs do not start that build/test matrix; run `npm run check` locally before review.
 The workflow checks lint, tests, deterministic `dist/` output, secret patterns and dependency advisories. CI does not
 deploy macros. Device installation remains an explicit administrator operation described in the deploy guides.

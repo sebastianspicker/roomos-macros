@@ -102,5 +102,27 @@ export function topLevelObjects(ast) {
   return objects;
 }
 
+//The names a list of statements declares at its top level (declarations, functions, classes, imports; simple names only)
+export function declaredNames(ast) {
+  const names = [];
+  for (const statement of ast.body) {
+    const declaration = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement;
+    if (declaration?.type === 'VariableDeclaration') {
+      names.push(...declaration.declarations.filter(({ id }) => id.type === 'Identifier').map(({ id }) => id.name));
+    } else if ((declaration?.type === 'FunctionDeclaration' || declaration?.type === 'ClassDeclaration') && declaration.id) {
+      names.push(declaration.id.name);
+    } else if (declaration?.type === 'ImportDeclaration') {
+      names.push(...declaration.specifiers.map(({ local }) => local.name));
+    }
+  }
+  return names;
+}
+
+//Whether every statement is a `const name = { ... }` (exported or not): anything else would run or declare something
+export const onlyObjects = ast => ast.body.every(statement => {
+  const declaration = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement;
+  return declaration?.type === 'VariableDeclaration' && declaration.declarations.every(({ id, init }) => id.type === 'Identifier' && init?.type === 'ObjectExpression');
+});
+
 //A value that carries a marker could end or split the configuration block that the next deploy reads
 export const hasMarker = text => /Configuration (Start|End)\]/.test(text);

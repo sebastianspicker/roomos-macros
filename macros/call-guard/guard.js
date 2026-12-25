@@ -32,7 +32,7 @@ function normalizeCalls(answer) {
 
 //lists: { allow, alwaysAllow } (parsed entries); bypass: { isActive() }
 export function createGuard({ lists, bypass, i18n, log }) {
-  //call id -> { id, indicated, seen, decided, direction, status, number, timer, blocked, hanging, hungUpAt, alertKey, alertVars }
+  //call id -> { id, indicated, seen, decided, provisional, direction, status, number, timer, blocked, hanging, hungUpAt, alertKey, alertVars }
   const entries = new Map();
   let running = false;
   let again = false;
@@ -49,7 +49,7 @@ export function createGuard({ lists, bypass, i18n, log }) {
   };
 
   const newEntry = (id, props) => ({
-    id, indicated: false, seen: false, decided: false, direction: '', status: '', number: '', timer: undefined,
+    id, indicated: false, seen: false, decided: false, provisional: false, direction: '', status: '', number: '', timer: undefined,
     blocked: false, hanging: false, hungUpAt: undefined, alertKey: 'blockedText', alertVars: undefined, ...props
   });
 
@@ -152,6 +152,7 @@ export function createGuard({ lists, bypass, i18n, log }) {
       log.info({ 'Message': allowed ? 'Call allowed' : 'Call blocked', ...fields });
     }
     if (allowed) {
+      entry.provisional = unknownAllowed && !bypassed;
       return;
     }
     entry.blocked = true;
@@ -204,7 +205,20 @@ export function createGuard({ lists, bypass, i18n, log }) {
   }
 
   function evaluate(entry, call) {
+    entry.wasConnected = entry.wasConnected || call.status === 'Connected';
     if (entry.decided) {
+      //It was allowed only because its destination was not known: now it is, so the lists decide. Not once people are talking: the
+      //number can be the one of an emergency centre, in a form that no list has
+      if (entry.provisional && call.number !== '') {
+        entry.provisional = false;
+        if (entry.wasConnected) {
+          log.warn({ 'Message': 'The destination of a running call is known only now; the call is not ended', 'Direction': entry.direction, 'Destination_Kind': addressKind(call.number), 'Associated_Function': 'evaluate()' });
+          return;
+        }
+        entry.number = call.number;
+        entry.status = call.status;
+        decide(entry, entry.number);
+      }
       return;
     }
     entry.status = call.status;
@@ -223,8 +237,9 @@ export function createGuard({ lists, bypass, i18n, log }) {
       entry.timer = undefined;
       return;
     }
-    if (call.number !== '' || call.status === 'Connected') {
-      decide(entry, call.number);
+    //A number that was seen once counts, also when the device leaves it out later
+    if (entry.number !== '' || call.status === 'Connected') {
+      decide(entry, entry.number);
       return;
     }
     arm(entry);

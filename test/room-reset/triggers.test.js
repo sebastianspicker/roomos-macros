@@ -1,7 +1,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  boot, advance, cleanupAll, resets, infoLines, actionKeys, fromPeer, answering, unknownPaths, CALLS, STANDBY, PRESENCE, STORAGE, NAME, DIRTY, MINUTE, warnings,
+  boot, advance, cleanupAll, resets, infoLines, actionKeys, fromPeer, forged, answering, unknownPaths, CALLS, STANDBY, PRESENCE, STORAGE, NAME, DIRTY, MINUTE, warnings,
   logsOf, logText
 } from './helpers.js';
 import { assertContract } from '../support/contract.js';
@@ -256,7 +256,7 @@ test('data on the bus that is not { active: boolean } is ignored', async () => {
   const run = await boot({ status: DIRTY });
   fromPeer(run.mock, 'usb-mode/state', { active: true });
   await advance(run);
-  for (const data of [{ active: 'false' }, { active: 0 }, {}, null, [false], 'false', { activ: false }]) fromPeer(run.mock, 'usb-mode/state', data);
+  for (const data of [{ active: 'false' }, { active: 0 }, {}, null, [false], 'false', { activ: false }]) forged(run.mock, 'usb-mode/state', data);
   await advance(run);
   run.mock.setStatus(STANDBY, 'Halfwake');
   await advance(run, 5000);
@@ -353,4 +353,29 @@ test('a status path the device does not know does not stop the other triggers', 
   assert.deepEqual(resets(run.mock).map((m) => m.data.trigger), ['callEnded']);
   assert.equal(warnings(run.mock).filter((line) => /Cannot watch/.test(line)).length, 2);
   contract(run, [/Cannot watch/]);
+});
+
+test('halfwake on the way up from standby resets nothing; on the way down it does', async () => {
+  const run = await boot({ status: { ...DIRTY, [STANDBY]: 'Standby' } });
+  run.mock.setStatus(STANDBY, 'Halfwake');
+  await advance(run, 5000);
+  assert.deepEqual(actionKeys(run.mock), [], 'somebody comes in');
+  run.mock.setStatus(STANDBY, 'Off');
+  await advance(run, 60000);
+  run.mock.setStatus(STANDBY, 'Halfwake');
+  await advance(run, 5000);
+  assert.deepEqual(resets(run.mock).map((m) => m.data.trigger), ['standby']);
+});
+
+test('a privacy mode that somebody else declared over still blocks the reset: its owner is asked again', async () => {
+  const run = await boot({ status: DIRTY });
+  fromPeer(run.mock, 'privacy/state', { active: true });
+  await advance(run);
+  forged(run.mock, 'privacy/state', { active: false });
+  await advance(run);
+  run.mock.setStatus(STANDBY, 'Halfwake');
+  await advance(run, 5000);
+  assert.deepEqual(actionKeys(run.mock), []);
+  assert.equal(run.mock.getStatus('Audio Microphones Mute'), 'On');
+  assert.match(infoLines(run.mock).join('\n'), /skipped: privacy mode is active/);
 });

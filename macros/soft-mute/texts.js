@@ -1,27 +1,31 @@
 //Default texts; single texts can be overridden in config.texts
 export const texts = {
   en: {
-    muted: 'Microphone off',
-    unmuted: 'Microphone on',
-    privacyOn: 'Privacy on',
-    privacyOff: 'Privacy',
+    muted: 'Mic is off',
+    unmuted: 'Mic is on',
+    privacyOn: 'Privacy is on',
+    privacyOff: 'Privacy is off',
     alertTitle: 'Microphone',
-    muteFailedText: 'The microphone could not be switched. Muting outside calls may be disabled on this device, please ask your administrator.',
+    muteFailedText: 'The microphone did not switch. Use the mic button of the device or call AV/IT support.',
     inCallOnlyText: 'Muting outside calls is disabled on this device.',
-    privacyFailedText: 'Privacy mode could not be switched completely. Please check the room settings or ask your administrator.',
+    privacyFailedText: 'Privacy mode is incomplete. Check camera and microphone, or call AV/IT support.',
+    privacyNoMicText: 'The microphones cannot be muted right now, so privacy stays off.',
     guardText: 'Your microphone is muted',
+    guardStay: 'Stay muted',
     guardUnmute: 'Unmute'
   },
   de: {
-    muted: 'Mikrofon aus',
-    unmuted: 'Mikrofon an',
-    privacyOn: 'Privatsphäre an',
-    privacyOff: 'Privatsphäre',
+    muted: 'Mikrofon ist aus',
+    unmuted: 'Mikrofon ist an',
+    privacyOn: 'Privatsphäre ist an',
+    privacyOff: 'Privatsphäre ist aus',
     alertTitle: 'Mikrofon',
-    muteFailedText: 'Das Mikrofon konnte nicht umgeschaltet werden. Möglicherweise ist die Stummschaltung außerhalb von Anrufen deaktiviert. Bitte fragen Sie Ihre Administration.',
+    muteFailedText: 'Mikrofon nicht umgeschaltet. Nutzen Sie die Mikrofontaste des Geräts oder rufen Sie die Medientechnik.',
     inCallOnlyText: 'Die Stummschaltung außerhalb von Anrufen ist auf diesem Gerät deaktiviert.',
-    privacyFailedText: 'Der Privatsphäre-Modus konnte nicht vollständig umgeschaltet werden. Bitte prüfen Sie die Raumeinstellungen oder wenden Sie sich an Ihre Administration.',
+    privacyFailedText: 'Privatsphäre unvollständig. Prüfen Sie Kamera und Mikrofon oder rufen Sie die Medientechnik.',
+    privacyNoMicText: 'Die Mikrofone lassen sich gerade nicht stummschalten. Die Privatsphäre bleibt aus.',
     guardText: 'Ihr Mikrofon ist stummgeschaltet',
+    guardStay: 'Stumm bleiben',
     guardUnmute: 'Stummschaltung aufheben'
   }
 };

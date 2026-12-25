@@ -13,13 +13,13 @@ const T = { timeout: 30000 };
 test('language "de" forced: German texts although the device is set to English, language changes are ignored', T, async () => {
   const mock = await boot({ ...storedBoot(false), edit: replaceIn("language: 'auto',", "language: 'de',") });
   await settle(mock);
-  assert.equal(mock.panels.get(ENABLE).Name, 'USB-Modus aktivieren');
-  assert.equal(mock.panels.get(DISABLE).Name, 'USB-Modus beenden');
+  assert.equal(mock.panels.get(ENABLE).Name, 'Meeting am Laptop');
+  assert.equal(mock.panels.get(DISABLE).Name, 'Laptop-Modus beenden');
 
   click(mock, ENABLE);
   await until(() => usbState(mock) === true, { message: 'USB mode on' });
   await quiesce(mock);
-  assert.ok(mock.commandsOf(PROMPT).some((c) => c.args?.Title === 'USB-Passthrough-Modus'), 'welcome prompt in German');
+  assert.ok(mock.commandsOf(PROMPT).some((c) => c.args?.Title === 'Ihr Laptop ist verbunden'), 'welcome prompt in German');
 
   const mark = mock.commands.length;
   mock.setConfig('UserInterface Language', 'French');
@@ -36,33 +36,33 @@ test('language "de" forced: the Video Monitors Auto alert is German', T, async (
     edit: replaceIn("language: 'auto',", "language: 'de',")
   });
   await until(() => alertTitles(mock).length === 1, { message: 'alert' });
-  assert.deepEqual(alertTitles(mock), ['USB-Modus deaktiviert']);
+  assert.deepEqual(alertTitles(mock), ['Laptop-Modus ist abgeschaltet']);
 });
 
 test('an unknown configured language falls back to English', T, async () => {
   const mock = await boot({ ...storedBoot(false), config: { 'UserInterface Language': 'German' }, edit: replaceIn("language: 'auto',", "language: 'fr',") });
   await settle(mock);
-  assert.equal(mock.panels.get(ENABLE).Name, 'Enable USB Mode');
+  assert.equal(mock.panels.get(ENABLE).Name, 'Meeting on my laptop');
 });
 
 test('language "auto" follows a German device', T, async () => {
   const mock = await boot({ ...storedBoot(false), config: { 'UserInterface Language': 'German' } });
   await settle(mock);
-  assert.equal(mock.panels.get(ENABLE).Name, 'USB-Modus aktivieren');
+  assert.equal(mock.panels.get(ENABLE).Name, 'Meeting am Laptop');
 });
 
 test('localisation', T, async () => {
   const german = await boot({ config: { 'UserInterface Language': 'German', 'Video Monitors': 'Auto' } });
   await until(() => hasCommand(german, ALERT), { message: 'alert' });
-  assert.equal(german.commandsOf(ALERT)[0].args.Title, 'USB-Modus deaktiviert');
+  assert.equal(german.commandsOf(ALERT)[0].args.Title, 'Laptop-Modus ist abgeschaltet');
 
   const english = await boot({ config: { 'UserInterface Language': 'English', 'Video Monitors': 'Auto' } });
   await until(() => hasCommand(english, ALERT), { message: 'alert' });
-  assert.equal(english.commandsOf(ALERT)[0].args.Title, 'USB Mode Disabled');
+  assert.equal(english.commandsOf(ALERT)[0].args.Title, 'Laptop mode is switched off');
 
   const normal = await boot({ config: { 'UserInterface Language': 'German' } });
   await until(
-    () => normal.commandsOf('userinterface extensions panel save').some((c) => c.body?.includes('USB-Modus aktivieren')),
+    () => normal.commandsOf('userinterface extensions panel save').some((c) => c.body?.includes('Meeting am Laptop')),
     { message: 'German panel save body' }
   );
 });

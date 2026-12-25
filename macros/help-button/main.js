@@ -10,6 +10,7 @@ import { texts } from './texts.js';
 import { macroName, STORAGE_MACRO, STORAGE_TEMPLATE, PREFIX, OUTBOX_TTL_MS } from './constants.js';
 import { checkConfig } from './validate.js';
 import { createDelivery } from '../shared/delivery.js';
+import { createStep } from '../shared/listen.js';
 import { createLimit } from './limit.js';
 import { createFlow } from './flow.js';
 import { createButton } from './button.js';
@@ -17,13 +18,7 @@ import { createButton } from './button.js';
 const log = createLogger(macroName);
 
 //One part that fails to start must not stop the others
-async function step(what, task) {
-  try {
-    await task();
-  } catch (e) {
-    log.error({ 'Error': e, 'Message': `${what} failed to start, the rest keeps working`, 'Associated_Function': 'step()' });
-  }
-}
+const step = createStep(log);
 
 async function init() {
   checkConfig(log);

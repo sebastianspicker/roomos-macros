@@ -1,6 +1,6 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, cleanupAll, advance, tap, answer, connectCall, endCall, providers, IN_DIAL, DFN } from './helpers.js';
+import { boot, restart, cleanupAll, advance, tap, answer, connectCall, endCall, providers, IN_DIAL, DFN } from './helpers.js';
 import { assertContract } from '../support/contract.js';
 
 afterEach(cleanupAll);
@@ -137,4 +137,52 @@ test('a history that cannot be read before the dial: the newest entry with the h
   await endCall(other);
   await advance(other, 10000);
   assert.deepEqual(deletes(other.mock), []);
+});
+
+test('the entry with the PIN is deleted also when the device shows the call under another host', async () => {
+  const run = await bootWith({ overrides: providers(IN_DIAL) });
+  await joinInDial(run);
+  await connectCall(run, '4242*987654@bridge.example.org');
+  run.mock.history.unshift(ENTRY('7', 'sip:4242*987654@10.1.2.3'));
+  await endCall(run);
+  await advance(run, 6000);
+  assert.deepEqual(deletes(run.mock), ['7']);
+});
+
+test('a call that runs while the macros restart is cleared from the history when it ends', async () => {
+  const first = await bootWith({ overrides: providers(IN_DIAL) });
+  await joinInDial(first);
+  await connectCall(first, '4242*987654@bridge.example.org');
+  const second = await restart(first, { extraCommands: history() });
+  setHistory(second, [ENTRY('6', 'x@bridge.example.org')]);
+  await advance(second, 1000);
+  await endCall(second);
+  second.mock.history.unshift(ENTRY('7', 'sip:4242*987654@bridge.example.org'));
+  await advance(second, 6000);
+  assert.deepEqual(deletes(second.mock), ['7']);
+});
+
+test('a call that somebody dialled by hand after the start is left alone', async () => {
+  const run = await bootWith({ overrides: providers(IN_DIAL) });
+  await connectCall(run, 'x@bridge.example.org');
+  run.mock.history.unshift(ENTRY('7', 'sip:x@bridge.example.org'));
+  await endCall(run);
+  await advance(run, 6000);
+  assert.deepEqual(deletes(run.mock), []);
+});
+
+test('a call that is still ringing while the macros restart is cleared from the history too', async () => {
+  const first = await bootWith({ overrides: providers(IN_DIAL) });
+  await joinInDial(first);
+  first.mock.setStatus('Call', [{ id: '1', Status: 'Ringing', Direction: 'Outgoing', RemoteNumber: '4242*987654@bridge.example.org' }]);
+  await advance(first, 100);
+  const second = await restart(first, { extraCommands: history() });
+  setHistory(second, [ENTRY('6', 'x@bridge.example.org')]);
+  await advance(second, 1000);
+  second.mock.setStatus('Call', [{ id: '1', Status: 'Connected', Direction: 'Outgoing', RemoteNumber: '4242*987654@bridge.example.org' }]);
+  await advance(second, 1000);
+  await endCall(second);
+  second.mock.history.unshift(ENTRY('7', 'sip:4242*987654@bridge.example.org'));
+  await advance(second, 6000);
+  assert.deepEqual(deletes(second.mock), ['7']);
 });

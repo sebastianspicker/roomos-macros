@@ -21,7 +21,7 @@ takes about an hour.
   ```
 
 - A user on the device with the admin or integrator role, and its password.
-- The room: a Room 55 Single with RoomOS 11.28 or later and the INOGENI 4KX-PLUS wired as shown at the top of the
+- The room: a Room 55 Single with RoomOS 11.28 or later (the Room 55 gets no RoomOS 26) and the INOGENI 4KX-PLUS wired as shown at the top of the
   [USB Mode device test](usb-mode-device-test.md). A laptop with Zoom or Teams, its HDMI adapter and the USB extension.
 - Cisco's USB Mode package with the line drawings and the setup guide. It is not part of this repository.
 
@@ -40,7 +40,8 @@ This creates two files in `deploy-rooms/`, a folder that git ignores and that on
   password never goes into this file; the script asks for it.
 - `room55.json` holds settings that the deploy writes into the macros, such as a PIN or a domain. It starts with the
   Zoom X settings of Join_Zoom (`sipDomain: zoomcrc.com`, `extraDomains: lej.zmeu.us`). Steps 6 and 7 say what else
-  can go in.
+  can go in. The script stops when the file is missing or names a macro that doesn't exist, so that no PIN is left out
+  unnoticed. For a room without such settings, set `ROOM_CONFIG=` in `room55.env`.
 
 Then check everything:
 
@@ -112,7 +113,7 @@ This installs and starts Collection_Probe and USB_Mode_Diagnostics. Both only re
   room does differently from what the macros expect. Copy the log.
 
 When the probe's event window is over (`[probe] Events end`), deactivate and delete Collection_Probe in the Macro
-Editor. That frees about 44 KB. Keep USB_Mode_Diagnostics until the USB Mode device test is done.
+Editor. That frees about 35 KB. Keep USB_Mode_Diagnostics until the USB Mode device test is done.
 
 ## 6. Stage 2: USB Mode
 
@@ -148,8 +149,9 @@ The plan may show the warning "First Time Setup Initiated". That comes from the 
 starts USB Mode for the first time, and is expected. On its first start on the device, USB Mode copies its entry from
 `Memory_Storage` into its own `USB_Mode_Storage` and never changes `Memory_Storage`.
 
-Now run Part B of the [USB Mode device test](usb-mode-device-test.md), rows B1 to B15, and copy the
-USB_Mode_Diagnostics log where a row asks for it. Row B9 decides whether USB Mode has to keep the device awake during a
+Now run Part B of the [USB Mode device test](usb-mode-device-test.md), rows B1 to B16, and copy the
+USB_Mode_Diagnostics log where a row asks for it. Row B16 and the second half of B12 need Soft_Mute, Room_Reset and
+Scheduler: come back to them after step 8. Row B9 decides whether USB Mode has to keep the device awake during a
 session: note what happens.
 
 ## 7. Stage 3: Join_Zoom
@@ -183,11 +185,14 @@ Call_Feedback, Health_Monitor, Room_Usage) need `HttpClient Mode: On` on the dev
 officer before you switch on Room_Usage. On a Zoom X room, Call_Guard needs both `zoomcrc.com` and `zmeu.us` in
 `allow`.
 
+With Soft_Mute, Room_Reset or Scheduler installed, go through rows B12 and B16 of the USB Mode device test now.
+
 If you add the chosen macros to `EXTRA_MACROS` in `room55.env`, the `plan` step includes them.
 
 ## 9. If something goes wrong
 
-To stop a macro at once, deactivate it in the Macro Editor.
+To stop a macro, end what it has switched on (laptop mode, privacy, a lecture scene), then deactivate it in the Macro
+Editor. [Stopping or removing a macro](../README.md#stopping-or-removing-a-macro) says what stays behind otherwise.
 
 To put back the macros a stage overwrote, use the backup folder the deploy named, for example:
 
@@ -212,6 +217,8 @@ A blocked plan writes nothing. The reason is on the `blocked` line:
 | DOWNGRADE, or version unknown | The device has a newer or unknown version. Check that this repository is up to date (`git pull`). Use `-- --allow-downgrade` only if you mean to go back. |
 | the macro storage would be over the assumed limit | Delete macros the room doesn't need, such as Collection_Probe after the probe. |
 | room settings for `<Macro>`: unknown key | A typo in `room55.json`. The key has to exist in the settings block of that macro. |
+| room settings for `<Macro>`: the new value of `<key>` lacks `<keys>` | The value replaces a whole group of settings. Give every key of the group, or set the single key, such as `"privacy.enabled": true`. |
+| the configuration block on the device for `<Macro>` declares `<name>`, which the macro uses itself | Somebody added code to the settings block. Take it out in the Macro Editor. |
 | the certificate of the device does not match --fingerprint | The device presents another certificate than the one you pinned. Stop and find out why before you pin the new one. |
 | the device refused the user (HTTP 401 or 403) | Wrong password, or the user lacks the admin or integrator role. |
 | dist/ does not match the sources | Run `npm run build`, or check out a clean state of the repository. |

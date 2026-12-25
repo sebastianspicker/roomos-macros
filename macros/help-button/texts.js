@@ -1,7 +1,7 @@
 //Default texts; single texts can be overridden in config.texts
 export const texts = {
   en: {
-    panelName: 'Help',
+    panelName: 'Request help',
     categoryTitle: 'Request help',
     categoryText: 'What is the problem about?',
     optionCancel: 'Cancel',
@@ -13,16 +13,16 @@ export const texts = {
     contactPlaceholder: 'Name, phone or e-mail',
     next: 'Next',
     send: 'Send',
-    alertTitle: 'Help',
+    alertTitle: 'Request help',
     alertSent: 'Thanks, the request was sent.',
     alertQueued: 'Thanks, the request is saved. It will be sent as soon as the connection works.',
-    alertFailed: 'The request could not be sent. Please contact the support directly.',
+    alertFailed: 'Not sent. Please call AV/IT support.',
     alertCooldown: 'A request was just sent, please wait {seconds} seconds.',
-    alertHourly: 'There were too many requests in the last hour, please try again in {minutes} minutes.',
+    alertHourly: 'Please wait about {minutes} min, then try again. Urgent? Call AV/IT support.',
     messageTitle: 'Help request: {category}'
   },
   de: {
-    panelName: 'Hilfe',
+    panelName: 'Hilfe anfordern',
     categoryTitle: 'Hilfe anfordern',
     categoryText: 'Worum geht es?',
     optionCancel: 'Abbrechen',
@@ -34,12 +34,12 @@ export const texts = {
     contactPlaceholder: 'Name, Telefon oder E-Mail',
     next: 'Weiter',
     send: 'Senden',
-    alertTitle: 'Hilfe',
+    alertTitle: 'Hilfe anfordern',
     alertSent: 'Danke, die Anfrage wurde gesendet.',
     alertQueued: 'Danke, die Anfrage ist gespeichert. Sie wird gesendet, sobald die Verbindung funktioniert.',
-    alertFailed: 'Die Anfrage konnte nicht gesendet werden. Bitte wenden Sie sich direkt an den Support.',
+    alertFailed: 'Nicht gesendet. Bitte rufen Sie die Medientechnik an.',
     alertCooldown: 'Eine Anfrage wurde gerade gesendet, bitte warten Sie {seconds} Sekunden.',
-    alertHourly: 'In der letzten Stunde gab es zu viele Anfragen, bitte versuchen Sie es in {minutes} Minuten erneut.',
+    alertHourly: 'Bitte in ca. {minutes} Min. erneut versuchen. Dringend? Medientechnik anrufen.',
     messageTitle: 'Hilfeanfrage: {category}'
   }
 };

@@ -1,7 +1,7 @@
 /********************************************************
-Quick_Help 1-1-2
+Quick_Help 1-2-0
 
-Adds a "Room guide" button ("Raumhilfe") to the touch panel (home screen by default). Each topic is a page with short lines of text, in English
+Adds an "Instructions" button ("Anleitung") to the touch panel (home screen by default). Each topic is a page with short lines of text, in English
 and German, and an optional button that opens a guide web page. Topics for the macros of this collection that are active and show a button
 (USB mode, Join Zoom, SIP join, report a problem, after the meeting) come built in, plus "Laptop / HDMI" and "Who to call";
 the administrator can replace, hide or add topics. A topic with a guide page also shows its address as text, so it can be typed on a phone.
@@ -31,6 +31,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 Changelog:
+   1-2-0  The file holds no comments any more outside this header and the settings (smaller); The log says how to
+          repair a damaged storage macro; A device that does not answer the language read no longer stops the start;
+          the storage is also created when the list of macros failed at the start; a panel is saved again when its
+          hash could not be stored; Own topics that replace a built-in one are never cut; The button is called
+          "Instructions" with the icon Info; the guide names the buttons as they are; a fixed place among the buttons
    1-1-1  A panel is not saved again when its stored hash cannot be read;
           a configuration block that lacks a setting no longer stops the macro (the default is used)
    1-1-0  showUrl: the guide address as the last line of a page; webViewTarget per topic

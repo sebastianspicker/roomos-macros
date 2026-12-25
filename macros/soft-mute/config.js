@@ -15,8 +15,10 @@ export const config = {
   muteOnWake: false,
 
   // Privacy mode adds a second button: it mutes the microphones, optionally mutes the video (Video Input MainVideo Mute)
-  // and optionally activates Do Not Disturb. Ending it undoes only what it changed itself
-  privacy: { enabled: false, muteVideo: true, doNotDisturb: true },
+  // and optionally activates Do Not Disturb. Ending it undoes only what it changed itself.
+  // endOnStandby: true ends it when the device goes into standby, so the next person does not start with muted microphones;
+  // false keeps it on until somebody ends it
+  privacy: { enabled: false, muteVideo: true, doNotDisturb: true, endOnStandby: true },
 
   // true mutes the microphones when a call becomes connected (not when they are muted already, e.g. by the privacy mode)
   muteOnCallStart: false,
@@ -35,7 +37,7 @@ export const config = {
   // 'auto' follows the device UI language (German -> 'de', anything else -> 'en'); 'en' or 'de' forces one
   language: 'auto',
 
-  // Overrides of single texts (keys: muted, unmuted, privacyOn, privacyOff, alertTitle, muteFailedText, inCallOnlyText, privacyFailedText, guardText, guardUnmute), e.g.
+  // Overrides of single texts (keys: muted, unmuted, privacyOn, privacyOff, alertTitle, muteFailedText, inCallOnlyText, privacyFailedText, privacyNoMicText, guardText, guardStay, guardUnmute), e.g.
   // texts: { en: { muted: 'Mic off' }, de: { muted: 'Stumm' } }
   texts: { en: {}, de: {} }
 };

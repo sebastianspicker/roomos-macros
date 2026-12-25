@@ -158,7 +158,7 @@ test('heartbeat: lists the open issues', async () => {
   set(run, DIAGNOSTICS, [warning('first problem'), warning('second problem')]);
   await advance(run, 40 * MINUTE);
   const summary = delivered(run.mock).find((body) => body.title === 'Health summary');
-  assert.match(summary.text, /^2 open issue\(s\): Diagnostics Warning: first problem; Diagnostics Warning: second problem\. Uptime /);
+  assert.match(summary.text, /^Open issues: 2 \(Diagnostics Warning: first problem; Diagnostics Warning: second problem\)\. Uptime /);
   assert.equal(summary.severity, 'warning');
   assert.equal(summary.fields['Open issues'], 2);
 });
@@ -174,4 +174,13 @@ test('heartbeat: is not held back by the startup grace', async () => {
   const run = await boot({ overrides: { ...HEARTBEAT, startupGraceSeconds: 3600 } });
   await advance(run, 31 * MINUTE);
   assert.equal(delivered(run.mock).length, 1);
+});
+
+test('a clock that was corrected by some minutes is no restart of a device that has been up for long', async () => {
+  const first = await boot({ status: { [UPTIME]: '90000' } });
+  await first.clock.set(new Date(first.clock.now + 5 * MINUTE).toISOString());
+  const second = await restart(first, { status: { [UPTIME]: '90060' } });
+  await advance(second, 5000);
+  assert.deepEqual(delivered(second.mock), []);
+  assert.equal(state(second.mock).boots, 0);
 });

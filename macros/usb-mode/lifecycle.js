@@ -1,7 +1,7 @@
 //Start-up: platform detection, UI recovery after a restart, the first time setup and the fail-safe
 import xapi from 'xapi';
 import { config } from './config.js';
-import { macroName, version, connect, PIN_REGEX } from './constants.js';
+import { macroName, version, connect, PIN_REGEX, EXAMPLE_PIN } from './constants.js';
 import { PROFILES, SUPPORTED_PROFILES, NATIVE_USB_DOCS, looksLikeUsbMode, validResolution } from './profiles.js';
 import { state } from './state.js';
 import { startBus, publishUsbState } from './bus.js';
@@ -15,6 +15,7 @@ import {
 import { sleep, attempt, getConfig, configNode, queueTransition, withTimeout } from './xapiUtils.js';
 
 const STATUS_READ_ATTEMPTS = 3;
+const READ_RETRY_MS = 2000;
 //A read at the start that does not answer would keep init() pending for good
 const START_READ_TIMEOUT_MS = 15000;
 const NATIVE_PASSTHROUGH_PATH = 'Video Output HDMI Passthrough Allowed';
@@ -33,11 +34,7 @@ async function begin() {
   state.language = await detectLanguage();
   await memoryInit();
   await loadPinState();
-  if (await getConfig('Video Monitors', 'init()') === 'Auto') {
-    await failSafe('monitors-auto');
-    return;
-  }
-  const platform = await withTimeout(xapi.Status.SystemUnit.ProductPlatform.get(), START_READ_TIMEOUT_MS, 'Status SystemUnit ProductPlatform');
+  const platform = await readPlatform();
   const profile = PROFILES[platform];
   console.log(`System Detected: "${platform}". Assigning the "${profile}" profile for USB Mode`);
   if (!SUPPORTED_PROFILES.includes(profile)) {
@@ -47,6 +44,13 @@ async function begin() {
   }
   state.platform = platform;
   state.profile = profile;
+  if (await monitorsAuto()) {
+    await endUsbModeOfLastRun();
+    if (await monitorsAuto()) {
+      await failSafe('monitors-auto');
+      return;
+    }
+  }
   checkPinConfig();
   checkCaptureResolution();
   if (await nativePassthroughAllowed()) {
@@ -55,6 +59,39 @@ async function begin() {
   }
   state.activeSource = await currentPresentationSource();
   await recoverUi();
+}
+
+const monitorsAuto = async () => await getConfig('Video Monitors', 'init()') === 'Auto';
+
+//One failed read while the device starts must not leave the room without USB mode, or in it
+async function readPlatform() {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await withTimeout(xapi.Status.SystemUnit.ProductPlatform.get(), START_READ_TIMEOUT_MS, 'Status SystemUnit ProductPlatform');
+    } catch (e) {
+      if (tries >= STATUS_READ_ATTEMPTS) {
+        throw e;
+      }
+      console.warn({ 'Error': e, 'Message': 'The platform cannot be read, trying again', 'Associated_Function': 'readPlatform()' });
+      await sleep(READ_RETRY_MS);
+    }
+  }
+}
+
+//Video Monitors was set to Auto while USB mode was on: the macro gives up on it, but not before the room has its settings back
+async function endUsbModeOfLastRun() {
+  try {
+    const status = await mem.read('usbMode_Status');
+    //After an incomplete restore only a room that is still set for USB mode, as in recoverUi(): the rest was changed since.
+    //Video Monitors is Auto here, so the hidden user interface alone counts too
+    if (status && (status.state || (status.restoreIncomplete && (await stillUsbConfig() || await getConfig('UserInterface Features HideAll', 'init()') === 'True')))) {
+      await runDefaults(await readSavedDefaultsOrLog('init()'));
+    }
+  } catch (e) {
+    if (!e || e.code !== 'NOT_FOUND') {
+      console.error({ 'Error': e, 'Message': 'The last state of USB mode cannot be restored', 'Associated_Function': 'init()' });
+    }
+  }
 }
 
 export function reportUnsupported(platform, profile) {
@@ -80,6 +117,8 @@ export function checkPinConfig() {
       'TIP': 'Make sure the pin set in this file is a string of 4 to 8 numeric digits, e.g. \'0123\'',
       'Connect': connect
     });
+  } else if (config.pinProtection.enabled && String(config.pinProtection.pin) === EXAMPLE_PIN) {
+    console.warn({ 'Message': `The PIN is still the example "${EXAMPLE_PIN}" that anybody can read, choose your own` });
   }
 }
 
@@ -155,6 +194,15 @@ export function onNativePassthroughChange(value) {
   return ending.then(() => queueTransition('Hiding the USB panels', hideUsbPanels));
 }
 
+//The platform could not be read: the stored defaults name the profile they were saved for
+async function recallProfile() {
+  const stored = await mem.read('usbMode_Defaults').catch(() => undefined);
+  if (stored && stored.info && SUPPORTED_PROFILES.includes(stored.info.compatibilityLevel)) {
+    state.platform = stored.info.platform;
+    state.profile = stored.info.compatibilityLevel;
+  }
+}
+
 //The macro gives up but leaves the room usable: a USB configuration that no running USB session explains is undone,
 //both USB panels are hidden and the admin is told. state.ready stays false, the macro is never deactivated or restarted
 export async function failSafe(reason, error) {
@@ -173,6 +221,9 @@ export async function failSafe(reason, error) {
     //The macro stops handling USB mode, so a session that is still on counts as gone
     state.usbActive = false;
     publishUsbState();
+    if (!SUPPORTED_PROFILES.includes(state.profile)) {
+      await recallProfile();
+    }
     if (SUPPORTED_PROFILES.includes(state.profile)) {
       const current = await readLiveConfig();
       if (looksLikeUsbMode(state.profile, current) || micOnLineOut(current)) {
@@ -207,7 +258,7 @@ export async function recoverUi() {
         await failSafe('storage', e);
         return;
       }
-      await sleep(2000);
+      await sleep(READ_RETRY_MS);
     }
   }
   if (!status || status.fts) {
@@ -244,6 +295,8 @@ export async function recoverUi() {
   //The native passthrough was turned on while the UI was recovered: the panels the recovery showed are hidden again
   if (state.nativePassthrough) {
     state.ready = false;
+    //A USB mode that was resumed just now would leave the room without any button
+    await stopUsbMode();
     await hideUsbPanels();
     return;
   }
@@ -254,12 +307,16 @@ export async function recoverUi() {
   }
 }
 
+async function stillUsbConfig() {
+  const current = await readLiveConfig();
+  return looksLikeUsbMode(state.profile, current) || micOnLineOut(current);
+}
+
 //The last restore did not finish. When the room is still configured for USB mode or the microphones are still on
 //the line output, the restore is tried again (its alert and status handling are the ones of runDefaults())
 async function retryIncompleteRestore() {
   try {
-    const current = await readLiveConfig();
-    if (!looksLikeUsbMode(state.profile, current) && !micOnLineOut(current)) {
+    if (!await stillUsbConfig()) {
       return;
     }
     console.warn({ 'Message': 'The last restore was incomplete and the room is still configured for USB mode, restoring again', 'Associated_Function': 'recoverUi()' });
@@ -282,7 +339,10 @@ export async function resumeUsbMode() {
   }
   console.log('USB mode is "enabled", recovering USB UI and applying any UI configuration changes.');
   await setUsbUi(true);
-  await startUsbSession();
+  if (!await startUsbSession()) {
+    stopUsbMode();
+    await showAlert('usbFailedTitle', 'usbFailedText', 30);
+  }
 }
 
 //Runs USB mode once without a presentation and restores the defaults, so the saved defaults and the storage are

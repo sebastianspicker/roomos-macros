@@ -145,3 +145,11 @@ test('U+2028 and U+2029 are escaped in injected JSON text', () => {
   assert.ok(!hasSeparator(set.content));
   assert.ok(set.content.includes('a\\u2028b\\u2029c'));
 });
+
+test('a block with more than settings objects is not checkable', () => {
+  for (const extra of ['start();', 'let x = 1;', 'const f = () => {};', 'if (true) {}', "const other = 'text';"]) {
+    const literal = literalDeclarations(`const config = { a: 1 };\n${extra}`);
+    assert.match(literal.reason ?? '', /more than/, extra);
+  }
+  assert.equal(literalDeclarations('const config = { a: 1 };\nconst texts = {};').reason, undefined);
+});

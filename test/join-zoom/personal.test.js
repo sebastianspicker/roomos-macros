@@ -1,7 +1,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  boot, restart, cleanupAll, tap, answer, advance, W, FB, hasWidget, widgetValue, entryOf, dials, inputs, lastInput, prompts, dismiss, xmlOf, logs
+  boot, restart, cleanupAll, tap, answer, advance, W, FB, hasWidget, widgetValue, entryOf, dials, inputs, lastInput, prompts, lastPrompt, choose, dismiss, xmlOf, logs
 } from './helpers.js';
 import { alerts, soundsPlayed, OFF } from './flow.js';
 
@@ -56,7 +56,7 @@ test('an invalid input is asked again with the error sound and not stored', asyn
   await tap(run, W.storeMeetingId);
   await answer(run, FB.personalMeetingId, '12');
   assert.equal(inputs(run.mock).length, 2);
-  assert.match(lastInput(run.mock).Text, /not between 5 and 40 digits/);
+  assert.match(lastInput(run.mock).Text, /needs 5-40 digits/);
   assert.deepEqual(soundsPlayed(run.mock), ['Binding']);
   assert.equal(entryOf(run.mock).personal, undefined);
   await answer(run, FB.personalMeetingId, '12345');
@@ -83,10 +83,26 @@ test('a dismissed input stores nothing, a late answer is dropped', async () => {
   assert.equal(entryOf(run.mock).personal, undefined);
 });
 
-test('Clear removes the stored room', async () => {
+test('deleting the stored room asks first: Cancel keeps it, Delete removes it, an answer after the form was cleared does nothing', async () => {
   const run = await boot({ overrides: PERSONAL });
   await storeAll(run);
+  const stored = entryOf(run.mock).personal;
   await tap(run, W.personalClear);
+  const question = lastPrompt(run.mock);
+  assert.equal(question.Title, 'Delete the personal room?');
+  assert.deepEqual([question['Option.1'], question['Option.2']], ['Cancel', 'Delete']);
+  assert.deepEqual(entryOf(run.mock).personal, stored, 'nothing is deleted before the answer');
+  await choose(run, FB.personalClear, '1');
+  assert.deepEqual(entryOf(run.mock).personal, stored);
+  await choose(run, FB.personalClear, '2');
+  assert.deepEqual(entryOf(run.mock).personal, stored, 'the question was answered already');
+  await tap(run, W.personalClear);
+  run.mock.setStatus('Standby State', 'Standby');
+  await advance(run, 100);
+  await choose(run, FB.personalClear, '2');
+  assert.deepEqual(entryOf(run.mock).personal, stored);
+  await tap(run, W.personalClear);
+  await choose(run, FB.personalClear, '2');
   assert.equal(widgetValue(run.mock, W.personalInfo), 'Meeting ID: not set · Passcode: not set · Host key: not set');
   assert.equal(entryOf(run.mock).personal, null);
   const second = await restart(run);
@@ -157,7 +173,7 @@ test('a room that cannot be read is never overwritten: the store shows the alert
   const before = saves();
   await store(second, 'storePasscode', FB.personalPasscode, '777777');
   assert.equal(saves(), before);
-  assert.match(alerts(second.mock).at(-1).Text, /could not be stored/);
+  assert.match(alerts(second.mock).at(-1).Text, /^Not saved\./);
   assert.equal(second.mock.macros.get('Join_Zoom_Storage'), content);
 });
 
@@ -177,6 +193,8 @@ test('with a PIN, every action needs the PIN: store, clear and start', async () 
   await tap(run, W.personalClear);
   assert.equal(entryOf(run.mock).personal.meetingId, '98765432101', 'waits for the PIN');
   await answer(run, FB.pin, PIN);
+  assert.equal(entryOf(run.mock).personal.meetingId, '98765432101', 'asks after the PIN');
+  await choose(run, FB.personalClear, '2');
   assert.equal(entryOf(run.mock).personal, null);
   assert.equal(pinPrompts(), 5);
 });
@@ -262,4 +280,57 @@ test('the end of the last call disarms a personal input too', async () => {
   await advance(run);
   await answer(run, FB.personalPasscode, '4242');
   assert.equal(entryOf(run.mock).personal, undefined);
+});
+
+test('the saved panel never holds the meeting ID of the personal room', async () => {
+  const run = await boot({ overrides: PERSONAL });
+  await storeAll(run);
+  const second = await restart(run);
+  assert.equal(widgetValue(second.mock, W.personalInfo), 'Meeting ID: 98765432101 · Passcode: set · Host key: set');
+  assert.ok(!xmlOf(second.mock).includes('98765432101'));
+  //a panel that is saved anew, e.g. for another language
+  second.mock.setConfig('UserInterface Language', 'German');
+  await advance(second, 3000);
+  assert.ok(!xmlOf(second.mock).includes('98765432101'));
+  assert.match(widgetValue(second.mock, W.personalInfo), /98765432101/);
+});
+
+test('the idle timer of the form does not take down an input of the personal room that was opened just now', async () => {
+  const run = await boot({ overrides: { ...PERSONAL, formTimeoutSeconds: 60 } });
+  await tap(run, W.meetingIdEnter);
+  await answer(run, FB.meetingId, '123456789');
+  await advance(run, 50000);
+  await tap(run, W.storeMeetingId);
+  await advance(run, 20000);
+  assert.equal(run.mock.commandsOf('userinterface message textinput clear').length, 0, 'the input stays on the screen');
+  await answer(run, FB.personalMeetingId, '98765432101');
+  assert.equal(entryOf(run.mock).personal?.meetingId, '98765432101');
+});
+
+test('the question before the room is deleted ends after two minutes, and with every reset of the form', async () => {
+  const run = await boot({ overrides: WITH_PIN });
+  await storeAll(run, PIN);
+  const ask = async () => {
+    await tap(run, W.personalClear);
+    await answer(run, FB.pin, PIN);
+  };
+  await ask();
+  assert.equal(lastPrompt(run.mock).Duration, 120);
+  await advance(run, 121000);
+  await choose(run, FB.personalClear, '2');
+  assert.equal(entryOf(run.mock).personal.meetingId, '98765432101', 'too late');
+  await ask();
+  await choose(run, FB.personalClear, '2');
+  assert.equal(entryOf(run.mock).personal, null);
+});
+
+test('the idle timer of the form also disarms the question before the room is deleted', async () => {
+  const run = await boot({ overrides: { ...PERSONAL, formTimeoutSeconds: 30 } });
+  await storeAll(run);
+  await tap(run, W.meetingIdEnter);
+  await answer(run, FB.meetingId, '12345678901');
+  await tap(run, W.personalClear);
+  await advance(run, 31000);
+  await choose(run, FB.personalClear, '2');
+  assert.equal(entryOf(run.mock).personal.meetingId, '98765432101');
 });

@@ -1,11 +1,19 @@
 /********************************************************
-Macro_Manager 1-1-3
+Macro_Manager 1-2-0
 
 The PIN-protected admin panel for the macros of a Cisco RoomOS device: the state of the macro runtime, every macro with its size,
 the storage used by all macros (with a warning), and macros on or off (staged, applied with one restart of the macro runtime).
 English and German texts.
 
 Changelog
+1-2-0  The file holds no comments any more outside this header and the settings (smaller); The log says how to repair
+       a damaged storage macro; A device that does not answer the language read no longer stops the start; the storage
+       is also created when the list of macros failed at the start; a panel is saved again when its hash could not be
+       stored; A PIN prompt that is gone is shown again with the next tap; Settings_Pro is protected by default;
+       protectedMacros as a text protects; a failed change is named; a toggle after a cancelled PIN works; the macro
+       protects itself under any name; The question before the changes offers "Cancel" first; the button is called
+       "Macros (AV/IT)" with the icon Disc; a fixed place among the buttons; A panel that was locked stays empty when
+       the restart of the macros fails
 1-1-3  The panel is saved again when its stored hash cannot be read; shared helpers for commands and listeners
 1-1-2  The switchable macros are the first rows (storage and protected macros last, so maxRows leaves them out first);
        USB_Mode_Version_2 is protected by default

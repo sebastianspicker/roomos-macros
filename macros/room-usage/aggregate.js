@@ -72,7 +72,8 @@ export function notePeak(agg, people) {
 
 //The event that is sent; a figure without a single value is left out. intervalId is the start of the interval: a receiver that gets a
 //message twice (a send that was repeated after a restart) keeps one per intervalId. The xxxSamples are the denominators of each figure
-export function toFields(agg) {
+//minPeople: when fewer people than this were the most in the interval, the message only says so (peopleBelow); an empty room is no secret
+export function toFields(agg, minPeople = 0) {
   const start = new Date(agg.from).toISOString();
   const fields = {
     type: 'room-usage', intervalId: start, from: start, to: new Date(agg.end).toISOString(),
@@ -82,10 +83,13 @@ export function toFields(agg) {
     fields.occupiedMinutes = minutes(agg.occ);
     fields.occupiedSamples = agg.occN;
   }
-  if (agg.pMax >= 0) {
+  const few = agg.pMax > 0 && agg.pMax < minPeople;
+  if (few) {
+    fields.peopleBelow = minPeople;
+  } else if (agg.pMax >= 0) {
     fields.peopleMax = agg.pMax;
   }
-  if (agg.pN > 0) {
+  if (agg.pN > 0 && !few) {
     fields.peopleAvg = round1(agg.pSum / agg.pW);
     fields.peopleSamples = agg.pN;
   }

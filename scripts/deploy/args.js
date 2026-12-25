@@ -22,6 +22,7 @@ export const USAGE = `Usage: node scripts/deploy.js --host <name|ip[:port]> [opt
   --apply                write to the device (default: dry run, only reads and prints the plan)
   --activate A,B         activate these macros (new macros stay off otherwise; existing ones keep their state)
   --no-restart           do not restart the macro runtime at the end
+  --restart              restart it at the end even when nothing was changed (after a restart that failed or was left out)
   --fresh-config A,B     use the default configuration of dist/ for these macros instead of the one on the device
   --backup-dir DIR       where the backup goes (default: deploy-backups/<host>/<time>/; with --hosts: DIR/<host>/<time>/ for every room);
                          an existing directory that group or others can write to is refused
@@ -41,7 +42,7 @@ Exit codes: 0 done, 1 failed or blocked, 2 wrong usage.`;
 export class UsageError extends Error {}
 
 const VALUE_FLAGS = new Set(['host', 'hosts', 'room-config', 'profile', 'only', 'activate', 'fresh-config', 'backup-dir', 'ca', 'fingerprint', 'restore', 'timeout-ms', 'limit-kb']);
-const BOOLEAN_FLAGS = new Set(['continue', 'strict', 'allow-downgrade', 'no-preflight', 'apply', 'no-restart', 'print-fingerprint', 'force-host', 'help']);
+const BOOLEAN_FLAGS = new Set(['continue', 'strict', 'allow-downgrade', 'no-preflight', 'apply', 'no-restart', 'restart', 'print-fingerprint', 'force-host', 'help']);
 
 export function normalizeFingerprint(text) {
   const hex = String(text).replace(/:/g, '').toLowerCase();
@@ -131,6 +132,7 @@ export function parseArgs(argv, names = MACRO_NAMES) {
     apply: raw.apply === true,
     activate: [],
     noRestart: raw['no-restart'] === true,
+    restart: raw.restart === true,
     freshConfig: [],
     backupDir: raw['backup-dir'],
     ca: raw.ca,
@@ -141,6 +143,9 @@ export function parseArgs(argv, names = MACRO_NAMES) {
     timeoutMs: DEFAULT_TIMEOUT_MS,
     limitKb: DEFAULT_LIMIT_KB
   };
+  if (options.restart && options.noRestart) {
+    throw new UsageError('--restart and --no-restart exclude each other');
+  }
   const targets = options.only.length ? options.only : names;
   if (raw.activate !== undefined) {
     options.activate = nameList('activate', raw.activate, targets);

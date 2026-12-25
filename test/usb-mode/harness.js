@@ -139,6 +139,8 @@ export const room55Config = () => ({ 'UserInterface Language': 'English', ...ROO
 
 export const room55Status = () => ({
   'SystemUnit ProductPlatform': 'Room 55',
+  'SystemUnit State NumberOfActiveCalls': '0',
+  'SystemUnit State NumberOfInProgressCalls': '0',
   'Conference DoNotDisturb': 'Inactive',
   'Audio Microphones Mute': 'Off',
   'Video Selfview Mode': 'Off',
@@ -346,7 +348,7 @@ export const savedDefaults = (mock, name = MACRO_NAME) => usbStore(mock, name).u
 
 // The macro gave up (fail-safe): the admin was told once, both panels are hidden, nothing was restarted or deactivated,
 // and the macro is not ready, so Enable does nothing
-export async function assertGaveUp(mock, { alert = 'USB Mode Unavailable' } = {}) {
+export async function assertGaveUp(mock, { alert = 'Laptop mode not available' } = {}) {
   await quiesce(mock);
   // The alert of a first time setup that was running is not the admin alert
   assert.deepEqual(alertTitles(mock).filter((title) => !/Setting up/.test(title)), [alert], 'admin alert');
@@ -362,9 +364,9 @@ export async function assertGaveUp(mock, { alert = 'USB Mode Unavailable' } = {}
 
 // ---- Helpers and constants that several test files share ----
 
-export const UNAVAILABLE = 'USB Mode Unavailable';
-export const INCOMPLETE = 'Settings Not Fully Restored';
-export const LOCKED = 'Too Many Wrong PIN Entries';
+export const UNAVAILABLE = 'Laptop mode not available';
+export const INCOMPLETE = 'Settings not fully restored';
+export const LOCKED = 'Too many wrong PIN entries';
 export const LINE_MODE = 'Audio Output Line 1 Mode';
 export const LINE_TYPE = 'Audio Output Line 1 OutputType';
 export const ZOOM = { PanelId: 'join_zoom', Name: 'Zoom', Visibility: 'Auto' };

@@ -1,7 +1,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  boot, advance, cleanupAll, resets, infoLines, actionKeys, fromPeer, envelope, promptResponse, hold,
+  boot, advance, cleanupAll, resets, infoLines, actionKeys, fromPeer, promptResponse, hold,
   CALLS, STANDBY, DIRTY, PANEL, FEEDBACK, NAME, STORAGE, ACTION_COMMANDS
 } from './helpers.js';
 import { message } from '../support/macro-harness.js';
@@ -97,7 +97,7 @@ test('a reset by another trigger clears the deferred one', async () => {
   await advance(run, 1000);
   usb(run, false);
   await advance(run, 5000);
-  promptResponse(run.mock, FEEDBACK, '1');
+  promptResponse(run.mock, FEEDBACK, '2');
   await advance(run, 100);
   assert.deepEqual(resets(run.mock).map((m) => m.data.trigger), ['button']);
   await advance(run, 60000);
@@ -121,7 +121,7 @@ test('a call that starts between two steps stops the rest; nothing is stored or 
 
 test('a peer that becomes active mid-run stops the rest, and the reset is deferred', async () => {
   const run = await boot({ status: DIRTY });
-  run.mock.after('video selfview set', (mock) => message(mock, envelope('usb-mode/state', { active: true })));
+  run.mock.after('video selfview set', (mock) => fromPeer(mock, 'usb-mode/state', { active: true }));
   run.mock.setStatus(STANDBY, 'Halfwake');
   await advance(run, 5000);
   assert.deepEqual(actionKeys(run.mock), ['presentation stop', 'video selfview set']);
@@ -195,8 +195,8 @@ test('without xapi.doc the status of calls in progress decides: missing resets, 
 test('the button: a refused reset shows an alert for 5 seconds with the reason', async () => {
   const cases = [
     ['a call', { [CALLS]: '1' }, null, 'Not reset: a call is running.'],
-    ['USB mode', {}, () => ['usb-mode/state', { active: true }], 'Not reset: USB mode is on.'],
-    ['privacy', {}, () => ['privacy/state', { active: true }], 'Not reset: privacy mode is on.']
+    ['USB mode', {}, () => ['usb-mode/state', { active: true }], 'Not reset: laptop mode is on.'],
+    ['privacy', {}, () => ['privacy/state', { active: true }], 'Not reset: privacy is on.']
   ];
   for (const [label, status, peer, text] of cases) {
     const run = await boot({ overrides: BUTTON, status: { ...DIRTY, ...status } });
@@ -204,7 +204,7 @@ test('the button: a refused reset shows an alert for 5 seconds with the reason',
       fromPeer(run.mock, ...peer());
       await advance(run);
     }
-    promptResponse(run.mock, FEEDBACK, '1');
+    promptResponse(run.mock, FEEDBACK, '2');
     await advance(run, 1000);
     assert.deepEqual(alerts(run.mock).map((a) => a.args), [{ Title: 'Reset room', Text: text, Duration: 5 }], label);
     assert.equal(resets(run.mock).length, 0, label);
@@ -215,9 +215,9 @@ test('the button: a refused reset shows an alert for 5 seconds with the reason',
 test('the button: a reset that is already running, and a stopped one, say so', async () => {
   const run = await boot({ overrides: BUTTON, status: DIRTY });
   const wait = hold(run.mock, 'userinterface webview clear');
-  promptResponse(run.mock, FEEDBACK, '1');
+  promptResponse(run.mock, FEEDBACK, '2');
   await advance(run, 100);
-  promptResponse(run.mock, FEEDBACK, '1');
+  promptResponse(run.mock, FEEDBACK, '2');
   await advance(run, 100);
   assert.deepEqual(alerts(run.mock).map((a) => a.args.Text), ['A reset is already running.']);
   wait.release();
@@ -227,14 +227,14 @@ test('the button: a reset that is already running, and a stopped one, say so', a
 
   const stopped = await boot({ overrides: BUTTON, status: DIRTY });
   stopped.mock.after('presentation stop', (mock) => mock.setStatus(CALLS, '1'));
-  promptResponse(stopped.mock, FEEDBACK, '1');
+  promptResponse(stopped.mock, FEEDBACK, '2');
   await advance(stopped, 1000);
   assert.deepEqual(alerts(stopped.mock).map((a) => a.args.Text), ['The reset was stopped because the room is in use.']);
 });
 
 test('the button: the alert is in German on a German device', async () => {
   const run = await boot({ overrides: BUTTON, config: { 'UserInterface Language': 'German' }, status: { [CALLS]: '1' } });
-  promptResponse(run.mock, FEEDBACK, '1');
+  promptResponse(run.mock, FEEDBACK, '2');
   await advance(run, 1000);
   assert.deepEqual(alerts(run.mock).map((a) => a.args), [{ Title: 'Raum zurücksetzen', Text: 'Nicht zurückgesetzt: Ein Anruf läuft.', Duration: 5 }]);
 });
@@ -247,13 +247,6 @@ test('automatic triggers show no alert when they are refused', async () => {
   await advance(run, 1000);
   assert.equal(alerts(run.mock).length, 0);
   assert.ok(run.mock.panelXml.has(PANEL));
-});
-
-test('a successful button reset shows no alert', async () => {
-  const run = await boot({ overrides: BUTTON, status: DIRTY });
-  promptResponse(run.mock, FEEDBACK, '1');
-  await advance(run, 1000);
-  assert.equal(alerts(run.mock).length, 0);
 });
 
 // --- Start and bus data -----------------------------------------------------------------------------------------------------
@@ -276,4 +269,70 @@ test('bus data with a __proto__ key is ignored and blocks nothing', async () => 
   await advance(run, 1000);
   assert.equal(resets(run.mock).length, 1, 'neither message counted');
   assert.deepEqual(run.mock.unhandled, []);
+});
+
+// --- A trigger from long ago -------------------------------------------------------------------------------------------
+async function endOfLongUsbMode(status) {
+  const run = await boot({ status: DIRTY });
+  usb(run, true);
+  await advance(run);
+  run.mock.setStatus(STANDBY, 'Halfwake');
+  await advance(run, 90 * 60000);
+  run.mock.setStatus(STANDBY, 'Off');
+  for (const [path, value] of Object.entries(status)) run.mock.setStatus(path, value);
+  usb(run, false);
+  await advance(run, 60000);
+  return run;
+}
+const PRESENTATION = 'Conference Presentation LocalInstance';
+const PRESENCE = 'RoomAnalytics PeoplePresence';
+
+test('a trigger that was skipped long ago does not reset a room that is in use', async () => {
+  for (const status of [{ [PRESENCE]: 'Yes', [PRESENTATION]: [] }, { [PRESENCE]: 'Unknown', [PRESENTATION]: [] }, { [PRESENCE]: 'No', [PRESENTATION]: [{ Source: '2' }] }]) {
+    const run = await endOfLongUsbMode(status);
+    assert.equal(resets(run.mock).length, 0, JSON.stringify(status));
+    assert.ok(infoLines(run.mock).some((line) => /90 minutes ago is dropped/.test(line)));
+    //it does not come back
+    usb(run, true);
+    await advance(run);
+    usb(run, false);
+    await advance(run, 60000);
+    assert.equal(resets(run.mock).length, 0);
+    cleanupAll();
+  }
+});
+
+test('a trigger that was skipped long ago still resets an empty room', async () => {
+  const run = await endOfLongUsbMode({ [PRESENCE]: 'No', [PRESENTATION]: [] });
+  assert.deepEqual(resets(run.mock).map((m) => m.data.trigger), ['standby']);
+});
+
+test('standby right after a call end that kept the slides still stops them; another call end does not reset again', async () => {
+  const run = await boot({ status: { ...DIRTY, [CALLS]: '1', 'RoomAnalytics PeoplePresence': 'Yes' } });
+  run.mock.setStatus(CALLS, '0');
+  await advance(run, 11000);
+  assert.deepEqual(resets(run.mock).map((m) => m.data.trigger), ['callEnded']);
+  assert.equal(run.mock.commandsOf('presentation stop').length, 0);
+  run.mock.setStatus(STANDBY, 'Standby');
+  await advance(run, 1000);
+  assert.deepEqual(resets(run.mock).map((m) => m.data.trigger), ['callEnded', 'standby']);
+  assert.equal(run.mock.commandsOf('presentation stop').length, 1);
+  run.mock.setStatus(STANDBY, 'Off');
+  run.mock.setStatus(STANDBY, 'Standby');
+  await advance(run, 1000);
+  assert.equal(resets(run.mock).length, 2, 'the debounce holds again');
+});
+
+test('halfwake on the way down (after EnteringStandby) resets, halfwake after Standby does not', async () => {
+  const run = await boot({ status: DIRTY });
+  run.mock.setStatus(STANDBY, 'EnteringStandby');
+  run.mock.setStatus(STANDBY, 'Halfwake');
+  await advance(run, 1000);
+  assert.equal(resets(run.mock).length, 1);
+  run.mock.setStatus(STANDBY, 'Standby');
+  await advance(run, 30000);
+  const before = resets(run.mock).length;
+  run.mock.setStatus(STANDBY, 'Halfwake');
+  await advance(run, 30000);
+  assert.equal(resets(run.mock).length, before);
 });

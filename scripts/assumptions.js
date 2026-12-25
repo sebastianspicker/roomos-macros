@@ -171,10 +171,20 @@ export function readRepo() {
   return { doc: readFileSync(path.join(root, DOC), 'utf8'), markers: findMarkers(readMacros()) };
 }
 
+//undefined for a wrong option: a mistyped --check must not count as a pass
+export function parseMode(argv) {
+  return argv.length === 0 ? 'list' : argv.length === 1 && ['--check', '--fix'].includes(argv[0]) ? argv[0].slice(2) : undefined;
+}
+
 if (isMain(import.meta.url)) {
+  const mode = parseMode(process.argv.slice(2));
+  if (mode === undefined) {
+    console.error('Usage: node scripts/assumptions.js [--check | --fix]');
+    process.exit(2);
+  }
   const { doc, markers } = readRepo();
   const { problems, unpaired, fixed } = checkAssumptions({ doc, markers });
-  if (process.argv.includes('--fix')) {
+  if (mode === 'fix') {
     if (unpaired.length > 0) {
       console.error(`Cannot fix, add or remove rows first or edit them by hand:\n${unpaired.join('\n')}`);
       process.exit(1);
@@ -187,7 +197,7 @@ if (isMain(import.meta.url)) {
       writeFileSync(path.join(root, DOC), fixed);
     }
     console.log(`${markers.length} markers, ${parseRows(doc).length} rows; ${DOC} ${fixed === doc ? 'was already correct' : 'updated'}`);
-  } else if (process.argv.includes('--check')) {
+  } else if (mode === 'check') {
     if (problems.length > 0) {
       console.error(`${problems.join('\n')}\nRun npm run assumptions -- --fix for moved lines and the count sentence.`);
       process.exit(1);

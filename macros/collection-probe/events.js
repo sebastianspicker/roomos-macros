@@ -25,7 +25,7 @@ const WATCHES = [
   { kind: 'Prompt Response', type: 'event', path: 'UserInterface Message Prompt Response', format: v => v },
   { kind: 'Prompt Cleared', type: 'event', path: 'UserInterface Message Prompt Cleared', format: v => v },
   { kind: 'Alert Cleared', type: 'event', path: 'UserInterface Message Alert Cleared', format: v => v },
-  { kind: 'Camera PresetListUpdated', type: 'event', path: 'Camera PresetListUpdated', format: v => v },
+  { kind: 'CameraPresetListUpdated', type: 'event', path: 'CameraPresetListUpdated', format: v => v },
   {
     kind: 'Message Send', type: 'event', path: 'Message Send',
     format: v => ({

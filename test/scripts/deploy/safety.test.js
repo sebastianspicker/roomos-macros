@@ -149,3 +149,23 @@ test('--strict blocks a macro when the preflight itself fails (the "not checkabl
   assert.equal(strict.result.code, 1);
   assert.deepEqual(strict.device.writes, []);
 });
+
+test('the question for the user stays on the screen: nothing clears the line after it', async () => {
+  const { PassThrough } = await import('node:stream');
+  const stdin = Object.assign(new PassThrough(), { isTTY: true });
+  const io = capture();
+  const device = fakeDevice({});
+  const done = main(['--host', 'room', '--no-preflight'], {
+    env: {}, stdin, stdout: io.stdout, stderr: io.stderr, names: [], verifyDist: () => undefined, createTransport: () => device.transport
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const clear = String.fromCharCode(27) + '[0J';
+  assert.ok(io.out().includes('User: '));
+  assert.ok(io.out().lastIndexOf(clear) < io.out().lastIndexOf('User: '), 'the text comes after the clear');
+  stdin.write('admin\n');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  stdin.write('TOP-SECRET\n');
+  await done;
+  assert.ok(io.out().includes('Password: '));
+  assert.ok(!io.all().includes('TOP-SECRET'), 'the password is not shown');
+});

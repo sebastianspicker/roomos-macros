@@ -4,6 +4,7 @@ import { createStorage } from '../shared/storage.js';
 import { createI18n } from '../shared/i18n.js';
 import { createLogger } from '../shared/log.js';
 import { createPanelKit } from '../shared/panel.js';
+import { createBus, TOPICS } from '../shared/bus.js';
 import { createWidgets } from '../shared/widgets.js';
 import { createCapabilities } from '../shared/capabilities.js';
 import { isPlainObject } from '../shared/xapi.js';
@@ -84,6 +85,14 @@ async function init() {
   await live.start();
   await initSupported();
   await tracking.start();
+  //Room_Control switched SpeakerTrack (its toggle or a scene): that decision stays, a pause of this macro ends without a command
+  const bus = createBus({ from: macroName, log });
+  bus.subscribe(TOPICS.TRACKING_SET, (data) => {
+    if (data && typeof data.on === 'boolean') {
+      tracking.manualChange();
+    }
+  });
+  bus.start();
   const speed = await readSpeed(storage);
   //undefined: the read failed (the ui reads again when a page opens); [] is a device without a camera
   const cameras = await readCameras(log);

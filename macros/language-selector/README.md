@@ -105,9 +105,9 @@ Preparation: Room 55 with RoomOS 11.28+, `UserInterface Language: German`, defau
 
 | # | Check | Expected | Result |
 |---|---|---|---|
-| 1 | Install and enable the macro | Button "Sprache" with the language icon on the home screen; `Language_Selector_Storage` exists with `defaultLanguage: "German"` | |
+| 1 | Install and enable the macro | Button "Sprache / Language" with the language icon on the home screen; `Language_Selector_Storage` exists with `defaultLanguage: "German"` | |
 | 2 | Open the button | Two buttons, "Deutsch" (highlighted) and "English" | |
-| 3 | Tap "English" | Device switches to English, the panel closes, the button reads "Language" | |
+| 3 | Tap "English" | Device switches to English, the panel closes, the button reads "Language / Sprache" | |
 | 4 | Open the button | "English" highlighted | |
 | 5 | Change the language in the web interface to French | No button is highlighted (French is not in the list) | |
 | 6 | Change it back to English in the web interface | "English" highlighted again, without restarting the macro | |
@@ -133,10 +133,10 @@ Preparation: Room 55 with RoomOS 11.28+, `UserInterface Language: German`, defau
 | 26 | `confirm: true`, tap "English" and do not answer for 30 s | The prompt disappears. Answering is not possible any more; nothing changed | |
 | 27 | `confirm: true`, tap "English" and let a revert happen (for example standby) while the prompt is open, then answer OK if it is still shown | The language does not change to English | |
 | 28 | Open the panel of this macro and change the language in the web interface while it is open | The panel stays open (is not saved or closed); after closing it the button shows the texts of the new language | |
-| 29 | `location: 'Hidden'`; `location: 'Nowhere'`; `icon: 'bad icon!'` | Hidden: no button on the screen; the invalid values log a warning and give the home screen and the "Language" icon | |
+| 29 | `location: 'Hidden'`; `location: 'Nowhere'`; `icon: 'bad icon!'` | Hidden: no button on the screen; the invalid values log a warning and give the home screen and the `Language` icon | |
 | 30 | `languages` with more than 4 entries | The buttons are in 2 columns | |
 | 31 | `languages` with `Arabic`, `Hebrew`, `ChineseSimplified`, `Japanese`, `Korean` | The names are displayed correctly (right-to-left and CJK) | |
 | 32 | `texts: { en: { panelName: 'Languages' } }`; `language: 'de'` on an English UI | The button reads "Languages"; with `language: 'de'` the texts are German although the UI is English | |
 | 33 | Delete the entry `defaultLanguage` in `Language_Selector_Storage`, set another language, restart the macro | The new language is stored as the default (`{ language, capturedAt }`) and logged | |
-| 34 | `closeAfterSelect: false`, German UI, open the panel and tap "English" | The panel stays open and is not saved while open; after closing it the button reads "Language" and "English" is highlighted | |
-| 34 | Make `Language_Selector_Storage` unavailable (full macro storage), change the panel (for example `icon`), restart the macro | The panel is saved again at the start; the log says "...the panel is saved on every start" |
+| 34 | `closeAfterSelect: false`, German UI, open the panel and tap "English" | The panel stays open and is not saved while open; after closing it the button reads "Language / Sprache" and "English" is highlighted | |
+| 35 | Make `Language_Selector_Storage` unavailable (full macro storage), change the panel (for example `icon`), restart the macro | The panel is saved again at the start; the log says "...the panel is saved on every start" |

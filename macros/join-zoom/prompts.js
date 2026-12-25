@@ -40,11 +40,11 @@ export function createPrompts({ log }) {
     return Boolean(shown);
   }
 
-  //options: the texts of the buttons (at most 5)
-  async function choice({ id, title, text, options }) {
+  //options: the texts of the buttons (at most 5); duration: seconds until the device takes the question down, 0: never
+  async function choice({ id, title, text, options, duration = 0 }) {
     touched.set(id, Date.now());
     open.set(id, 'choice');
-    const args = { Title: title, Text: text, FeedbackId: id };
+    const args = { Title: title, Text: text, FeedbackId: id, ...(duration > 0 ? { Duration: duration } : {}) };
     options.forEach((option, i) => { args[`Option.${i + 1}`] = option; });
     const shown = await attempt('choice()', `Showing the prompt "${id}"`, () => withTimeout(
       xapi.Command.UserInterface.Message.Prompt.Display(args), COMMAND_TIMEOUT_MS, 'Prompt Display').then(() => true));

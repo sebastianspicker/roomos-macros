@@ -170,8 +170,8 @@ export function createLive({ log }) {
     });
     listen(xapi.Event, ['UserInterface', 'Extensions', 'Event', 'PageOpened'], (event) => notify('pageOpened', event && event.PageId));
     listen(xapi.Event, ['UserInterface', 'Extensions', 'Event', 'PageClosed'], (event) => notify('pageClosed', event && event.PageId));
-    //ASSUMPTION, to verify on a device: Event Camera PresetListUpdated exists; where it does not, the list is read when a page opens
-    listen(xapi.Event, ['Camera', 'PresetListUpdated'], () => notify('presetListUpdated'));
+    //ASSUMPTION, to verify on a device: Event CameraPresetListUpdated exists; where it does not, the list is read when a page opens
+    listen(xapi.Event, ['CameraPresetListUpdated'], () => notify('presetListUpdated'));
     await Promise.all([refreshSources(), ...SOURCES.map(async ([key, path]) => {
       //An unknown status (SpeakerTrack on a device without it) stays undefined
       let value;

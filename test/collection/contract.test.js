@@ -51,7 +51,6 @@ for (const macro of MACROS.filter((entry) => entry.contract === true)) {
 // RoomOS keeps all macros, the storage macros included, in about 2 MB. Every bundle carries its own copy of the shared
 // modules, so the sizes are budgeted: a bundle above the limit, or a collection that leaves too little room, fails here
 const BUNDLE_LIMIT_BYTES = BUNDLE_BUDGET_KB * 1024;
-//(the shared budget leaves about 48 KB of the assumed 2 MB for the storage macros)
 const COLLECTION_LIMIT_BYTES = COLLECTION_BUDGET_KB * 1024;
 
 test('size budget: every macro in dist/ and the whole collection stay within the device macro storage', () => {

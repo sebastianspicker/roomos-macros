@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findMarkers, parseRows, countSentence, checkAssumptions, readRepo } from '../../scripts/assumptions.js';
+import { findMarkers, parseRows, countSentence, checkAssumptions, readRepo, parseMode } from '../../scripts/assumptions.js';
 
 const table = rows => [
   '## Assumption → macro file:line → Q-id',
@@ -104,4 +104,9 @@ test('a stale or missing count sentence is reported and fixed', () => {
 test('the table of docs/collection-probe.md matches the markers in macros/', () => {
   const { problems } = checkAssumptions(readRepo());
   assert.deepEqual(problems, [], 'run npm run assumptions -- --fix');
+});
+
+test('a mistyped option is an error, not a pass', () => {
+  assert.deepEqual([[], ['--check'], ['--fix']].map(parseMode), ['list', 'check', 'fix']);
+  for (const argv of [['--chek'], ['check'], ['--check', '--fix'], ['--check', 'x']]) assert.equal(parseMode(argv), undefined, argv.join(' '));
 });

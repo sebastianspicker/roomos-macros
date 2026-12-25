@@ -61,7 +61,7 @@ test('an invalid entry is asked again with the error text and the error sound', 
   await tap(run, W.meetingIdEnter);
   await answer(run, FB.meetingId, '12');
   assert.equal(inputs(run.mock).length, 2);
-  assert.match(lastInput(run.mock).Text, /not between 5 and 40 digits/);
+  assert.match(lastInput(run.mock).Text, /needs 5-40 digits/);
   assert.deepEqual(run.mock.recordsOf('audio sound play').map((r) => r.args), [{ Sound: 'Binding' }]);
   assert.equal(widgetValue(run.mock, W.meetingId), 'Meeting ID (5-40 digits)');
   await answer(run, FB.meetingId, '12345');
@@ -81,10 +81,10 @@ test('the passcode and the host key are asked again too', async () => {
   const run = await boot();
   await tap(run, W.passcodeEnter);
   await answer(run, FB.passcode, 'x1');
-  assert.match(lastInput(run.mock).Text, /passcode criteria/);
+  assert.match(lastInput(run.mock).Text, /passcode is not valid/);
   await tap(run, W.role, 'host');
   await answer(run, FB.hostKey, '123');
-  assert.match(lastInput(run.mock).Text, /not 6 to 10 digits/);
+  assert.match(lastInput(run.mock).Text, /has 6 to 10 digits/);
   assert.deepEqual(soundsPlayed(run.mock), ['Binding', 'Binding']);
   assert.equal(widgetValue(run.mock, W.role), 'participant');
 });
@@ -114,7 +114,7 @@ test('Connect with an empty meeting ID asks for it', async () => {
   const run = await boot();
   await tap(run, W.connect);
   assert.equal(lastInput(run.mock).FeedbackId, FB.meetingId);
-  assert.equal(lastInput(run.mock).Title, 'No Meeting ID Found');
+  assert.equal(lastInput(run.mock).Title, 'Meeting ID missing');
   assert.deepEqual(dials(run.mock), []);
 });
 
@@ -126,7 +126,7 @@ test('Connect with an empty passcode offers: enter, join without, dismiss', asyn
   assert.equal(prompt.FeedbackId, FB.missingPasscode);
   assert.equal(prompt['Option.1'], 'Enter passcode');
   assert.equal(prompt['Option.2'], 'Join without passcode');
-  assert.equal(prompt['Option.3'], 'Dismiss');
+  assert.equal(prompt['Option.3'], 'Cancel');
   await choose(run, FB.missingPasscode, 3);
   assert.deepEqual(dials(run.mock), []);
 
@@ -184,7 +184,7 @@ test('the host key only counts for a host: a participant never dials it', async 
   const run = await boot({ overrides: OFF });
   await fill(run, { hostKey: '12345678' });
   await tap(run, W.role, 'participant');
-  assert.equal(widgetValue(run.mock, W.hostKey), 'Host key: -');
+  assert.equal(widgetValue(run.mock, W.hostKey), 'Only for hosts: tap Host');
   await tap(run, W.connect);
   assert.deepEqual(dials(run.mock), ['123456789.4242.504@zoomcrc.com']);
 });
@@ -206,7 +206,7 @@ test('the form is cleared after dialling', async () => {
   assert.equal(dials(run.mock).length, 1);
   assert.equal(widgetValue(run.mock, W.meetingId), 'Meeting ID (5-40 digits)');
   assert.equal(widgetValue(run.mock, W.passcode), 'Passcode');
-  assert.equal(widgetValue(run.mock, W.hostKey), 'Host key: -');
+  assert.equal(widgetValue(run.mock, W.hostKey), 'Only for hosts: tap Host');
   assert.equal(widgetValue(run.mock, W.role), 'participant');
 });
 
@@ -364,7 +364,7 @@ test('a Clear right after a Display is the echo, not a dismissal; one after a se
   run.mock.emit('UserInterface Message TextInput Clear', { FeedbackId: FB.hostKey });
   await advance(run);
   assert.equal(widgetValue(run.mock, W.role), 'participant');
-  assert.equal(widgetValue(run.mock, W.hostKey), 'Host key: -');
+  assert.equal(widgetValue(run.mock, W.hostKey), 'Only for hosts: tap Host');
 });
 
 test('a Clear right after an answer is the echo of the answer', async () => {

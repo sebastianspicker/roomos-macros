@@ -104,15 +104,12 @@ function demote(log, isChatter) {
 //when delivery works again; the lines of http and the outbox about single tries go to debug
 export function createDelivery({ config, storage, log, outboxKey = 'outbox', ttlMs, retryMs = backoff }) {
   const targets = config.targets;
-  let failing = false;
-  let failedAt = 0;
-  let lastHourly = 0;
-  //No new attempt before this time after a message had to be queued; the outbox tries again by itself
-  let holdUntil = 0;
+  //The targets that fail now: the lane of the target in the outbox -> { since, lastHourly }
+  const failing = new Map();
   let device = {};
   let chain = Promise.resolve();
   let sequence = 0;
-  //The ids of the outbox items of the message being sent, and how the items of messages in progress ended
+  //The outbox items { id, lane } of the message being sent, and how the items of messages in progress ended
   let mine = [];
   const watching = new Set();
   const outcomes = new Map();
@@ -121,33 +118,31 @@ export function createDelivery({ config, storage, log, outboxKey = 'outbox', ttl
   //The hint about the HttpClient setup is not chatter
   const setup = createHttp({ log });
 
-  function note(result, request) {
+  function note(result, lane, url) {
     const now = Date.now();
+    const state = failing.get(lane);
     if (result.ok) {
-      holdUntil = 0;
-      if (failing) {
-        failing = false;
-        log.info({ 'Message': `Delivery to ${hostOf(request.url)} works again: ${Math.max(1, outbox.size())} waiting message(s) delivered after ${Math.max(1, Math.round((now - failedAt) / 60000))} min`, 'Associated_Function': 'delivery()' });
+      if (state) {
+        failing.delete(lane);
+        log.info({ 'Message': `Delivery to ${hostOf(url)} works again: ${Math.max(1, outbox.size(lane))} waiting message(s) delivered after ${Math.max(1, Math.round((now - state.since) / 60000))} min`, 'Associated_Function': 'delivery()' });
       }
     } else if (isRetryable(result)) {
-      if (!failing) {
-        failing = true;
-        failedAt = now;
-        lastHourly = now;
-        log.warn({ 'Message': `Delivery to ${hostOf(request.url)} failed (${result.error}): ${outbox.size()} message(s) waiting, next retry in ${Math.round(retryMs(1) / 60000)} min`, 'Associated_Function': 'delivery()' });
-      } else if (now - lastHourly >= HOUR_MS) {
-        lastHourly = now;
-        const since = new Date(failedAt);
-        log.warn({ 'Message': `${outbox.size()} message(s) waiting since ${pad(since.getHours())}:${pad(since.getMinutes())}`, 'Associated_Function': 'delivery()' });
+      if (!state) {
+        failing.set(lane, { since: now, lastHourly: now });
+        log.warn({ 'Message': `Delivery to ${hostOf(url)} failed (${result.error}): ${outbox.size(lane)} message(s) waiting, next retry in ${Math.round(retryMs(1) / 60000)} min`, 'Associated_Function': 'delivery()' });
+      } else if (now - state.lastHourly >= HOUR_MS) {
+        state.lastHourly = now;
+        const since = new Date(state.since);
+        log.warn({ 'Message': `${outbox.size(lane)} message(s) waiting since ${pad(since.getHours())}:${pad(since.getMinutes())}`, 'Associated_Function': 'delivery()' });
       }
     }
   }
 
-  //The same http, with the allowHttp setting; while the endpoint is down a try is a single attempt
+  //The same http, with the allowHttp setting; while a target is down a try is a single attempt
   const sender = {
-    request: async (request) => {
-      const result = await http.request({ ...request, allowHttp: config.allowHttp === true, retries: failing ? 0 : undefined });
-      note(result, request);
+    request: async ({ lane, ...request }) => {
+      const result = await http.request({ ...request, allowHttp: config.allowHttp === true, retries: failing.has(lane) ? 0 : undefined });
+      note(result, lane, request.url);
       return result;
     }
   };
@@ -157,6 +152,8 @@ export function createDelivery({ config, storage, log, outboxKey = 'outbox', ttl
     key: outboxKey,
     retryMs,
     ttlMs,
+    //Every target has its own lane, so one that is down does not hold up the others
+    laneOf: (item) => item.check,
     onResult: ({ item, outcome }) => {
       if (watching.has(item.id)) {
         outcomes.set(item.id, outcome);
@@ -171,21 +168,22 @@ export function createDelivery({ config, storage, log, outboxKey = 'outbox', ttl
       sequence++;
       const id = `m${Date.now().toString(36)}-${sequence}`;
       watching.add(id);
-      mine.push(id);
+      mine.push({ id, lane: item.check });
       return outbox.enqueue({ ...item, id });
     }
   };
   const notifier = createNotifier({ http: sender, outbox: tracked, targets, deviceInfo: async () => device, log });
 
-  //Flushes the outbox, but does not wait longer than maxWaitMs (the delivery goes on in the background)
-  async function flushFor(maxWaitMs) {
+  //Sends what is due. With maxWaitMs a person waits: the targets of the message get a try although they are in a pause after a
+  //failure, and it takes no longer than maxWaitMs (the delivery goes on in the background)
+  async function flushFor(lanes, maxWaitMs) {
     if (!(maxWaitMs > 0)) {
-      await outbox.flush();
+      await outbox.flushDue();
       return;
     }
     let timer;
     const late = new Promise((resolve) => { timer = setTimeout(resolve, maxWaitMs); });
-    await Promise.race([outbox.flush(), late]);
+    await Promise.race([outbox.flush(lanes), late]);
     clearTimeout(timer);
   }
 
@@ -196,18 +194,16 @@ export function createDelivery({ config, storage, log, outboxKey = 'outbox', ttl
     device = deviceInfo || await collectDeviceInfo();
     mine = [];
     const counts = await notifier.send(message);
-    const ids = mine;
+    const items = mine;
+    const ids = items.map((item) => item.id);
     mine = [];
     try {
       if (counts.sent === 0 || ids.length === 0) {
         return 'failed';
       }
-      if (Date.now() >= holdUntil) {
-        await flushFor(maxWaitMs);
-      }
+      await flushFor(items.map((item) => item.lane), maxWaitMs);
       const states = ids.map((id) => (outbox.has(id) ? 'queued' : (outcomes.get(id) === 'sent' ? 'sent' : 'failed')));
       if (states.includes('queued')) {
-        holdUntil = outbox.nextRetryAt() || Date.now() + retryMs(1);
         return 'queued';
       }
       return states.includes('sent') ? 'sent' : 'failed';
@@ -232,6 +228,8 @@ export function createDelivery({ config, storage, log, outboxKey = 'outbox', ttl
   //Logs a hint once when the HttpClient configuration does not allow requests, and sends what a restart left in the outbox
   async function start() {
     if (targets.length === 0) {
+      //What an earlier configuration left has no target any more: it is removed, as it can hold what a person wrote
+      await outbox.flush();
       return;
     }
     try {
@@ -242,7 +240,6 @@ export function createDelivery({ config, storage, log, outboxKey = 'outbox', ttl
     //ASSUMPTION, to verify on a device: a change of Configuration HttpClient Mode fires the config listener with the new value
     listen(xapi.Config, ['HttpClient', 'Mode'], (value) => {
       if (String(value).toLowerCase() === 'on') {
-        holdUntil = 0;
         log.info({ 'Message': `HttpClient Mode is On: ${outbox.size()} waiting message(s) are sent now`, 'Associated_Function': 'start()' });
         outbox.retryNow();
       }

@@ -28,7 +28,7 @@ test('an empty url or token is the placeholder: no other warning than the missin
 });
 
 test('a button of an earlier configuration is removed when there is no target', async () => {
-  const run = await boot({ panels: [{ PanelId: PANEL, Name: 'Help' }] });
+  const run = await boot({ panels: [{ PanelId: PANEL, Name: 'Request help' }] });
   assert.deepEqual(run.mock.commandsOf('userinterface extensions panel remove').map((c) => c.args), [{ PanelId: PANEL }]);
   assert.equal(run.mock.panels.has(PANEL), false);
   cleanupAll();
@@ -49,20 +49,20 @@ test('with a target the button is saved: home screen, built-in icon, English and
   assert.ok(xml, 'prjHELP_panel saved');
   assert.match(xml, /<PanelId>prjHELP_panel<\/PanelId>/);
   assert.match(xml, /<Location>HomeScreen<\/Location>/);
-  assert.match(xml, /<Icon>Help<\/Icon>/);
-  assert.match(xml, /<Name>Help<\/Name>/);
+  assert.match(xml, /<Icon>Helpdesk<\/Icon>/);
+  assert.match(xml, /<Name>Request help<\/Name>/);
   assert.deepEqual(warnings(run.mock), []);
   assertContract(run.mock, { prefix: PREFIX });
   cleanupAll();
   const german = await boot({ overrides: TARGETS, config: { 'UserInterface Language': 'German' } });
-  assert.match(german.mock.panelXml.get(PANEL), /<Name>Hilfe<\/Name>/);
+  assert.match(german.mock.panelXml.get(PANEL), /<Name>Hilfe anfordern<\/Name>/);
 });
 
 test('a language change renames the button', async () => {
   const run = await boot({ overrides: TARGETS });
   run.mock.setConfig('UserInterface Language', 'German');
   await advance(run, 1000);
-  assert.match(run.mock.panelXml.get(PANEL), /<Name>Hilfe<\/Name>/);
+  assert.match(run.mock.panelXml.get(PANEL), /<Name>Hilfe anfordern<\/Name>/);
 });
 
 test('texts can be overridden, per language', async () => {

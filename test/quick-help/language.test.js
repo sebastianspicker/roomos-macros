@@ -10,12 +10,12 @@ afterEach(cleanupAll);
 test('a live language change rebuilds the panel once', async () => {
   const run = await boot({ overrides: { topics: [topic('own')] } });
   assert.equal(saves(run.mock).length, 1);
-  assert.equal(panelName(run.mock), 'Room guide');
+  assert.equal(panelName(run.mock), 'Instructions');
   assert.deepEqual(pagesOf(run.mock), ['Laptop / HDMI', 'Title own']);
   run.mock.setConfig(LANG, 'German');
   await advance(run, 1000);
   assert.equal(saves(run.mock).length, 2);
-  assert.equal(panelName(run.mock), 'Raumhilfe');
+  assert.equal(panelName(run.mock), 'Anleitung');
   assert.deepEqual(pagesOf(run.mock), ['Laptop / HDMI', 'Titel own']);
   assert.ok(textsOf(run.mock).includes('Zeile eins von own'));
   run.mock.setConfig(LANG, 'French');
@@ -37,11 +37,11 @@ test('a language change while a topic page is open saves nothing until the page 
   pageClosed(run.mock, 'prjQH_page_own');
   await advance(run, 1000);
   assert.equal(saves(run.mock).length, 2);
-  assert.equal(panelName(run.mock), 'Raumhilfe');
+  assert.equal(panelName(run.mock), 'Anleitung');
 });
 
 test('a language change that changes no text does not save the panel', async () => {
-  const run = await boot({ overrides: { language: 'auto', texts: { de: { panelName: 'Room guide' } }, builtInTopics: false, topics: [{ id: 'same', title: { en: 'Same' }, lines: { en: ['Same line'] } }] } });
+  const run = await boot({ overrides: { language: 'auto', texts: { de: { panelName: 'Instructions' } }, builtInTopics: false, topics: [{ id: 'same', title: { en: 'Same' }, lines: { en: ['Same line'] } }] } });
   assert.equal(saves(run.mock).length, 1);
   run.mock.setConfig(LANG, 'German');
   await advance(run, 1000);
@@ -51,7 +51,7 @@ test('a language change that changes no text does not save the panel', async () 
 
 test('language: de forces German whatever the device says', async () => {
   const run = await boot({ overrides: { language: 'de' } });
-  assert.equal(panelName(run.mock), 'Raumhilfe');
+  assert.equal(panelName(run.mock), 'Anleitung');
   run.mock.setConfig(LANG, 'English');
   await advance(run, 1000);
   assert.equal(saves(run.mock).length, 1);

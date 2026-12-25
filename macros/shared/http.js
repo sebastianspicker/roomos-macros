@@ -78,7 +78,8 @@ export function createHttp({ log = createLogger('Http'), timeoutMs = 20000, retr
     try {
       const answer = await withTimeout(send(), timeoutMs + TIMEOUT_MARGIN_MS, `HttpClient ${method}`);
       const status = Number(answer && answer.StatusCode) || 200;
-      if (status >= 400) {
+      //A redirect is not followed, so the request did not arrive
+      if (status >= 300) {
         return { ok: false, status, error: `HTTP ${status}` };
       }
       return { ok: true, status, body: answer && answer.Body };
@@ -192,21 +193,23 @@ export function createHttp({ log = createLogger('Http'), timeoutMs = 20000, retr
 //ttlMs: an item older than this is dropped (one warning with the count); undefined = items never expire
 //Every item gets an id and the time it was queued (at); onResult({ item, outcome }) is called when an item left the outbox for good,
 //with outcome 'sent', 'refused' (the server refused it, or it is no longer valid) or 'expired'
-export function createOutbox({ http, storage, key = 'outbox', max = 20, maxBytes = 64000, retryMs = 300000, ttlMs, onResult, resolve = (item) => item, log = createLogger('Outbox') }) {
+//laneOf(item): the name of the lane of an item (e.g. its target). A failure pauses only the lane of the item: the others go on
+export function createOutbox({ http, storage, key = 'outbox', max = 20, maxBytes = 64000, retryMs = 300000, ttlMs, onResult, resolve = (item) => item, laneOf = () => '', log = createLogger('Outbox') }) {
   let items = [];
   let loaded = false;
   let timer;
-  let timerDue;
-  let failedCycles = 0;
+  //lane -> { due, wait, cycles }: the lanes that wait for their next try (due: when, wait: how long the pause is), and how often in a row they failed
+  const paused = new Map();
   let sequence = 0;
   //The ids of the items that were sent while the stored list could not be read: they are not taken from the list when it is read
   const sentUnloaded = new Set();
   //Operations on the list (load, add, remove, store) run one at a time. Sending is not part of this chain,
   //so storing a request never waits for a running flush
   let ops = Promise.resolve();
-  //The running flush, and whether something was added while it ran
+  //The running flush, whether something was added while it ran, and the lanes to try although they are paused (true: all)
   let flushing;
   let dirty = false;
+  let forced = new Set();
 
   function enqueueOp(task) {
     const result = ops.then(task);
@@ -309,25 +312,47 @@ export function createOutbox({ http, storage, key = 'outbox', max = 20, maxBytes
     });
   }
 
-  function scheduleRetry() {
-    if (timer !== undefined) {
-      return;
+  //The rest of a pause. More than the whole pause means that the clock was set back: the time that is left is not known, so it is over
+  const restOf = ({ due, wait }) => {
+    const rest = due - Date.now();
+    return rest > wait ? 0 : Math.max(0, rest);
+  };
+  const isDue = (lane) => !paused.has(lane) || restOf(paused.get(lane)) === 0;
+
+  //One timer for the lane that is due first
+  function arm() {
+    clearTimeout(timer);
+    timer = undefined;
+    if (paused.size > 0) {
+      timer = setTimeout(() => {
+        timer = undefined;
+        run();
+      }, Math.min(...[...paused.values()].map(restOf)));
     }
-    failedCycles++;
-    const delay = typeof retryMs === 'function' ? retryMs(failedCycles) : retryMs;
-    timerDue = Date.now() + delay;
-    timer = setTimeout(() => {
-      timer = undefined;
-      timerDue = undefined;
-      flush();
-    }, delay);
   }
 
-  async function flushItems() {
+  //A try during the pause (somebody waited) does not move the retry that is planned
+  function pause(lane) {
+    if (!isDue(lane)) {
+      return;
+    }
+    const cycles = (paused.has(lane) ? paused.get(lane).cycles : 0) + 1;
+    const wait = typeof retryMs === 'function' ? retryMs(cycles) : retryMs;
+    paused.set(lane, { cycles, wait, due: Date.now() + wait });
+  }
+
+  //The next item to send: the first one of a lane that is due (or in force) and not in tried, a lane that worked last time first
+  function nextItem(tried, force) {
+    const open = items.filter((item) => !tried.has(laneOf(item)) && (force === true || force.has(laneOf(item)) || isDue(laneOf(item))));
+    return open.find((item) => !paused.has(laneOf(item))) || open[0];
+  }
+
+  //tried: the lanes that failed in this flush
+  async function flushItems(force, tried) {
     await enqueueOp(load);
     await expire();
-    while (items.length > 0) {
-      const head = items[0];
+    for (let head = nextItem(tried, force); head !== undefined; head = nextItem(tried, force)) {
+      const lane = laneOf(head);
       let request;
       try {
         request = resolve(head);
@@ -341,37 +366,52 @@ export function createOutbox({ http, storage, key = 'outbox', max = 20, maxBytes
       }
       const result = await http.request(request);
       if (!result.ok && isRetryable(result)) {
-        scheduleRetry();
-        log.warn({ 'Message': `${items.length} request(s) stay in the outbox, next try in ${Math.max(0, (timerDue || Date.now()) - Date.now())} ms`, 'Associated_Function': 'flush()' });
-        return;
+        tried.add(lane);
+        pause(lane);
+        log.warn({ 'Message': `${size(lane)} request(s) stay in the outbox, next try in ${restOf(paused.get(lane))} ms`, 'Associated_Function': 'flush()' });
+        continue;
       }
-      failedCycles = 0;
+      paused.delete(lane);
       if (!result.ok) {
         log.error({ 'Message': `Request to ${redactUrl(request.url)} dropped: status ${result.status}, ${result.error}`, 'Associated_Function': 'flush()' });
       }
       await removeSent(head, result.ok ? 'sent' : 'refused');
     }
-  }
-
-  async function runFlush() {
-    try {
-      do {
-        dirty = false;
-        await flushItems();
-      } while (dirty && timer === undefined);
-    } catch (e) {
-      log.error({ 'Error': e, 'Message': 'Flushing the outbox failed', 'Associated_Function': 'flush()' });
-      if (items.length > 0) {
-        scheduleRetry();
+    //A lane without items has nothing to wait for
+    for (const lane of [...paused.keys()]) {
+      if (size(lane) === 0) {
+        paused.delete(lane);
       }
-    } finally {
-      flushing = undefined;
     }
   }
 
-  //Sends the stored requests in order; stops at the first one that has to be retried. At most one flush runs:
-  //a call during a flush makes it look again for new items when it is done
-  function flush() {
+  async function runFlush() {
+    const tried = new Set();
+    const isOpen = (item) => !tried.has(laneOf(item)) && (forced.has(laneOf(item)) || isDue(laneOf(item)));
+    try {
+      do {
+        const force = forced;
+        dirty = false;
+        forced = new Set();
+        if (force === true) {
+          tried.clear();
+        }
+        await flushItems(force, tried);
+        //A lane that failed a moment ago is not tried again for a message that came meanwhile
+      } while (dirty && (forced === true || items.some(isOpen)));
+    } catch (e) {
+      log.error({ 'Error': e, 'Message': 'Flushing the outbox failed', 'Associated_Function': 'flush()' });
+      items.forEach((item) => { if (!paused.has(laneOf(item))) { pause(laneOf(item)); } });
+    } finally {
+      forced = new Set();
+      flushing = undefined;
+      arm();
+    }
+  }
+
+  //Sends the stored requests of the lanes that are due, in order. At most one flush runs: a call during a flush makes it look
+  //again for new items when it is done
+  function run() {
     if (flushing) {
       dirty = true;
       return flushing;
@@ -380,23 +420,36 @@ export function createOutbox({ http, storage, key = 'outbox', max = 20, maxBytes
     return flushing;
   }
 
+  //Tries the lanes given (without lanes: all) also during their pause
+  function flush(lanes) {
+    if (lanes === undefined) {
+      forced = true;
+    } else if (forced !== true) {
+      lanes.forEach((lane) => forced.add(lane));
+    }
+    return run();
+  }
+
   //Sends now, without waiting for the retry timer (the endpoint may work again), and starts the backoff over. A flush under way
   //finishes first, so a retry that it plans is replaced too
   function retryNow() {
     if (flushing) {
       return flushing.then(retryNow);
     }
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      timer = undefined;
-      timerDue = undefined;
-    }
-    failedCycles = 0;
+    paused.clear();
     return flush();
   }
 
+  const size = (lane) => (lane === undefined ? items : items.filter((item) => laneOf(item) === lane)).length;
+
+  //When the next retry is planned (ms since 1970) for a lane, or the first of all lanes; undefined while none is planned
+  function nextRetryAt(lane) {
+    const dues = [...paused].filter(([name]) => lane === undefined || name === lane).map(([, state]) => state.due);
+    return dues.length > 0 ? Math.min(...dues) : undefined;
+  }
+
   //Resolves true once the request is stored (or at least kept in memory), false when it could not be queued.
-  //It is sent in the background, and not at all before the retry timer fires while the endpoint is down
+  //It is sent in the background, and not before the next try of its lane while that is paused
   async function enqueue(given) {
     let queued = false;
     sequence++;
@@ -421,8 +474,8 @@ export function createOutbox({ http, storage, key = 'outbox', max = 20, maxBytes
       log.error({ 'Error': e, 'Message': 'Queueing the request failed', 'Associated_Function': 'enqueue()' });
       queued = false;
     }
-    if (queued && timer === undefined) {
-      flush();
+    if (queued && isDue(laneOf(request))) {
+      run();
     }
     return queued;
   }
@@ -430,11 +483,11 @@ export function createOutbox({ http, storage, key = 'outbox', max = 20, maxBytes
   return {
     enqueue,
     flush,
+    flushDue: run,
     retryNow,
-    size: () => items.length,
+    size,
     has: (id) => items.some((item) => item.id === id),
-    //When the retry timer fires (ms since 1970), undefined while no retry is planned
-    nextRetryAt: () => timerDue,
+    nextRetryAt,
     setResolve: (fn) => { resolve = fn; }
   };
 }

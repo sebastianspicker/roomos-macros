@@ -1,6 +1,6 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, restart, advance, cleanupAll, storeOf, infoLines, warnings, errors, logsOf, logText, answering, fromPeer, CALLS, MINUTE, HOUR, USB } from './helpers.js';
+import { boot, restart, advance, cleanupAll, storeOf, infoLines, warnings, errors, logsOf, logText, answering, fromPeer, forged, CALLS, MINUTE, HOUR, USB } from './helpers.js';
 import { assertContract } from '../support/contract.js';
 import { literal, schemaFromDocs } from '../../scripts/simulator/devices/common.js';
 
@@ -221,4 +221,71 @@ test('a profile whose time passed while the macro was down is not run late, and 
   assert.deepEqual(quick.mock.configLog, [], 'not run twice');
   await advance(quick, 24 * HOUR);
   assert.deepEqual(quick.mock.configLog, [{ path: 'Audio DefaultVolume', value: '40' }], 'the next day it runs');
+});
+
+test('a profile that waited does not put back what a later one set, its other values are written', async () => {
+  const set = { 'Audio DefaultVolume': '40', 'Standby Delay': '20' };
+  const night = { name: 'Night', at: '18:20', set: { 'audio defaultvolume': '10' }, onlyWhenIdle: false };
+  const run = await boot({ overrides: withProfiles(evening({ set }), night), now: EVENING, status: { [CALLS]: '1' } });
+  await advance(run, 30 * MINUTE);
+  assert.equal(run.mock.getConfig('Audio DefaultVolume'), '10');
+  run.mock.setStatus(CALLS, '0');
+  await advance(run, 10 * MINUTE);
+  assert.equal(run.mock.getConfig('Audio DefaultVolume'), '10');
+  assert.equal(run.mock.getConfig('Standby Delay'), '20');
+  assert.match(infoLines(run.mock).join('\n'), /Profile "Evening" applied: 1 value\(s\) changed, 1 left to a later profile/);
+});
+
+test('noUsbMode false: a profile still waits with the settings of USB mode while it is active', async () => {
+  const set = { 'UserInterface Features HideAll': 'False' };
+  for (const onlyWhenIdle of [true, false]) {
+    const run = await boot({
+      overrides: { ...withProfiles(evening({ set, onlyWhenIdle })), idle: { noUsbMode: false } }, now: EVENING,
+      config: { 'UserInterface Features HideAll': 'True' }, extraCommands: answering({ [USB]: { active: true } })
+    });
+    await advance(run, 20 * MINUTE);
+    assert.deepEqual(sets(run.mock), [], `onlyWhenIdle ${onlyWhenIdle}`);
+    fromPeer(run.mock, USB, { active: false });
+    await advance(run, 6 * MINUTE);
+    assert.deepEqual(sets(run.mock), ['UserInterface Features HideAll']);
+    cleanupAll();
+  }
+});
+
+test('a later profile that was skipped holds nothing back: the one that waited writes its value', async () => {
+  const night = { name: 'Night', at: '18:20', set: { 'Audio DefaultVolume': '10' }, maxDelayMinutes: 0 };
+  const run = await boot({ overrides: withProfiles(evening(), night), now: EVENING, status: { [CALLS]: '1' } });
+  await advance(run, 34 * MINUTE);
+  run.mock.setStatus(CALLS, '0');
+  await advance(run, 10 * MINUTE);
+  assert.match(infoLines(run.mock).join('\n'), /Profile "Night" skipped/);
+  assert.equal(run.mock.getConfig('Audio DefaultVolume'), '40');
+});
+
+test('a message of another macro that USB mode is off does not let a profile change a setting of USB mode', async () => {
+  const run = await boot({
+    overrides: withProfiles(evening({ set: { 'UserInterface Features HideAll': 'False' }, onlyWhenIdle: false })), now: EVENING,
+    config: { 'UserInterface Features HideAll': 'True' }, extraCommands: answering({ [USB]: { active: true } })
+  });
+  await advance(run, MINUTE);
+  forged(run.mock, USB, { active: false });
+  await advance(run, 10 * MINUTE);
+  assert.deepEqual(sets(run.mock), []);
+});
+
+test('two profiles at the same moment write one after the other: the later one wins', async () => {
+  const night = { name: 'Night', at: '18:00', set: { 'Standby Delay': '20', 'Audio DefaultVolume': '50' }, onlyWhenIdle: false };
+  const run = await boot({ overrides: withProfiles(evening({ onlyWhenIdle: false }), night), now: EVENING, config: { 'Audio DefaultVolume': '50' } });
+  //the writes take a moment: the first profile is still writing while the second one reads the value
+  const { Config } = run.mock;
+  const slow = (node, ms) => ({ get: () => node.get(), set: (value) => new Promise((resolve) => setTimeout(resolve, ms)).then(() => node.set(value)) });
+  run.mock.Config = new Proxy(Config, {
+    get: (target, prop) => {
+      if (prop === 'Audio') return { DefaultVolume: slow(target.Audio.DefaultVolume, 200) };
+      return prop === 'Standby' ? { Delay: slow(target.Standby.Delay, 100) } : target[prop];
+    }
+  });
+  await advance(run, 6 * MINUTE);
+  assert.match(infoLines(run.mock).join('\n'), /Profile "Evening" applied/);
+  assert.equal(run.mock.getConfig('Audio DefaultVolume'), '50');
 });

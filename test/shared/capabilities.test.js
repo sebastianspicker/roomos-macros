@@ -170,3 +170,16 @@ test('without xapi.doc an empty list ("No match") is not cached as a definitive 
   mock.setStatus('Peripherals ConnectedDevice', [{ ID: '1' }]);
   assert.equal(await caps.hasStatus('Peripherals ConnectedDevice'), true, 'asked again, not a stale false');
 });
+
+test('a value space whose first answer fails is asked once more; a device that never answers is not asked twice for every path', async () => {
+  const { mock } = await boot({ profile: 'room55' });
+  let calls = 0;
+  mock.doc = () => (++calls === 1 ? Promise.reject(new Error('timed out')) : Promise.resolve({ ValueSpace: { type: 'Integer', Min: '0', Max: '9' } }));
+  assert.deepEqual(await createCapabilities().valueSpace('Audio DefaultVolume'), { type: 'Integer', min: 0, max: 9 });
+  assert.equal(calls, 2);
+  calls = 0;
+  mock.doc = () => { calls++; return Promise.reject(new Error('timed out')); };
+  const caps = createCapabilities();
+  for (const path of ['A', 'B', 'C']) assert.equal(await caps.valueSpace(path), undefined);
+  assert.equal(calls, 4, 'only the first path is asked twice');
+});

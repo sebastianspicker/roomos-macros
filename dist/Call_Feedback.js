@@ -1,5 +1,5 @@
 /********************************************************
-Call_Feedback 1-0-4
+Call_Feedback 1-1-0
 
 After a call, a short question on the screen of a Cisco RoomOS device: how were the audio and video quality (1 to 5)?
 A poor rating can be followed by a second question for the kind of problem. The answer is sent without a name and goes as JSON to
@@ -9,6 +9,13 @@ call, in standby, in USB mode or in privacy mode. An answer that cannot be deliv
 English and German texts.
 
 Changelog
+1-1-0  The file holds no comments any more outside this header and the settings (smaller); Every target has its own
+       queue, so one that is down does not hold up the others; a target with an id can move in the list; a redirect is
+       not a delivery; Without a target, waiting messages are removed; The log says how to repair a damaged storage
+       macro; A device that does not answer the language read no longer stops the start; the storage is also created
+       when the list of macros failed at the start; A new call takes the open question down; the question says that
+       room, time and length of the call are sent; A call that begins while the question comes up takes it down too; A
+       clock that is set back does not hold waiting messages; two targets with the same id each get their message
 1-0-4  A number of active calls that reads as null counts as unknown
 1-0-3  The configuration check and the alert use the shared helpers (no change in behaviour)
 1-0-2  A query for a retained state (USB mode, privacy mode) that comes within a second of the last answer is answered once that second is over
@@ -52,7 +59,6 @@ Script Dependencies:
 ********************************************************/
 import xapi from 'xapi';
 
-//Configuration that is edited on the device
 //[Call_Feedback Configuration Start]************************/
 const config = {
   // Where an answer goes. A list; the macro asks only when at least one target is usable. Types:
@@ -96,16 +102,10 @@ const config = {
 };
 //[Call_Feedback Configuration End]************************/
 
-//DO NOT EDIT below this LINE. You do so at your own risk :)
 
-//Tree-shaking would inline unchanged values of the object above, so a value edited on the device would have no effect.
-//Rollup must see config passed to a call that may change it. The object stays extensible (not sealed), so the macro can add
-//a default for a key that an older block lacks
 Object.assign(config, {});
 
-//Generic helpers around the xAPI, shared by the bundled macros: sleep, key paths, safe config access and the transition queue
 
-//*****[Helpers]************************/
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -118,7 +118,8 @@ function hasOwn(obj, key) {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-//The deadline is a chain of short timers rather than one long one, so it also holds when timers fire early
+const GET_TIMEOUT_MS = 15000;
+
 const TIMEOUT_TICK_MS = 500;
 
 function withTimeout(promise, ms, label) {
@@ -145,12 +146,10 @@ function withTimeout(promise, ms, label) {
   });
 }
 
-//'Video Output Connector 2 MonitorRole' -> xapi.Config.Video.Output.Connector[2].MonitorRole
 function configNode(path) {
   return path.split(' ').reduce((node, part) => node[part], xapi.Config);
 }
 
-//Runs one xAPI call; a failure is logged and resolves undefined so the calling sequence carries on
 async function attempt(context, description, task) {
   try {
     return await task();
@@ -161,27 +160,23 @@ async function attempt(context, description, task) {
 }
 
 function getConfig(path, context) {
-  return attempt(context, `Reading "${path}"`, () => configNode(path).get());
+  return attempt(context, `Reading "${path}"`, () => withTimeout(configNode(path).get(), GET_TIMEOUT_MS, `Configuration ${path}`));
 }
 
-//A macro's data in its own storage macro ("var memory = {...}", one entry per macro), and a one-time legacy migration
 
 const STORAGE_MAX_LENGTH = 512 * 1024;
 const STORAGE_TIMEOUT_MS = 15000;
 const STORAGE_WRITE_ATTEMPTS = 3;
 const PARSE_ATTEMPTS = 50;
 const KEY_REGEX = /^[A-Za-z0-9_.$-]{1,128}$/;
-//Object property names that would reach the prototype of the storage object; never used as a macro name
 const RESERVED_NAMES = ['__proto__', 'constructor', 'prototype'];
 
-//code 'NOT_FOUND': the key is not stored; 'STORAGE_ERROR': the storage macro could not be read, parsed or written
 function storageError(message, code = 'STORAGE_ERROR') {
   const error = new Error(message);
   error.code = code;
   return error;
 }
 
-//"var memory = {...}" with or without ";" (Join Zoom writes it); the object ends at one of the last '}' (skips a trailing comment)
 function parseStore(content, name) {
   if (content.length > STORAGE_MAX_LENGTH) {
     throw storageError(`${name} is larger than ${STORAGE_MAX_LENGTH} characters`);
@@ -196,19 +191,16 @@ function parseStore(content, name) {
       }
       break;
     } catch {
-      //Not valid JSON up to this '}', the previous one is tried
     }
     end = content.lastIndexOf('}', end - 1);
   }
   throw storageError(`${name} parse error: no JSON object found`);
 }
 
-//The macro in the answer of a Macros Macro Get; RoomOS may resolve with an empty list for a missing macro
 function hasMacro(answer, name) {
   return Boolean(answer) && [].concat(answer.Macro || []).some(macro => macro && macro.Name === name);
 }
 
-//A key of read and write: a short string of safe characters that is not a reserved name; null when it is fine
 function keyProblem(key) {
   if (typeof key !== 'string' || !KEY_REGEX.test(key) || RESERVED_NAMES.includes(key)) {
     return storageError(`Invalid storage key ${JSON.stringify(String(key)).slice(0, 140)}`, 'STORAGE_ERROR');
@@ -216,8 +208,6 @@ function keyProblem(key) {
   return null;
 }
 
-//storageMacro is created from template when missing; localScript: the key of this macro's entry; legacyStorageMacro: only
-//read, for the migration; logValues: false logs only the key and the length of a written value
 function createStorage({ storageMacro, template, localScript, legacyStorageMacro, logValues = true }) {
   if (RESERVED_NAMES.includes(localScript)) {
     throw new Error(`"${localScript}" cannot be used as a storage key`);
@@ -227,17 +217,17 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     return withTimeout(xapi.Command.Macros.Macro.Get(args), STORAGE_TIMEOUT_MS, `Macros Macro Get ${name}`);
   }
 
-  //Missing only when a listing lacks it and a Get by name fails or lacks it too (a failed listing does not count)
+  let listFailed = false;
+
   async function storageMissing(name = storageMacro) {
     const macros = await getStorageMacro(undefined, name).catch(() => undefined);
+    listFailed = !macros;
     if (!macros || hasMacro(macros, name)) {
       return false;
     }
     return getStorageMacro({ Name: name }, name).then(answer => !hasMacro(answer, name), () => true);
   }
 
-  //Creates the storage macro only when it is missing twice, so existing data is never overwritten; it is read with Macros
-  //Macro Get, so no runtime restart is needed. Then the legacy entry is copied once
   async function memoryInit() {
     await ensureStorage();
     if (legacyStorageMacro) {
@@ -258,7 +248,6 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     await sleep(500);
   }
 
-  //A write replaces the whole storage macro: one read or write at a time, so overlapping writes keep each other's keys
   let memQueue = Promise.resolve();
 
   function memEnqueue(task) {
@@ -279,10 +268,34 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     } catch (e) {
       throw storageError(`${name} could not be read: ${e && e.message}`);
     }
-    return parseStore(content, name);
+    try {
+      return parseStore(content, name);
+    } catch (e) {
+      reportBroken(name, e);
+      throw e;
+    }
   }
 
-  //The entry of this macro, undefined when there is none
+  let brokenReported = false;
+  function reportBroken(name, e) {
+    if (name === storageMacro && !brokenReported) {
+      brokenReported = true;
+      console.error({ 'Error': e, 'Message': `${name} is damaged, so this macro can neither read nor store anything (a PIN stays locked). To repair it, delete ${name} in the Macro Editor and restart the macros; what it stored is lost`, 'Associated_Function': 'memLoadStore()' });
+    }
+  }
+
+  async function loadOwnStore() {
+    if (listFailed) {
+      listFailed = false;
+      await ensureStorage();
+      if (legacyStorageMacro) {
+        await migrateLegacyStorage((task) => task());
+      }
+      listFailed = false;
+    }
+    return memLoadStore();
+  }
+
   function localEntry(store) {
     return hasOwn(store, localScript) ? store[localScript] : undefined;
   }
@@ -293,7 +306,7 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
       return Promise.reject(invalid);
     }
     return memEnqueue(async () => {
-      const store = await memLoadStore();
+      const store = await loadOwnStore();
       const local = localEntry(store);
       if (local !== undefined && !isPlainObject(local)) {
         throw storageError(`The entry of "${localScript}" in '${storageMacro}' is not an object`);
@@ -305,17 +318,15 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     });
   }
 
-  //Read, change(local), save, verify(written) the read-back entry; retried, as a parallel save of another macro can drop it
   async function saveEntry(description, change, verify) {
     let lastError;
     for (let tries = 0; tries < STORAGE_WRITE_ATTEMPTS; tries++) {
       try {
-        const store = await memLoadStore();
+        const store = await loadOwnStore();
         const local = isPlainObject(localEntry(store)) ? localEntry(store) : {};
         change(local);
         store[localScript] = local;
         const content = `var memory = ${JSON.stringify(store, null, 4)}`;
-        //Longer content could be saved but never read again, so nothing is saved and trying again does not help
         if (content.length > STORAGE_MAX_LENGTH) {
           throw Object.assign(storageError(`Writing ${description} to '${storageMacro}' failed: the content (${content.length} characters) exceeds ${STORAGE_MAX_LENGTH}`, 'STORAGE_ERROR'), { final: true });
         }
@@ -340,7 +351,6 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     if (invalid) {
       return Promise.reject(invalid);
     }
-    //The value is copied now: a change by the caller while the write waits or runs must not fail the verification
     const expected = JSON.stringify(value);
     if (expected === undefined) {
       return Promise.reject(storageError(`The value of "${key}" cannot be stored: it has no JSON form`, 'STORAGE_ERROR'));
@@ -356,8 +366,7 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     });
   }
 
-  //Once: without an own entry the legacy entry is copied (an own entry wins, the legacy storage is only read; unreadable: skipped)
-  async function migrateLegacyStorage() {
+  async function migrateLegacyStorage(enqueue = memEnqueue) {
     try {
       const own = await memLoadStore().catch(() => undefined);
       if (!own || localEntry(own) !== undefined) {
@@ -377,8 +386,8 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
         return;
       }
       const expected = JSON.stringify(legacy);
-      await memEnqueue(() => saveEntry('the migrated entry', (local) => {
-        //defineProperty, so a key like "__proto__" becomes a plain property and never reaches the prototype
+      listFailed = false;
+      await enqueue(() => saveEntry('the migrated entry', (local) => {
         for (const name of Object.keys(legacy)) {
           Object.defineProperty(local, name, { value: legacy[name], enumerable: true, writable: true, configurable: true });
         }
@@ -397,10 +406,8 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
   };
 }
 
-//Logger of a macro: every line is an object with the macro name first
 const LEVELS = ['debug', 'info', 'warn', 'error'];
 
-//console[level] is looked up on every call, so a replaced console is honoured
 function createLogger(macro) {
   const logger = {};
   for (const level of LEVELS) {
@@ -412,7 +419,6 @@ function createLogger(macro) {
   return logger;
 }
 
-//Texts of a macro in English and German, with the language following UserInterface Language of the device
 
 const pad$1 = (n) => (n < 10 ? '0' : '') + n;
 
@@ -420,8 +426,6 @@ function pick(table, key) {
   return table && hasOwn(table, key) && typeof table[key] === 'string' ? table[key] : undefined;
 }
 
-//texts: { en: {...}, de: {...} }; overrides (optional, same shape) win over texts;
-//language: 'auto' follows the device, 'en' or 'de' is fixed
 function createI18n({ texts, overrides, language = 'auto' }) {
   const fixed = language === 'en' || language === 'de' ? language : undefined;
   const listeners = [];
@@ -460,7 +464,6 @@ function createI18n({ texts, overrides, language = 'auto' }) {
     return text.replace(/\{(\w+)\}/g, (match, name) => (vars && hasOwn(vars, name) ? String(vars[name]) : match));
   }
 
-  //Reads the language and, for 'auto', follows later changes; resolves the language
   async function init() {
     if (fixed) {
       return current;
@@ -478,13 +481,11 @@ function createI18n({ texts, overrides, language = 'auto' }) {
     return date === undefined ? new Date() : new Date(date);
   }
 
-  //'HH:MM', 24 hours
   function formatTime(date) {
     const d = toDate(date);
     return isNaN(d.getTime()) ? '' : `${pad$1(d.getHours())}:${pad$1(d.getMinutes())}`;
   }
 
-  //de: 'DD.MM.YYYY', en: 'YYYY-MM-DD'
   function formatDate(date) {
     const d = toDate(date);
     if (isNaN(d.getTime())) {
@@ -505,15 +506,10 @@ function createI18n({ texts, overrides, language = 'auto' }) {
   };
 }
 
-//Messages between macros on the same device: a small JSON envelope sent with Message Send and received as a Message Send event
 
 const COMMAND_TIMEOUT_MS$1 = 15000;
-//The real limit of Message Send is unverified: 255 is a conservative value until it is checked on a device.
-//A longer Text is not sent at all rather than cut or rejected by the device
 const MAX_TEXT_LENGTH$1 = 255;
-//Received texts above this are ignored before JSON.parse
 const MAX_RECEIVED_LENGTH = 4096;
-//A retained topic answers a query at most once in this time; a query inside it is answered once when it is over
 const QUERY_ANSWER_INTERVAL_MS = 1000;
 const ENVELOPE_VERSION = 1;
 const QUERY_TOPIC = '$query';
@@ -522,7 +518,6 @@ const TOPICS = {
   USB_MODE: 'usb-mode/state',
   PRIVACY: 'privacy/state'};
 
-//True when a parsed value has an own key named __proto__ at any depth
 function hasProtoKey(value) {
   const stack = [value];
   while (stack.length > 0) {
@@ -540,9 +535,6 @@ function hasProtoKey(value) {
   return false;
 }
 
-//from: the name of this macro, used to ignore its own messages.
-//The sender name in an envelope ("from") is advisory: any macro can send any name. Handlers must validate the data
-//and never use "from" for a trust decision
 function createBus({ from, log = createLogger(from) }) {
   const handlers = new Map(); //topic -> [{ fn }], one entry per subscribe() call
   const retained = new Map(); //topic -> getData
@@ -574,7 +566,6 @@ function createBus({ from, log = createLogger(from) }) {
     if (!handlers.has(topic)) {
       handlers.set(topic, []);
     }
-    //An entry of its own: the same function subscribed twice stays subscribed once when one of them is removed
     const entry = { fn };
     handlers.get(topic).push(entry);
     return () => {
@@ -638,7 +629,6 @@ function createBus({ from, log = createLogger(from) }) {
 
   function onMessage(event) {
     const text = event && event.Text;
-    //Other macros use Message Send for their own strings
     if (typeof text !== 'string' || text[0] !== '{' || text.length > MAX_RECEIVED_LENGTH) {
       return;
     }
@@ -664,9 +654,6 @@ function createBus({ from, log = createLogger(from) }) {
     deliver(envelope.topic, envelope.data, envelope.from);
   }
 
-  //The answer is a broadcast, so a macro that subscribed after the last answer would miss it: a query inside the interval
-  //is answered once when the interval is over (several such queries share that answer). The wait is never longer than the
-  //interval, also when the clock was set back
   function answerQuery(topic) {
     if (lateAnswers.has(topic)) {
       return;
@@ -684,7 +671,6 @@ function createBus({ from, log = createLogger(from) }) {
     lateAnswers.set(topic, setTimeout(answer, wait));
   }
 
-  //Listens for messages and publishes the retained topics once
   function start() {
     if (started) {
       return;
@@ -704,13 +690,10 @@ function createBus({ from, log = createLogger(from) }) {
   return { start, publish, subscribe, retain, query };
 }
 
-//HTTP requests of a macro through xapi.Command.HttpClient: one request at a time, retries with backoff, log output without secrets,
-//a check of the HttpClient configuration and an outbox that keeps requests across restarts
 
 const METHODS = ['Get', 'Post', 'Put', 'Patch', 'Delete'];
 const SHOWN_HEADERS = ['content-type', 'accept'];
 const CONFIG_TIMEOUT_MS = 15000;
-//The device gives up this long before our own deadline (withTimeout), so a late answer does not block the next request
 const DEVICE_TIMEOUT_MIN_S = 1;
 const DEVICE_TIMEOUT_MAX_S = 30;
 const TIMEOUT_MARGIN_MS = 5000;
@@ -718,8 +701,6 @@ const URL_REGEX = /[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]*/gi;
 const SCHEME_TOKEN_REGEX = /\b(Bearer|Basic|Token|Digest)\s+[^\s"',]+/gi;
 const SECRET_HEADER_TEXT_REGEX = /\b(authorization|x-[\w-]*(?:key|token|secret|signature))\s*[:=]\s*\S+/gi;
 
-//Only scheme://host is kept, always followed by /… (a path can be a secret, e.g. a Slack hook). Userinfo, path, query and
-//fragment are dropped completely. Unparseable input becomes '***'
 function redactUrl(url) {
   const match = /^([a-z][a-z0-9+.-]*):\/\/([^/?#\s]*)/i.exec(String(url).trim());
   if (!match) {
@@ -729,7 +710,6 @@ function redactUrl(url) {
   return host ? `${match[1]}://${host}/…` : '***';
 }
 
-//Only the values of Content-Type and Accept are shown, every other value is hidden
 function redactHeaders(headers) {
   const result = {};
   for (const [name, value] of Object.entries(headers || {})) {
@@ -738,7 +718,6 @@ function redactHeaders(headers) {
   return result;
 }
 
-//An error text can contain URLs or a header value
 function redactText(text) {
   return String(text)
     .replace(URL_REGEX, (found) => {
@@ -749,7 +728,6 @@ function redactText(text) {
     .replace(SECRET_HEADER_TEXT_REGEX, '$1: ***');
 }
 
-//A result worth another try: no answer of the server (status 0), 429 and 5xx. Other 4xx will not change by repeating
 function isRetryable(result) {
   return Boolean(result) && !result.ok && (!result.status || result.status === 429 || result.status >= 500);
 }
@@ -760,9 +738,7 @@ function normalizeMethod(method) {
   return METHODS.includes(name) ? name : undefined;
 }
 
-//maxPending: requests waiting or running; more are refused at once with 'queue full'
 function createHttp({ log = createLogger('Http'), timeoutMs = 20000, retries = 2, backoffMs = [2000, 10000], maxPending = 20 } = {}) {
-  //The device allows one HTTP connection at a time
   let tail = Promise.resolve();
   let pending = 0;
 
@@ -771,7 +747,6 @@ function createHttp({ log = createLogger('Http'), timeoutMs = 20000, retries = 2
       Url: url,
       Header: Object.entries(headers).map(([name, value]) => `${name}: ${value}`),
       AllowInsecureHTTPS: allowInsecure ? 'True' : 'False',
-      //ASSUMPTION, to verify on a device: HttpClient takes a Timeout parameter in seconds (1..30)
       Timeout: Math.min(DEVICE_TIMEOUT_MAX_S, Math.max(DEVICE_TIMEOUT_MIN_S, Math.ceil(timeoutMs / 1000))),
       ResultBody: 'PlainText'
     };
@@ -781,7 +756,7 @@ function createHttp({ log = createLogger('Http'), timeoutMs = 20000, retries = 2
     try {
       const answer = await withTimeout(send(), timeoutMs + TIMEOUT_MARGIN_MS, `HttpClient ${method}`);
       const status = Number(answer && answer.StatusCode) || 200;
-      if (status >= 400) {
+      if (status >= 300) {
         return { ok: false, status, error: `HTTP ${status}` };
       }
       return { ok: true, status, body: answer && answer.Body };
@@ -800,7 +775,6 @@ function createHttp({ log = createLogger('Http'), timeoutMs = 20000, retries = 2
       return { ok: false, status: 0, error: 'No URL' };
     }
     const shownUrl = redactUrl(url);
-    //A request can ask for fewer retries (a background retry makes a single attempt); the default is the one of createHttp
     const maxRetries = Number.isInteger(retriesOverride) && retriesOverride >= 0 ? retriesOverride : retries;
     let result;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -823,7 +797,6 @@ function createHttp({ log = createLogger('Http'), timeoutMs = 20000, retries = 2
     return result;
   }
 
-  //Never rejects; requests wait for the ones before them. Only https URLs are sent, unless allowHttp is true
   function request(options) {
     const settings = options || {};
     if (typeof settings.url === 'string' && settings.url && !/^https:\/\//i.test(settings.url)) {
@@ -855,8 +828,6 @@ function createHttp({ log = createLogger('Http'), timeoutMs = 20000, retries = 2
     }
   }
 
-  //The HttpClient configuration a request to url needs. allowInsecure: the requests are sent with AllowInsecureHTTPS.
-  //It never suggests to allow http or untrusted certificates: the fix is an https URL with a certificate the device trusts
   async function checkSetup(url, { allowInsecure = false } = {}) {
     const problems = [];
     const report = (message) => {
@@ -885,31 +856,17 @@ function createHttp({ log = createLogger('Http'), timeoutMs = 20000, retries = 2
   return { request, checkSetup };
 }
 
-//Requests that survive a restart: kept in the macro's storage (createStorage) until they were delivered
-//resolve(item) turns a stored item into the request to send, or null to drop it. The storage logs what it writes
-//(unless it was created with logValues: false), so items should not contain secrets: a caller stores a reference and
-//resolve adds the URL and credentials (see notify.js).
-//max: number of items, maxBytes: length of the items as JSON; when either is exceeded the oldest items are dropped
-//retryMs: ms until the next try after a failed flush, or a function (failedCycles) => ms (failedCycles counts the flushes that failed
-//one after another, 1 for the first), so the pause can grow
-//ttlMs: an item older than this is dropped (one warning with the count); undefined = items never expire
-//Every item gets an id and the time it was queued (at); onResult({ item, outcome }) is called when an item left the outbox for good,
-//with outcome 'sent', 'refused' (the server refused it, or it is no longer valid) or 'expired'
-function createOutbox({ http, storage, key = 'outbox', max = 20, maxBytes = 64000, retryMs = 300000, ttlMs, onResult, resolve = (item) => item, log = createLogger('Outbox') }) {
+function createOutbox({ http, storage, key = 'outbox', max = 20, maxBytes = 64000, retryMs = 300000, ttlMs, onResult, resolve = (item) => item, laneOf = () => '', log = createLogger('Outbox') }) {
   let items = [];
   let loaded = false;
   let timer;
-  let timerDue;
-  let failedCycles = 0;
+  const paused = new Map();
   let sequence = 0;
-  //The ids of the items that were sent while the stored list could not be read: they are not taken from the list when it is read
   const sentUnloaded = new Set();
-  //Operations on the list (load, add, remove, store) run one at a time. Sending is not part of this chain,
-  //so storing a request never waits for a running flush
   let ops = Promise.resolve();
-  //The running flush, and whether something was added while it ran
   let flushing;
   let dirty = false;
+  let forced = new Set();
 
   function enqueueOp(task) {
     const result = ops.then(task);
@@ -917,7 +874,6 @@ function createOutbox({ http, storage, key = 'outbox', max = 20, maxBytes = 6400
     return result;
   }
 
-  //The stored list is read once; without it nothing is written, so a storage that cannot be read is not overwritten
   async function load() {
     if (loaded) {
       return;
@@ -956,7 +912,6 @@ function createOutbox({ http, storage, key = 'outbox', max = 20, maxBytes = 6400
     return dropped && dropped.url ? ` to ${redactUrl(dropped.url)}` : '';
   }
 
-  //Drops the oldest items until the count and the size fit
   function enforceLimits() {
     while (items.length > max) {
       const dropped = items.shift();
@@ -970,7 +925,6 @@ function createOutbox({ http, storage, key = 'outbox', max = 20, maxBytes = 6400
     }
   }
 
-  //Removes the item that was just sent; it may have been dropped by the limits meanwhile
   function removeSent(sent, outcome) {
     return enqueueOp(async () => {
       const index = items.indexOf(sent);
@@ -994,7 +948,6 @@ function createOutbox({ http, storage, key = 'outbox', max = 20, maxBytes = 6400
     }
   }
 
-  //Drops the items that are older than ttlMs; only a count is logged
   function expire() {
     return enqueueOp(async () => {
       const now = Date.now();
@@ -1009,25 +962,42 @@ function createOutbox({ http, storage, key = 'outbox', max = 20, maxBytes = 6400
     });
   }
 
-  function scheduleRetry() {
-    if (timer !== undefined) {
-      return;
+  const restOf = ({ due, wait }) => {
+    const rest = due - Date.now();
+    return rest > wait ? 0 : Math.max(0, rest);
+  };
+  const isDue = (lane) => !paused.has(lane) || restOf(paused.get(lane)) === 0;
+
+  function arm() {
+    clearTimeout(timer);
+    timer = undefined;
+    if (paused.size > 0) {
+      timer = setTimeout(() => {
+        timer = undefined;
+        run();
+      }, Math.min(...[...paused.values()].map(restOf)));
     }
-    failedCycles++;
-    const delay = typeof retryMs === 'function' ? retryMs(failedCycles) : retryMs;
-    timerDue = Date.now() + delay;
-    timer = setTimeout(() => {
-      timer = undefined;
-      timerDue = undefined;
-      flush();
-    }, delay);
   }
 
-  async function flushItems() {
+  function pause(lane) {
+    if (!isDue(lane)) {
+      return;
+    }
+    const cycles = (paused.has(lane) ? paused.get(lane).cycles : 0) + 1;
+    const wait = typeof retryMs === 'function' ? retryMs(cycles) : retryMs;
+    paused.set(lane, { cycles, wait, due: Date.now() + wait });
+  }
+
+  function nextItem(tried, force) {
+    const open = items.filter((item) => !tried.has(laneOf(item)) && (force === true || force.has(laneOf(item)) || isDue(laneOf(item))));
+    return open.find((item) => !paused.has(laneOf(item))) || open[0];
+  }
+
+  async function flushItems(force, tried) {
     await enqueueOp(load);
     await expire();
-    while (items.length > 0) {
-      const head = items[0];
+    for (let head = nextItem(tried, force); head !== undefined; head = nextItem(tried, force)) {
+      const lane = laneOf(head);
       let request;
       try {
         request = resolve(head);
@@ -1041,37 +1011,48 @@ function createOutbox({ http, storage, key = 'outbox', max = 20, maxBytes = 6400
       }
       const result = await http.request(request);
       if (!result.ok && isRetryable(result)) {
-        scheduleRetry();
-        log.warn({ 'Message': `${items.length} request(s) stay in the outbox, next try in ${Math.max(0, (timerDue || Date.now()) - Date.now())} ms`, 'Associated_Function': 'flush()' });
-        return;
+        tried.add(lane);
+        pause(lane);
+        log.warn({ 'Message': `${size(lane)} request(s) stay in the outbox, next try in ${restOf(paused.get(lane))} ms`, 'Associated_Function': 'flush()' });
+        continue;
       }
-      failedCycles = 0;
+      paused.delete(lane);
       if (!result.ok) {
         log.error({ 'Message': `Request to ${redactUrl(request.url)} dropped: status ${result.status}, ${result.error}`, 'Associated_Function': 'flush()' });
       }
       await removeSent(head, result.ok ? 'sent' : 'refused');
     }
-  }
-
-  async function runFlush() {
-    try {
-      do {
-        dirty = false;
-        await flushItems();
-      } while (dirty && timer === undefined);
-    } catch (e) {
-      log.error({ 'Error': e, 'Message': 'Flushing the outbox failed', 'Associated_Function': 'flush()' });
-      if (items.length > 0) {
-        scheduleRetry();
+    for (const lane of [...paused.keys()]) {
+      if (size(lane) === 0) {
+        paused.delete(lane);
       }
-    } finally {
-      flushing = undefined;
     }
   }
 
-  //Sends the stored requests in order; stops at the first one that has to be retried. At most one flush runs:
-  //a call during a flush makes it look again for new items when it is done
-  function flush() {
+  async function runFlush() {
+    const tried = new Set();
+    const isOpen = (item) => !tried.has(laneOf(item)) && (forced.has(laneOf(item)) || isDue(laneOf(item)));
+    try {
+      do {
+        const force = forced;
+        dirty = false;
+        forced = new Set();
+        if (force === true) {
+          tried.clear();
+        }
+        await flushItems(force, tried);
+      } while (dirty && (forced === true || items.some(isOpen)));
+    } catch (e) {
+      log.error({ 'Error': e, 'Message': 'Flushing the outbox failed', 'Associated_Function': 'flush()' });
+      items.forEach((item) => { if (!paused.has(laneOf(item))) { pause(laneOf(item)); } });
+    } finally {
+      forced = new Set();
+      flushing = undefined;
+      arm();
+    }
+  }
+
+  function run() {
     if (flushing) {
       dirty = true;
       return flushing;
@@ -1080,23 +1061,30 @@ function createOutbox({ http, storage, key = 'outbox', max = 20, maxBytes = 6400
     return flushing;
   }
 
-  //Sends now, without waiting for the retry timer (the endpoint may work again), and starts the backoff over. A flush under way
-  //finishes first, so a retry that it plans is replaced too
+  function flush(lanes) {
+    if (lanes === undefined) {
+      forced = true;
+    } else if (forced !== true) {
+      lanes.forEach((lane) => forced.add(lane));
+    }
+    return run();
+  }
+
   function retryNow() {
     if (flushing) {
       return flushing.then(retryNow);
     }
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      timer = undefined;
-      timerDue = undefined;
-    }
-    failedCycles = 0;
+    paused.clear();
     return flush();
   }
 
-  //Resolves true once the request is stored (or at least kept in memory), false when it could not be queued.
-  //It is sent in the background, and not at all before the retry timer fires while the endpoint is down
+  const size = (lane) => (lane === undefined ? items : items.filter((item) => laneOf(item) === lane)).length;
+
+  function nextRetryAt(lane) {
+    const dues = [...paused].filter(([name]) => lane === undefined || name === lane).map(([, state]) => state.due);
+    return dues.length > 0 ? Math.min(...dues) : undefined;
+  }
+
   async function enqueue(given) {
     let queued = false;
     sequence++;
@@ -1121,8 +1109,8 @@ function createOutbox({ http, storage, key = 'outbox', max = 20, maxBytes = 6400
       log.error({ 'Error': e, 'Message': 'Queueing the request failed', 'Associated_Function': 'enqueue()' });
       queued = false;
     }
-    if (queued && timer === undefined) {
-      flush();
+    if (queued && isDue(laneOf(request))) {
+      run();
     }
     return queued;
   }
@@ -1130,17 +1118,15 @@ function createOutbox({ http, storage, key = 'outbox', max = 20, maxBytes = 6400
   return {
     enqueue,
     flush,
+    flushDue: run,
     retryNow,
-    size: () => items.length,
+    size,
     has: (id) => items.some((item) => item.id === id),
-    //When the retry timer fires (ms since 1970), undefined while no retry is planned
-    nextRetryAt: () => timerDue,
+    nextRetryAt,
     setResolve: (fn) => { resolve = fn; }
   };
 }
 
-//Hash of texts, shared by the panel install and the outbox of notify.js
-//FNV-1a, 32 bit, as 8 hex digits: tells whether a text (e.g. the XML of a panel) changed
 function hashText(text) {
   const str = String(text);
   let hash = 0x811c9dc5;
@@ -1151,7 +1137,6 @@ function hashText(text) {
   return hash.toString(16).padStart(8, '0');
 }
 
-//Notifications to webhooks, Webex and Microsoft Teams (Power Automate Workflows), sent through the HTTP queue or the outbox
 
 const READ_TIMEOUT_MS = 15000;
 const WEBEX_URL$1 = 'https://webexapis.com/v1/messages';
@@ -1161,12 +1146,9 @@ const MAX_TEXT_LENGTH = 2000;
 const MAX_FIELD_TITLE_LENGTH = 100;
 const MAX_FIELD_VALUE_LENGTH = 300;
 const MAX_DEVICE_LENGTH = 300;
-//A whole body stays below this; fields are dropped from the end, then the text is shortened, until it fits
 const MAX_BODY_LENGTH = 8000;
-//Characters that start markdown (emphasis, links, images, mentions like <@all>, tables) in Webex and Teams
 const MARKDOWN_REGEX = /[\\`*_~[\]()#|<>!]/g;
 
-//One status value, undefined when it cannot be read or is empty
 async function readValue(read) {
   try {
     const value = await withTimeout(read(), READ_TIMEOUT_MS, 'Reading device info');
@@ -1176,7 +1158,6 @@ async function readValue(read) {
   }
 }
 
-//Name, product, software, IP address and uptime of this device; what cannot be read is left out
 async function collectDeviceInfo() {
   const name = await readValue(() => configNode('SystemUnit Name').get())
     || await readValue(() => xapi.Status.UserInterface.ContactInfo.Name.get());
@@ -1195,13 +1176,11 @@ async function collectDeviceInfo() {
   return info;
 }
 
-//Longer text is cut and ends with '…'
 function truncate(text, max) {
   const value = String(text);
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
-//User text is shown literally: no formatting, links, images or mentions
 function escapeMarkdown(text) {
   return String(text).replace(MARKDOWN_REGEX, '\\$&');
 }
@@ -1210,12 +1189,10 @@ function deviceSummary(device) {
   return truncate([device.name, device.productId, device.softwareVersion, device.ip].filter(Boolean).join(', '), MAX_DEVICE_LENGTH);
 }
 
-//Escaped title/value pairs of the fields, for the markdown of Webex and Teams
 function factsOf(fields) {
   return Object.entries(fields).map(([title, value]) => ({ title: escapeMarkdown(title), value: escapeMarkdown(value) }));
 }
 
-//The message with the length limits applied (strings only, other values of fields stay as they are)
 function limitMessage(message) {
   const fields = {};
   for (const [title, value] of Object.entries(message.fields)) {
@@ -1229,7 +1206,6 @@ function limitMessage(message) {
   };
 }
 
-//The body of a target, kept below MAX_BODY_LENGTH
 function buildBody(kind, target, message, device) {
   let limited = limitMessage(message);
   let body = kind.body(target, limited, device);
@@ -1247,12 +1223,9 @@ function buildBody(kind, target, message, device) {
   return body;
 }
 
-//The header names are compared without regard to case: a user header "content-type" must not stay next to ours
 const isContentType = (name) => String(name).toLowerCase() === 'content-type';
 const withoutContentType = (headers) => Object.fromEntries(Object.entries(headers || {}).filter(([name]) => !isContentType(name)));
 
-//Per target type: endpoint(target) -> { url, headers } or a string with the reason the target is not usable,
-//body(target, message, device) -> the JSON text. They are separate so the outbox stores only the body (see below)
 const TARGETS = {
   webhook: {
     endpoint: (target) => (target.url ? { url: target.url, headers: { ...withoutContentType(target.headers), ...JSON_HEADER } } : 'it has no url'),
@@ -1308,25 +1281,26 @@ const TARGETS = {
   }
 };
 
-//The host of a URL, '' when there is none
 function hostOf$1(url) {
   const match = typeof url === 'string' ? /^[a-z][a-z0-9+.-]*:\/\/(?:[^/?#@]*@)?([^/?#:]*)/i.exec(url) : null;
   return match ? match[1].toLowerCase() : '';
 }
 
-//Identifies a configured target by non-secret parts only (no token, no path or query of the URL): a stored request whose
-//target was changed or removed in the configuration is dropped instead of being sent to the wrong place.
-//A target can have an optional "id"; with it the target can be moved in the list, without it the position counts
 function fingerprint(target, index) {
   return hashText(JSON.stringify([target.type, target.id ?? index, hostOf$1(target.url), target.roomId, target.toPersonEmail]));
 }
 
-//targets: { type, ...}, each with an optional id (see fingerprint); deviceInfo: async () => object, e.g. collectDeviceInfo;
-//outbox (optional): createOutbox, requests are then delivered later and retried. The outbox (and so the storage, which logs what it writes) only gets { notifyTarget, check, body }: the URL
-//and the credentials (Webex token, webhook headers, the signature in a Teams URL) are added from the configuration when sending
 function createNotifier({ http, outbox, targets = [], deviceInfo, log = createLogger('Notify') }) {
   const reported = new Set();
   const list = targets || [];
+  const checks = [];
+  list.forEach((target, index) => {
+    let check = target && fingerprint(target, index);
+    while (target && checks.includes(check)) {
+      check += '+';
+    }
+    checks[index] = check;
+  });
 
   function reportOnce(key, message) {
     if (!reported.has(key)) {
@@ -1354,15 +1328,14 @@ function createNotifier({ http, outbox, targets = [], deviceInfo, log = createLo
     }
   }
 
-  //A stored item -> the request, or null when its target is gone or changed
   function resolveStored(item) {
-    const target = item && list[item.notifyTarget];
+    const target = item && item.check !== undefined ? list[checks.indexOf(item.check)] : undefined;
     const kind = target && TARGETS[target.type];
-    if (!kind || item.check !== fingerprint(target, item.notifyTarget)) {
+    if (!kind) {
       return null;
     }
     const endpoint = kind.endpoint(target);
-    return typeof endpoint === 'string' ? null : { method: 'Post', ...endpoint, body: item.body };
+    return typeof endpoint === 'string' ? null : { method: 'Post', ...endpoint, body: item.body, lane: item.check };
   }
 
   if (outbox && typeof outbox.setResolve === 'function') {
@@ -1371,12 +1344,11 @@ function createNotifier({ http, outbox, targets = [], deviceInfo, log = createLo
 
   async function deliver(index, target, endpoint, body) {
     if (outbox) {
-      return Boolean(await outbox.enqueue({ notifyTarget: index, check: fingerprint(target, index), body }));
+      return Boolean(await outbox.enqueue({ check: checks[index], body }));
     }
     return (await http.request({ method: 'Post', ...endpoint, body })).ok;
   }
 
-  //Resolves how many targets got the message (queued in the outbox counts) and how many did not
   async function send({ title, text, severity = 'info', fields = {} }) {
     const counts = { sent: 0, failed: 0 };
     try {
@@ -1413,9 +1385,7 @@ function createNotifier({ http, outbox, targets = [], deviceInfo, log = createLo
   return { send };
 }
 
-//Registering listeners so that an unknown path or a failing handler never stops the macro
 
-//root: xapi.Status or xapi.Event, path: ['Standby', 'State']
 function listen(root, path, handler, log) {
   try {
     path.reduce((node, part) => node[part], root).on(handler);
@@ -1424,7 +1394,6 @@ function listen(root, path, handler, log) {
   }
 }
 
-//An event handler that returns a promise must not leave a rejection behind
 function guarded(log, what, handler) {
   return (event) => {
     try {
@@ -1438,14 +1407,21 @@ function guarded(log, what, handler) {
   };
 }
 
-//Messages to notification targets (generic webhook, Webex, Teams) through the notifier and the outbox, for macros that report
-//on their own: a message that cannot be delivered now stays in the outbox and is sent again later, with a quiet log during an outage
+function createStep(log) {
+  return async (what, task, fallback) => {
+    try {
+      return await task();
+    } catch (e) {
+      log.error({ 'Error': e, 'Message': `${what} failed to start, the rest keeps working`, 'Associated_Function': 'step()' });
+      return fallback;
+    }
+  };
+}
+
 
 const TARGET_TYPES = ['webhook', 'webex', 'teams'];
 const WEBEX_URL = 'https://webexapis.com/v1/messages';
-//A target that is still the placeholder of the default configuration (an empty url or token) is not warned about
 const EMPTY = 'empty';
-//The outbox tries again after 5, then 15, then every 60 minutes
 const BACKOFF_MS = [300000, 900000, 3600000];
 const HOUR_MS = 3600000;
 
@@ -1454,7 +1430,6 @@ const backoff = (cycles) => BACKOFF_MS[Math.min(Math.max(cycles, 1), BACKOFF_MS.
 const hostOf = (url) => redactUrl(url).replace(/\/…$/, '');
 const pad = (n) => (n < 10 ? '0' : '') + n;
 
-//Why a target cannot be used, EMPTY for a placeholder, or undefined when it is fine. The text never contains a value of the target
 function targetProblem(target, allowHttp) {
   if (!isPlainObject(target)) {
     return 'must be an object';
@@ -1487,8 +1462,6 @@ function targetProblem(target, allowHttp) {
   return undefined;
 }
 
-//Keeps the usable targets in config.targets (config: the config object of the macro with targets and allowHttp).
-//The others are warned about (without their values) and left out
 function checkTargets(config, log) {
   const warn = (message) => log.warn({ 'Message': message, 'Associated_Function': 'checkTargets()' });
   if (typeof config.allowHttp !== 'boolean') {
@@ -1512,13 +1485,11 @@ function checkTargets(config, log) {
   config.targets = usable;
 }
 
-//The URL that checkSetup looks at: an http one if there is one (it needs more settings), else the first
 function setupUrl(targets) {
   const urls = targets.map((target) => (target.type === 'webex' ? WEBEX_URL : target.url));
   return urls.find((url) => /^http:\/\//i.test(url)) || urls[0];
 }
 
-//The same logger, but the lines for which isChatter(entry) is true go to debug
 function demote(log, isChatter) {
   const wrapped = {};
   for (const level of ['debug', 'info', 'warn', 'error']) {
@@ -1530,59 +1501,43 @@ function demote(log, isChatter) {
   return wrapped;
 }
 
-//config: { targets, allowHttp } of the macro, already checked with checkTargets; storage: createStorage (it holds the outbox under
-//outboxKey; create it with logValues: false, a waiting message is stored); ttlMs: a waiting message older than this is dropped.
-//send(message, deviceInfo, { maxWaitMs }) resolves the outcome of this message: 'sent' (delivered), 'queued' (kept in the outbox, it is sent
-//as soon as the connection works; also when delivering takes longer than maxWaitMs), 'failed', or 'none' (no target is configured);
-//it never rejects. message: { title, text, severity, fields }
-//The log: while the endpoint is down it shows one warning at the first failure, one per hour ("N waiting since HH:MM") and one line
-//when delivery works again; the lines of http and the outbox about single tries go to debug
 function createDelivery({ config, storage, log, outboxKey = 'outbox', ttlMs, retryMs = backoff }) {
   const targets = config.targets;
-  let failing = false;
-  let failedAt = 0;
-  let lastHourly = 0;
-  //No new attempt before this time after a message had to be queued; the outbox tries again by itself
-  let holdUntil = 0;
+  const failing = new Map();
   let device = {};
   let chain = Promise.resolve();
   let sequence = 0;
-  //The ids of the outbox items of the message being sent, and how the items of messages in progress ended
   let mine = [];
   const watching = new Set();
   const outcomes = new Map();
 
   const http = createHttp({ log: demote(log, () => true) });
-  //The hint about the HttpClient setup is not chatter
   const setup = createHttp({ log });
 
-  function note(result, request) {
+  function note(result, lane, url) {
     const now = Date.now();
+    const state = failing.get(lane);
     if (result.ok) {
-      holdUntil = 0;
-      if (failing) {
-        failing = false;
-        log.info({ 'Message': `Delivery to ${hostOf(request.url)} works again: ${Math.max(1, outbox.size())} waiting message(s) delivered after ${Math.max(1, Math.round((now - failedAt) / 60000))} min`, 'Associated_Function': 'delivery()' });
+      if (state) {
+        failing.delete(lane);
+        log.info({ 'Message': `Delivery to ${hostOf(url)} works again: ${Math.max(1, outbox.size(lane))} waiting message(s) delivered after ${Math.max(1, Math.round((now - state.since) / 60000))} min`, 'Associated_Function': 'delivery()' });
       }
     } else if (isRetryable(result)) {
-      if (!failing) {
-        failing = true;
-        failedAt = now;
-        lastHourly = now;
-        log.warn({ 'Message': `Delivery to ${hostOf(request.url)} failed (${result.error}): ${outbox.size()} message(s) waiting, next retry in ${Math.round(retryMs(1) / 60000)} min`, 'Associated_Function': 'delivery()' });
-      } else if (now - lastHourly >= HOUR_MS) {
-        lastHourly = now;
-        const since = new Date(failedAt);
-        log.warn({ 'Message': `${outbox.size()} message(s) waiting since ${pad(since.getHours())}:${pad(since.getMinutes())}`, 'Associated_Function': 'delivery()' });
+      if (!state) {
+        failing.set(lane, { since: now, lastHourly: now });
+        log.warn({ 'Message': `Delivery to ${hostOf(url)} failed (${result.error}): ${outbox.size(lane)} message(s) waiting, next retry in ${Math.round(retryMs(1) / 60000)} min`, 'Associated_Function': 'delivery()' });
+      } else if (now - state.lastHourly >= HOUR_MS) {
+        state.lastHourly = now;
+        const since = new Date(state.since);
+        log.warn({ 'Message': `${outbox.size(lane)} message(s) waiting since ${pad(since.getHours())}:${pad(since.getMinutes())}`, 'Associated_Function': 'delivery()' });
       }
     }
   }
 
-  //The same http, with the allowHttp setting; while the endpoint is down a try is a single attempt
   const sender = {
-    request: async (request) => {
-      const result = await http.request({ ...request, allowHttp: config.allowHttp === true, retries: failing ? 0 : undefined });
-      note(result, request);
+    request: async ({ lane, ...request }) => {
+      const result = await http.request({ ...request, allowHttp: config.allowHttp === true, retries: failing.has(lane) ? 0 : undefined });
+      note(result, lane, request.url);
       return result;
     }
   };
@@ -1592,6 +1547,7 @@ function createDelivery({ config, storage, log, outboxKey = 'outbox', ttlMs, ret
     key: outboxKey,
     retryMs,
     ttlMs,
+    laneOf: (item) => item.check,
     onResult: ({ item, outcome }) => {
       if (watching.has(item.id)) {
         outcomes.set(item.id, outcome);
@@ -1599,28 +1555,26 @@ function createDelivery({ config, storage, log, outboxKey = 'outbox', ttlMs, ret
     },
     log: demote(log, (entry) => /stay in the outbox/.test(String(entry && entry.Message)))
   });
-  //The notifier queues with an id of its own for every item, so the outcome of this message can be told from the others
   const tracked = {
     setResolve: (fn) => outbox.setResolve(fn),
     enqueue: async (item) => {
       sequence++;
       const id = `m${Date.now().toString(36)}-${sequence}`;
       watching.add(id);
-      mine.push(id);
+      mine.push({ id, lane: item.check });
       return outbox.enqueue({ ...item, id });
     }
   };
   const notifier = createNotifier({ http: sender, outbox: tracked, targets, deviceInfo: async () => device, log });
 
-  //Flushes the outbox, but does not wait longer than maxWaitMs (the delivery goes on in the background)
-  async function flushFor(maxWaitMs) {
+  async function flushFor(lanes, maxWaitMs) {
     if (!(maxWaitMs > 0)) {
-      await outbox.flush();
+      await outbox.flushDue();
       return;
     }
     let timer;
     const late = new Promise((resolve) => { timer = setTimeout(resolve, maxWaitMs); });
-    await Promise.race([outbox.flush(), late]);
+    await Promise.race([outbox.flush(lanes), late]);
     clearTimeout(timer);
   }
 
@@ -1631,18 +1585,16 @@ function createDelivery({ config, storage, log, outboxKey = 'outbox', ttlMs, ret
     device = deviceInfo || await collectDeviceInfo();
     mine = [];
     const counts = await notifier.send(message);
-    const ids = mine;
+    const items = mine;
+    const ids = items.map((item) => item.id);
     mine = [];
     try {
       if (counts.sent === 0 || ids.length === 0) {
         return 'failed';
       }
-      if (Date.now() >= holdUntil) {
-        await flushFor(maxWaitMs);
-      }
+      await flushFor(items.map((item) => item.lane), maxWaitMs);
       const states = ids.map((id) => (outbox.has(id) ? 'queued' : (outcomes.get(id) === 'sent' ? 'sent' : 'failed')));
       if (states.includes('queued')) {
-        holdUntil = outbox.nextRetryAt() || Date.now() + retryMs(1);
         return 'queued';
       }
       return states.includes('sent') ? 'sent' : 'failed';
@@ -1654,7 +1606,6 @@ function createDelivery({ config, storage, log, outboxKey = 'outbox', ttlMs, ret
     }
   }
 
-  //One message at a time, so the device info of one message never ends up in another
   function send(message, deviceInfo, { maxWaitMs } = {}) {
     const run = chain.then(() => deliver(message, deviceInfo, maxWaitMs));
     chain = run.catch(() => { });
@@ -1664,9 +1615,9 @@ function createDelivery({ config, storage, log, outboxKey = 'outbox', ttlMs, ret
     });
   }
 
-  //Logs a hint once when the HttpClient configuration does not allow requests, and sends what a restart left in the outbox
   async function start() {
     if (targets.length === 0) {
+      await outbox.flush();
       return;
     }
     try {
@@ -1674,10 +1625,8 @@ function createDelivery({ config, storage, log, outboxKey = 'outbox', ttlMs, ret
     } catch (e) {
       log.warn({ 'Error': e, 'Message': 'The HttpClient setup could not be checked', 'Associated_Function': 'start()' });
     }
-    //ASSUMPTION, to verify on a device: a change of Configuration HttpClient Mode fires the config listener with the new value
     listen(xapi.Config, ['HttpClient', 'Mode'], (value) => {
       if (String(value).toLowerCase() === 'on') {
-        holdUntil = 0;
         log.info({ 'Message': `HttpClient Mode is On: ${outbox.size()} waiting message(s) are sent now`, 'Associated_Function': 'start()' });
         outbox.retryNow();
       }
@@ -1688,11 +1637,10 @@ function createDelivery({ config, storage, log, outboxKey = 'outbox', ttlMs, ret
   return { send, start, configured: targets.length > 0, waiting: () => outbox.size() };
 }
 
-//Default texts; single texts can be overridden in config.texts
 const texts = {
   en: {
     ratingTitle: 'How was the call?',
-    ratingText: 'Please rate the audio and video quality. Your answer is sent without your name or any call details.',
+    ratingText: 'Please rate the audio and video quality. Your answer is sent with the room, the time and the length of the call, without names or numbers.',
     rating1: '1 – very poor',
     rating2: '2 – poor',
     rating3: '3 – okay',
@@ -1711,7 +1659,7 @@ const texts = {
   },
   de: {
     ratingTitle: 'Wie war der Anruf?',
-    ratingText: 'Bitte bewerten Sie die Audio- und Videoqualität. Ihre Antwort wird ohne Ihren Namen und ohne Anrufdetails gesendet.',
+    ratingText: 'Bitte bewerten Sie die Audio- und Videoqualität. Gesendet werden auch Raum, Uhrzeit und Dauer des Anrufs, aber keine Namen oder Nummern.',
     rating1: '1 – sehr schlecht',
     rating2: '2 – schlecht',
     rating3: '3 – mittelmäßig',
@@ -1730,30 +1678,22 @@ const texts = {
   }
 };
 
-//The name a macro runs under on the device
 
-//RoomOS 11.28+ runs macros as ES modules (QuickJS) without CommonJS globals,
-//so the macro name comes from import.meta.url, falling back to the shipped macro name.
-//The name is the key in the macro's storage, so only plain names are accepted.
-//url is only passed by tests; Rollup bundles this module into the macro, so import.meta.url is the macro's own file
 function detectMacroName(fallback, url) {
-  try {
-    const source = url !== undefined ? url : (typeof import.meta !== 'undefined' ? import.meta.url : undefined);
-    if (source) {
-      const name = decodeURIComponent(String(source).split(/[?#]/)[0].split('/').pop()).replace(/\.m?js$/i, '');
-      if (/^[A-Za-z0-9_.-]{1,64}$/.test(name) && !RESERVED_NAMES.includes(name)) {
-        return name;
-      }
-    }
-  } catch {
-    //Malformed URL, the shipped name is used
-  }
-  return fallback;
+  const name = rawMacroName(url);
+  return name !== undefined && /^[A-Za-z0-9_.-]{1,64}$/.test(name) && !RESERVED_NAMES.includes(name) ? name : fallback;
 }
 
-//Constants shared by the Call_Feedback modules
+function rawMacroName(url) {
+  try {
+    const source = url !== undefined ? url : (typeof import.meta !== 'undefined' ? import.meta.url : undefined);
+    return source ? decodeURIComponent(String(source).split(/[?#]/)[0].split('/').pop()).replace(/\.m?js$/i, '') || undefined : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
-//The name is the key in Call_Feedback_Storage, so detectMacroName only accepts plain names (else the shipped name is used)
+
 const macroName = detectMacroName('Call_Feedback');
 
 const STORAGE_MACRO = 'Call_Feedback_Storage';
@@ -1761,29 +1701,20 @@ const STORAGE_TEMPLATE = `var memory = {
 	"./_$Info": "Storage of the Call_Feedback macro, do not edit"
 }`;
 
-//The FeedbackIds of the two questions; only the answer to the question that is open counts
 const FB_RATING = 'prjCF_rating';
 const FB_PROBLEM = 'prjCF_problem';
-//The options of the problem question, in the order shown; the English word is what is sent
 const PROBLEMS = ['audio', 'video', 'connection', 'sharing', 'other'];
 
 const LAST_ASKED_KEY = 'lastAsked';
 const COMMAND_TIMEOUT_MS = 15000;
-//Delivering takes longer than this: the answer is queued and the delivery goes on in the background
 const FLUSH_WAIT_MS = 12000;
-//A waiting answer is dropped after this long
 const OUTBOX_TTL_MS = 24 * 3600000;
 const ALERT_SECONDS = 4;
-//A Clear event this soon after a question was shown belongs to the question itself, not to a dismissal
 const CLEAR_ECHO_MS = 500;
-//The question is taken as unanswered this long after the device should have removed it
 const PROMPT_SLACK_MS = 1000;
 const BUS_QUERY_MS = 2000;
-//A call longer than this is not plausible (the duration of the device is then ignored)
 const MAX_CALL_SECONDS = 86400;
-//The duration of the device may exceed the measured one by this much (seconds) before it is taken as implausible
 const DURATION_TOLERANCE_SECONDS = 120;
-//Looked at again this long after the device still counted a call or could not be read
 const RECHECK_MS = 10000;
 
 const configWarn = (log, context = 'checkConfig()') => (message) => log.warn({ 'Message': message, 'Associated_Function': context });
@@ -1798,7 +1729,6 @@ function warnUnknownKeys(config, keys, warn, macro) {
   }
 }
 
-//rows: [[key, fallback], ...]
 function checkFlags(config, rows, warn) {
   for (const [key, fallback] of rows) {
     if (typeof config[key] !== 'boolean') {
@@ -1808,7 +1738,6 @@ function checkFlags(config, rows, warn) {
   }
 }
 
-//rows: [[key, fallback, min, max], ...]
 function checkNumbers(config, rows, warn) {
   for (const [key, fallback, min, max] of rows) {
     if (!isWhole(config[key], min, max)) {
@@ -1829,7 +1758,6 @@ function checkLanguageAndTexts(config, warn) {
   }
 }
 
-//A wrong value in the configuration falls back to the default with a warning instead of breaking the macro
 
 const KEYS = [
   'targets', 'allowHttp', 'minCallMinutes', 'cooldownMinutes', 'askAfterSeconds', 'promptSeconds', 'askProblem', 'thanks', 'language', 'texts'
@@ -1851,9 +1779,7 @@ function checkConfig(log) {
   checkLanguageAndTexts(config, warn);
 }
 
-//Helpers that many macros repeat (not in xapi.js, which USB Mode bundles whole)
 
-//Resolves true when the command worked, false after a logged failure; label is what a timeout says
 function runCommand(description, task, { context = 'runCommand()', timeoutMs = 15000, label = description } = {}) {
   return attempt(context, description, async () => {
     await withTimeout(task(), timeoutMs, label);
@@ -1861,55 +1787,37 @@ function runCommand(description, task, { context = 'runCommand()', timeoutMs = 1
   }).then(Boolean);
 }
 
-//Resolves true when the alert was shown; description is what the log says when it fails
 function showAlert(title, text, seconds, context, description = 'Showing the alert') {
   return runCommand(description, () => xapi.Command.UserInterface.Message.Alert.Display({
     Title: title, Text: text, Duration: seconds
   }), { context, label: 'Alert Display' });
 }
 
-//Whether an error says that a path does not exist (pattern: how broad)
 function isMissing(e, pattern = /no match|not found|unknown/i) {
   return pattern.test(String(e && e.message !== undefined ? e.message : e));
 }
 
-//A status read without an entry ("No match on address expression"): no call, an empty list
 const isNoEntry = (e) => isMissing(e, /no match/i);
 
-//Status Call as the calls that still exist (a single call may come as an object; an ended one is a ghost)
 function liveCalls(answer) {
   const list = Array.isArray(answer) ? answer : (isPlainObject(answer) ? [answer] : []);
   return list.filter((call) => call && call.id !== undefined && call.ghost !== 'True');
 }
 
-//Follows the calls: which ones reached Connected, how long each lasted, and the longest connected call since the room was last idle.
-//Only the id, the status and the ghost flag of a call are looked at; the other fields of the answer (number, address) are neither
-//copied nor stored
 
-//ASSUMPTION, to verify on a device: Status Call resolves with a list of { id, Status } (one object when there is a single call,
-//an error "No match on address expression" or an empty answer without a call), Status is 'Connected' (or 'OnHold') once the call
-//is up, and a call that ended is reported by the feedback with { id, ghost: 'True' }
 const CONNECTED = ['Connected', 'OnHold'];
-//ASSUMPTION, to verify on a device: CallIds are not reused within an uptime of the device (an ended call is remembered by its id
-//for this long, so that a stale read of Status Call and the second report of the same end are recognized)
 const GONE_MS = 60000;
 
-//ASSUMPTION, to verify on a device: Event CallDisconnect has { CallId, Duration } with Duration in seconds
-//(used only when it is a plausible number)
 function normalize(answer) {
   return liveCalls(answer).map((call) => ({ id: String(call.id), connected: CONNECTED.includes(String(call.Status)) }));
 }
 
 function createCalls({ log }) {
-  //id -> { connected (reached Connected), connectedAt (ms), exact (false when the call was already running at the first read) }
   const tracked = new Map();
-  //id -> when it ended
   const gone = new Map();
-  //The connected calls that ended since the session began: id -> { seconds, measured, exact, fromDevice }; undefined without one
   let session;
   const startListeners = [];
   const endListeners = [];
-  //The first successful read of Status Call: the calls on it were running before the macro started
   let firstRead = true;
   let inFlight;
   let queued = false;
@@ -1928,7 +1836,6 @@ function createCalls({ log }) {
     try {
       return normalize(await withTimeout(xapi.Status.Call.get(), COMMAND_TIMEOUT_MS, 'Status Call'));
     } catch (e) {
-      //No call is answered with an error
       if (isNoEntry(e)) {
         return [];
       }
@@ -1939,7 +1846,6 @@ function createCalls({ log }) {
 
   const plausible = (seconds) => Number.isFinite(seconds) && seconds >= 0 && seconds <= MAX_CALL_SECONDS;
 
-  //Forgets ended calls that are older than GONE_MS
   function pruneGone(now) {
     for (const [id, at] of gone) {
       if (now - at > GONE_MS) {
@@ -1948,11 +1854,8 @@ function createCalls({ log }) {
     }
   }
 
-  //A device duration is believed when it is plausible and not far above the measured length (unless the measurement is not exact)
   const believable = (seconds, measured, exact) => plausible(seconds) && (measured === undefined || !exact || seconds <= measured + DURATION_TOLERANCE_SECONDS);
 
-  //The second report of an end that was seen already: a duration of the device improves the length, as long as the session is open
-  //(after the question was decided the session is gone and the late duration cannot help)
   function upgrade(id, durationSeconds) {
     const entry = session && session.calls.get(id);
     if (entry && !entry.fromDevice && believable(durationSeconds, entry.measured, entry.exact)) {
@@ -1961,7 +1864,6 @@ function createCalls({ log }) {
     }
   }
 
-  //A call ended. durationSeconds: the Duration of the device, undefined when only the status told
   function finish(id, durationSeconds) {
     const now = Date.now();
     pruneGone(now);
@@ -1972,7 +1874,6 @@ function createCalls({ log }) {
     }
     tracked.delete(id);
     gone.set(id, now);
-    //A call that was never seen counts as connected only when the device reports a duration
     const connected = record ? record.connected : (plausible(durationSeconds) && durationSeconds > 0);
     if (connected) {
       const exact = record ? record.exact : false;
@@ -2018,7 +1919,6 @@ function createCalls({ log }) {
     }
   }
 
-  //Reads Status Call; at most one read is in flight and one more is queued, however many events arrive meanwhile
   function refresh() {
     if (inFlight) {
       queued = true;
@@ -2052,14 +1952,11 @@ function createCalls({ log }) {
       }
       return refresh();
     }), log);
-    //A call that is running at the start has no known start: its length counts from now
     await refresh();
   }
 
-  //Another call (or an unknown one) is running now
   const running = () => tracked.size > 0;
 
-  //The length in seconds of the longest connected call since the session began, undefined when no call reached Connected
   function longest() {
     if (!session || session.calls.size === 0) {
       return undefined;
@@ -2067,10 +1964,8 @@ function createCalls({ log }) {
     return Math.max(...[...session.calls.values()].map((entry) => entry.seconds));
   }
 
-  //The question for this session is decided: the next call begins a new one
   const consume = () => { session = undefined; };
 
-  //The number of active calls as the device counts them, undefined when it cannot be read
   async function activeCalls() {
     const value = await attempt('activeCalls()', 'Reading the number of calls', () => withTimeout(
       xapi.Status.SystemUnit.State.NumberOfActiveCalls.get(), COMMAND_TIMEOUT_MS, 'Status SystemUnit State NumberOfActiveCalls'));
@@ -2089,14 +1984,11 @@ function createCalls({ log }) {
   };
 }
 
-//What the other macros report on the bus: USB mode (usb-mode/state) and privacy mode (privacy/state).
-//No answer to the first query counts as "not active"; later messages update the state
 
 function createPeers({ bus, log }) {
   const topics = [TOPICS.USB_MODE, TOPICS.PRIVACY];
   const active = {};
 
-  //Data from the bus is untrusted: only { active: boolean } counts
   function accept(topic, data) {
     if (isPlainObject(data) && typeof data.active === 'boolean') {
       active[topic] = data.active;
@@ -2105,7 +1997,6 @@ function createPeers({ bus, log }) {
     log.debug({ 'Message': `Data of "${topic}" ignored: it is not { active: true | false }`, 'Associated_Function': 'accept()' });
   }
 
-  //The answer to a query reaches the subscription as well, so the resolved value of query() is not needed
   async function start() {
     for (const topic of topics) {
       active[topic] = false;
@@ -2114,25 +2005,19 @@ function createPeers({ bus, log }) {
     await Promise.all(topics.map((topic) => bus.query(topic, BUS_QUERY_MS)));
   }
 
-  //true while USB mode or privacy mode is active
   const blocked = () => topics.some((topic) => active[topic] === true);
 
   return { start, blocked };
 }
 
-//The question after a call: decides whether to ask, shows the rating prompt (and for a poor rating the problem prompt), and
-//sends the answer. Only the answer to the question that is open counts; an unanswered or dismissed question sends nothing
 
 function createAsk({ calls, peers, delivery, storage, i18n, log }) {
   const t = i18n.t;
-  //When the last question was shown (ms), kept in the storage
   let lastAsked = 0;
   let askTimer;
-  //The open question: { stage: 'rating' | 'problem', rating, minutes, shownAt }, undefined when none
   let open;
   let promptTimer;
   let retryTimer;
-  //A decision is being made or a question is being shown
   let asking = false;
 
   async function load() {
@@ -2158,7 +2043,6 @@ function createAsk({ calls, peers, delivery, storage, i18n, log }) {
     }
   }
 
-  //A time in the future (the clock was set back) counts as now; the corrected time is stored
   async function clampLastAsked(now) {
     if (lastAsked > now) {
       await remember(now);
@@ -2172,7 +2056,6 @@ function createAsk({ calls, peers, delivery, storage, i18n, log }) {
     promptTimer = undefined;
   }
 
-  //Shows a question with five options; resolves true when the device took it
   async function display(feedbackId, kind, minutes, rating) {
     const args = { Title: t(`${kind}Title`), Text: t(`${kind}Text`), FeedbackId: feedbackId, Duration: config.promptSeconds };
     for (let i = 1; i <= 5; i++) {
@@ -2189,11 +2072,12 @@ function createAsk({ calls, peers, delivery, storage, i18n, log }) {
       promptTimer = undefined;
       finishUnanswered('timeout').catch((e) => log.error({ 'Error': e, 'Message': 'Closing the question failed', 'Associated_Function': 'display()' }));
     }, config.promptSeconds * 1000 + PROMPT_SLACK_MS);
+    if (calls.running()) {
+      cancel();
+    }
     return true;
   }
 
-  //The payload goes into the fields of the shared message, whose webhook body is { title, text, severity, fields, device }.
-  //Nothing about the call or its participants but the length; the device is only named
   async function send(rating, problem, minutes) {
     let result = 'failed';
     try {
@@ -2209,17 +2093,14 @@ function createAsk({ calls, peers, delivery, storage, i18n, log }) {
         fields.problem = problem;
       }
       fields.callMinutes = minutes;
-      //The time of the answer, to the minute
       fields.at = `${new Date().toISOString().slice(0, 16)}:00Z`;
       result = await delivery.send({ title: t('messageTitle'), text: '', severity: 'info', fields }, device, { maxWaitMs: FLUSH_WAIT_MS });
     } catch (e) {
       log.error({ 'Error': e, 'Message': 'Sending the answer failed', 'Associated_Function': 'send()' });
     }
-    //Only the result is logged, never the target or the payload
     log.info({ 'Message': `Call feedback: ${result}`, 'Associated_Function': 'send()' });
   }
 
-  //The answer is complete: thank, then send
   async function answered(rating, problem, minutes) {
     if (config.thanks) {
       await alert(t('alertThanks'));
@@ -2227,7 +2108,6 @@ function createAsk({ calls, peers, delivery, storage, i18n, log }) {
     await send(rating, problem, minutes);
   }
 
-  //The question went away without an answer. A rating that was given before the problem question is still sent
   async function finishUnanswered(why) {
     const question = open;
     open = undefined;
@@ -2241,19 +2121,14 @@ function createAsk({ calls, peers, delivery, storage, i18n, log }) {
     }
   }
 
-  //ASSUMPTION, to verify on a device: Status Standby State is 'Off', 'Halfwake' or 'Standby'
-  //The state, undefined when it cannot be read
   const standbyState = () => attempt('standbyState()', 'Reading the standby state', () => withTimeout(
     xapi.Status.Standby.State.get(), COMMAND_TIMEOUT_MS, 'Status Standby State'));
 
-  //The question for this session is decided (asked, or not to be asked): the next call begins a new session
   function drop(why) {
     calls.consume();
     log.debug({ 'Message': `No question: ${why}`, 'Associated_Function': 'maybeAsk()' });
   }
 
-  //Decides whether to ask, from the longest connected call since the room was last idle. attemptNo 1 is the re-check after a
-  //reading that lagged or failed
   async function maybeAsk(attemptNo = 0) {
     if (asking) {
       return;
@@ -2273,11 +2148,9 @@ function createAsk({ calls, peers, delivery, storage, i18n, log }) {
         drop('a question is open');
         return;
       }
-      //The end of the last call asks again
       if (calls.running()) {
         return;
       }
-      //The device may count the ended call for a moment longer: look again once, then give up
       const active = await calls.activeCalls();
       if (active === undefined || active > 0) {
         if (attemptNo === 0) {
@@ -2292,7 +2165,6 @@ function createAsk({ calls, peers, delivery, storage, i18n, log }) {
         }
         return;
       }
-      //Only the state 'Off' (awake) allows a question; a failed read does not
       if (await standbyState() !== 'Off') {
         drop('the device is not awake or its state cannot be read');
         return;
@@ -2312,7 +2184,6 @@ function createAsk({ calls, peers, delivery, storage, i18n, log }) {
       }
       calls.consume();
       log.info({ 'Message': 'Asking for feedback after a call', 'Associated_Function': 'maybeAsk()' });
-      //The cooldown starts only when the device took the question
       if (await display(FB_RATING, 'rating', Math.round(seconds / 60))) {
         await remember(Date.now());
       }
@@ -2321,7 +2192,6 @@ function createAsk({ calls, peers, delivery, storage, i18n, log }) {
     }
   }
 
-  //(Re)starts the wait for the question; the longest call of the session is read when the wait is over
   function schedule() {
     clearTimeout(askTimer);
     clearTimeout(retryTimer);
@@ -2332,21 +2202,23 @@ function createAsk({ calls, peers, delivery, storage, i18n, log }) {
     }, config.askAfterSeconds * 1000);
   }
 
-  //A new call began: no question for the one that ended
   function cancel() {
     clearTimeout(askTimer);
     clearTimeout(retryTimer);
     askTimer = undefined;
     retryTimer = undefined;
+    if (open) {
+      const feedbackId = open.stage === 'rating' ? FB_RATING : FB_PROBLEM;
+      attempt('cancel()', 'Taking the question down', () => withTimeout(xapi.Command.UserInterface.Message.Prompt.Clear({ FeedbackId: feedbackId }), COMMAND_TIMEOUT_MS, 'Prompt Clear'));
+      finishUnanswered('a new call began').catch((e) => log.error({ 'Error': e, 'Message': 'Closing the question failed', 'Associated_Function': 'cancel()' }));
+    }
   }
 
-  //The answer to a question: the number of the option, 1 to 5
   async function onResponse(event) {
     if (!event || (event.FeedbackId !== FB_RATING && event.FeedbackId !== FB_PROBLEM)) {
       return;
     }
     const question = open;
-    //An answer to a question that is not open (stale, late, or forged) is dropped
     if (!question || (question.stage === 'rating' ? FB_RATING : FB_PROBLEM) !== event.FeedbackId) {
       log.debug({ 'Message': 'An answer to a question that is not open was ignored', 'Associated_Function': 'onResponse()' });
       return;
@@ -2370,7 +2242,6 @@ function createAsk({ calls, peers, delivery, storage, i18n, log }) {
     await answered(option, undefined, question.minutes);
   }
 
-  //The question was dismissed. A Clear event of the macro's own display or answer is not a dismissal
   async function onCleared(event) {
     const question = open;
     if (!event || !question || (question.stage === 'rating' ? FB_RATING : FB_PROBLEM) !== event.FeedbackId) {
@@ -2385,22 +2256,13 @@ function createAsk({ calls, peers, delivery, storage, i18n, log }) {
   return { load, schedule, cancel, onResponse, onCleared };
 }
 
-//Entry point: asks for an anonymous rating of the audio and video quality after a call and sends it to a webhook
 
 const log = createLogger(macroName);
 
-//One part that fails to start must not stop the others
-async function step(what, task) {
-  try {
-    await task();
-  } catch (e) {
-    log.error({ 'Error': e, 'Message': `${what} failed to start, the rest keeps working`, 'Associated_Function': 'step()' });
-  }
-}
+const step = createStep(log);
 
 async function init() {
   checkConfig(log);
-  //logValues: false keeps what the storage holds (the answers that wait for delivery) out of the log
   const storage = createStorage({ storageMacro: STORAGE_MACRO, template: STORAGE_TEMPLATE, localScript: macroName, logValues: false });
   try {
     await storage.memoryInit();
@@ -2408,13 +2270,13 @@ async function init() {
     log.error({ 'Error': e, 'Message': `${STORAGE_MACRO} is not available, nothing is kept across a restart`, 'Associated_Function': 'init()' });
   }
   const i18n = createI18n({ texts, overrides: config.texts, language: config.language });
-  //Without the device language the texts are English
   await step('The language', () => i18n.init());
   const bus = createBus({ from: macroName, log });
   bus.start();
   const delivery = createDelivery({ config, storage, log, ttlMs: OUTBOX_TTL_MS });
   if (!delivery.configured) {
     log.warn({ 'Message': 'No notification target is configured, no question is asked', 'Associated_Function': 'init()' });
+    await step('The delivery', () => delivery.start());
     return;
   }
   const calls = createCalls({ log });
@@ -2424,11 +2286,8 @@ async function init() {
 
   calls.onLastEnded(() => ask.schedule());
   calls.onStarted(() => ask.cancel());
-  //ASSUMPTION, to verify on a device: Event UserInterface Message Prompt Response has { FeedbackId, OptionId } (the number of the option),
-  //and Prompt Cleared has { FeedbackId } and comes when the user dismisses the prompt (or when its Duration is over)
   listen(xapi.Event, ['UserInterface', 'Message', 'Prompt', 'Response'], guarded(log, 'Handling an answer', ask.onResponse), log);
   listen(xapi.Event, ['UserInterface', 'Message', 'Prompt', 'Cleared'], guarded(log, 'Handling a dismissed question', ask.onCleared), log);
-  //The state of USB mode and privacy is known before the first call can end
   await step('The state of USB mode and privacy', () => peers.start());
   await step('The calls', () => calls.start());
   await step('The delivery', () => delivery.start());

@@ -4,6 +4,7 @@ import { installPanel, removePanel, listPanelIds } from '../shared/panel.js';
 import { listen, guarded } from '../shared/listen.js';
 import { config } from './config.js';
 import { PANEL_ID, PAGE_ID, FAVOURITE_PREFIX, OTHER_WIDGET } from './constants.js';
+import { PANEL_ORDER } from '../shared/panelOrder.js';
 
 export function createButton({ flow, widgets, kit, storage, i18n, log }) {
   //Without favourites the panel is an action button; with them it opens a page: one button for each favourite and one for any other number.
@@ -27,7 +28,7 @@ export function createButton({ flow, widgets, kit, storage, i18n, log }) {
   function save() {
     return installPanel({
       id: PANEL_ID,
-      xml: kit.panel({ id: PANEL_ID, name: i18n.t('panelName'), location: config.location, icon: config.icon, pages: pages() }),
+      xml: kit.panel({ id: PANEL_ID, name: i18n.t('panelName'), location: config.location, icon: config.icon, order: PANEL_ORDER.SIP_JOIN, pages: pages() }),
       storage,
       log
     });

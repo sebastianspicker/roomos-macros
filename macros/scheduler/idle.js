@@ -82,13 +82,20 @@ export function createIdle({ peers, caps, log }) {
       return 'the presence cannot be read';
     }
     //Only 'No' is idle: 'Yes', 'Unknown' and anything else counts as people
-    return value === 'No' ? undefined : 'people are in the room';
+    if (value === 'No') {
+      return undefined;
+    }
+    return value === 'Yes' ? 'people are in the room' : 'the presence is unknown (is presence detection on?)';
   }
 
   //The reason the room is not idle, or undefined. USB mode and privacy are looked at before and after the device is read,
   //because a message may arrive meanwhile
   async function check() {
     const peerReason = () => (peers.blocked() || {}).text;
+    //Only when nothing blocks now: a message that said so may not have come from USB mode or privacy
+    if (peers.blocked() === undefined) {
+      await peers.refresh();
+    }
     let reason = peerReason();
     if (reason === undefined && config.idle.noCall) {
       reason = await callsReason();

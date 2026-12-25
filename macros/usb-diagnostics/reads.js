@@ -105,6 +105,13 @@ export async function describeStorage(macros) {
 
 export const readPanels = () => probe.read('UserInterface Extensions List', async () => panelSummary(await xapi.command('UserInterface Extensions List')), READ_MS);
 
+//The resolution is a status of the input source, and the connector names its source. The numbers are usually the same
+async function readResolution(connector) {
+  const source = await attempt(() => xapi.status.get(`Video Input Connector ${connector} SourceId`), READ_MS);
+  const id = failed(source) || !/^\d+$/.test(String(source.value)) ? connector : source.value;
+  return attempt(() => xapi.status.get(`Video Input Source ${id} Resolution`), READ_MS);
+}
+
 //SignalState and resolution of one video input connector ({ state, resolution } as texts, undefined when not readable)
 export async function readSignal(source) {
   if (source === undefined || !/^\d+$/.test(String(source))) {
@@ -112,7 +119,7 @@ export async function readSignal(source) {
   }
   const [state, resolution] = await Promise.all([
     attempt(() => xapi.status.get(`Video Input Connector ${source} SignalState`), READ_MS),
-    attempt(() => xapi.status.get(`Video Input Connector ${source} Resolution`), READ_MS)
+    readResolution(source)
   ]);
   const size = resolution.value;
   const text = size && typeof size === 'object' && size.Width !== undefined && size.Height !== undefined

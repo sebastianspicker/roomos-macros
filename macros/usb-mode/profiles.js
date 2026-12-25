@@ -163,13 +163,20 @@ export function captureConnector(profile, platform, override) {
 }
 
 //With a single screen the touch panel avatar sits on output 2 in default mode; USB mode needs output 2 for the capture device
+//In default mode only a correction that applies is set; the roles and offsets are the room's own otherwise
 export function avatarSettings(profile, monitors, defaultMode, correct) {
+  if (defaultMode && !correct) {
+    return [];
+  }
   const output2 = (role, offset) => [['Video Output Connector 2 MonitorRole', role], ['Video Output Connector 2 Location HorizontalOffset', offset]];
   const output3 = (role, offset) => [['Video Output Connector 3 MonitorRole', role], ['Video Output Connector 3 Location HorizontalOffset', offset]];
   switch (profile) {
     case 'room55':
     case 'plus':
-      return correct && monitors === 'Single' && defaultMode ? output2('First', '0') : output2('Second', '1');
+      if (defaultMode) {
+        return monitors === 'Single' ? output2('First', '0') : [];
+      }
+      return output2('Second', '1');
     case 'pro':
       if (correct && monitors === 'Single' && defaultMode) {
         return [...output2('First', '-1'), ...output3('First', '-1')];
@@ -177,7 +184,7 @@ export function avatarSettings(profile, monitors, defaultMode, correct) {
       if (correct && (monitors === 'Dual' || monitors === 'DualPresentationOnly')) {
         return defaultMode ? output3('First', '0') : output3('Third', '1');
       }
-      return [...output2('Second', '0'), ...output3('Third', '1')];
+      return defaultMode ? [] : [...output2('Second', '0'), ...output3('Third', '1')];
     default:
       return [];
   }

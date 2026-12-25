@@ -1,6 +1,6 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, restart, cleanupAll, tap, W, entryOf, widgetValue, logs, logDump } from './helpers.js';
+import { boot, restart, cleanupAll, tap, choose, W, FB, entryOf, widgetValue, logs, logDump } from './helpers.js';
 import { OFF } from './flow.js';
 
 // helpers.js comes first: it registers the loader that maps 'xapi' to the mock
@@ -85,6 +85,7 @@ test('Memory_Storage is never written', async () => {
 test('the marker "migrated" prevents a second copy, also after the room was cleared', async () => {
   const run = await boot({ overrides: PERSONAL, macros: { Memory_Storage: legacyStorage() } });
   await tap(run, W.personalClear);
+  await choose(run, FB.personalClear, '2');
   assert.equal(entryOf(run.mock).personal, null);
   const second = await restart(run);
   assert.equal(entryOf(second.mock).personal, null);

@@ -7,7 +7,7 @@ An original macro (MIT License, Copyright (c) 2026 Sebastian J. Spicker, see the
 How Call_Guard decides:
 
 - With an empty `allow` there is no guard. The macro writes one warning (`There is no allow list, Call_Guard does nothing`) and hangs up nothing.
-- **Emergency numbers are never blocked.** The macro checks `alwaysAllow` (default `'112'`, `'110'`) before the list and the bypass. It takes exact numbers and matches a bare number only (`112`, `tel:112`), never `112@host`, `1.1.2` or `11/2`. Extend it for your country.
+- **Emergency numbers are never blocked.** The macro checks `alwaysAllow` (default `'112'`, `'110'`) before the list and the bypass. It takes exact numbers and matches a bare number only (`112`, `tel:112`), never `112@host`, `1.1.2` or `11/2`. Extend it for your country, and add the forms your exchange needs, such as `'0112'` with an outside line.
 - The macro decides each call once, by its CallId, at the first non-empty remote number. It forgets a call that is gone. **The decision is final.** If the number changes later (a transfer, a redirect, a number the device corrects), the call is not judged again. A call that the bypass allowed stays up when the bypass ends.
 - An address that isn't clear is not allowed. The macro never allows an address with more than one `@`, a `maddr` parameter, a `%` in the parameters, a `?header`, a scheme other than `sip`, `sips`, `h323` and `tel`, an IPv6 address, or a host name that isn't plain ASCII. A call without any number follows `unknownAction`. Write an international domain name in punycode (`xn--...`) in `allow`.
 - A restart leaves a gap. While the macros restart, or the macro is saved, nothing is checked. On the next start the macro checks the calls that are running. The bypass does not survive a restart.
@@ -29,7 +29,7 @@ At the top of the macro. A wrong value falls back to the default with a warning.
 | Option | Default | Meaning |
 |---|---|---|
 | `allow` | `[]` | The permitted destinations (up to 200), see "Entries". Empty or missing: the guard is inactive. A list whose entries are all invalid, or a value that is not a list (a text, `null`), is not empty: every call is blocked except `alwaysAllow` and the bypass, with an error in the log |
-| `alwaysAllow` | `['112', '110']` | Never blocked. Exact numbers only; other entries are dropped with a warning. Add the emergency numbers of your country, for example `'911'` or `'999'` |
+| `alwaysAllow` | `['112', '110']` | Never blocked. Exact numbers only, also with an outside line: `'112'` does not cover `0112` or `00112`. A number without quotes works. Other entries are dropped with a warning; if none is left, the default is used and an error is logged. 112 and 110 stay allowed whatever else is listed; only an empty list means none. Add the emergency numbers of your country, for example `'911'` or `'999'` |
 | `blockIncoming` | `false` | `true`: incoming calls from remotes that are not allowed are rejected (while ringing) or disconnected. **The caller ID can be spoofed.** This is no protection against a caller who chooses the number he shows |
 | `numberWaitMs` | `5000` | 500 to 30000. How long to wait for the remote number (and the direction) of a call that shows none |
 | `unknownAction` | `'allow'` | `'allow'` or `'disconnect'`. What happens to a call whose number is still unknown after `numberWaitMs` or when it connects. `'allow'` logs a warning for each such call. **With `'disconnect'`, an emergency call whose number the device never reports would be hung up.** Use it only when you have checked that the device always reports the number |
@@ -62,8 +62,8 @@ Numbers are compared with digits and a leading `+` only. Spaces, hyphens and bra
 ## What happens to a call
 
 1. The macro watches `Status Call` and `Event OutgoingCallIndication`, and looks at the calls running when it starts.
-2. The remote number is `RemoteNumber`, or `CallbackNumber` when that is empty. A dialled call often shows its number only a moment later, so the macro decides at the first non-empty number. Without a number, `unknownAction` applies after `numberWaitMs`, or at once when the call is `Connected`.
-3. An allowed call (emergency, bypass, on the list) is left alone with an info line `Call allowed`. A call that is not allowed gets `Call Disconnect`. An incoming ringing call gets `Call Reject` instead. If it was answered meanwhile, or the Reject fails, it gets `Call Disconnect`. Then the room sees an alert for 10 seconds: "Call not permitted" / "Anruf nicht erlaubt". The alert never shows a number. For a SIP address it names the host.
+2. The remote number is `RemoteNumber`, or `CallbackNumber` when that is empty. A dialled call often shows its number only a moment later, so the macro decides at the first non-empty number. Without a number, `unknownAction` applies after `numberWaitMs`, or at once when the call is `Connected`. A call that `'allow'` let through is judged again when its number shows up while it is still being set up, and is ended when it isn't allowed. Once the call is `Connected` it goes on and the log gets a warning: the number could be the one of an emergency centre in a form that no list has. If that is too open for a room, set `unknownAction: 'disconnect'`.
+3. An allowed call (emergency, bypass, on the list) is left alone with an info line `Call allowed`. A call that is not allowed gets `Call Disconnect`. An incoming ringing call gets `Call Reject` instead. If it was answered meanwhile, or the Reject fails, it gets `Call Disconnect`. Then the room sees an alert for 10 seconds: "Call not allowed" / "Anruf nicht erlaubt". The alert never shows a number. For a SIP address it names the host.
 4. If the hang-up fails, the macro tries up to 3 times (pauses of 1 s and 2 s). After the last attempt it logs the error and shows no alert, because a call that continues must not be announced as ended. While the call is still listed, the next update of `Status Call` starts another round.
 5. Every call is handled on its own: a slow hang-up of one call does not delay another. The macro doesn't wait for the alert and shows at most one alert in 3 seconds.
 6. A call without a `Direction` waits for `numberWaitMs`. If it isn't incoming by then, the macro treats it as outgoing. A `Status Call` that can't be read is retried and never decides a call: `unknownAction` applies only on real data.
@@ -74,7 +74,7 @@ USB mode needs no special case: a call in USB mode is a call.
 
 ## Bypass
 
-With a valid `bypass.pin` the macro saves a button "Allow other call" / "Anderen Anruf erlauben" (`prjCG_bypass`). Tap it and enter the PIN (always asked, also right after an earlier bypass), and every call is allowed for `bypass.minutes`. During the bypass the button shows the minutes left ("Calls allowed: 7 min"). A tap during the bypass shows a prompt with the minutes left and the option "End now".
+With a valid `bypass.pin` the macro saves a button "Allow call (PIN)" / "Anruf freigeben (PIN)" (`prjCG_bypass`). Tap it and enter the PIN (always asked, also right after an earlier bypass), and every call is allowed for `bypass.minutes`. During the bypass the button shows the minutes left ("Calls allowed: 7 min"). A tap during the bypass shows a prompt with the minutes left and the options "Close" and "End now".
 
 The macro counts the time in 5-second ticks of a timer, not by the clock. A clock that is set back or jumps forward ends the bypass; it can never make it longer. The bypass ends when the time is over, when the device goes to standby, or with "End now", and the macro logs an info line. A call that the bypass allowed stays allowed.
 
@@ -101,10 +101,10 @@ Log lines name the decision, the direction and the kind of destination (number, 
 |---|---|---|---|
 | 1 | Install with `allow: []` | One warning "There is no allow list"; every call works | |
 | 2 | `allow: ['zoomcrc.com']`, dial `123456@zoomcrc.com` | The call is not touched | |
-| 3 | Dial `test@example.org` | The call ends at once; alert "Calls to example.org are not permitted" | |
+| 3 | Dial `test@example.org` | The call ends at once; alert "Calls to example.org are not allowed here. The call was ended. ..." | |
 | 4 | Dial a number that is not listed | Ended; alert without a number | |
-| 5 | Dial `112` (or, in the lab, call a colleague's phone with the number `110`) | Never blocked | |
-| 6 | Dial an address whose number shows up late | Decided when the number shows; no early hang-up | |
+| 5 | Dial `112` (or, in the lab, call a colleague's phone with the number `110`) | Never blocked. Also dial it the way people in the building do, for example `0112`: that form must be in `alwaysAllow` | |
+| 6 | Dial an address whose number shows up late | Decided when the number shows; no early hang-up. A call that is connected by then goes on, with a warning in the log | |
 | 7 | A call that never shows a number | With the default `unknownAction: 'allow'`: left alone after about 5 s, one warning. With `'disconnect'`: ended | |
 | 8 | `blockIncoming: true`, call the room from a number that is not listed | Rejected while ringing; alert | |
 | 9 | A call is already running when the macro starts | Checked at the start | |

@@ -6,8 +6,9 @@ import { config } from './config.js';
 import { PANEL_ID, PAGE_CONTROLS, PAGE_SCENES, W, VOLUME_THROTTLE_MS, VOLUME_QUIET_MS, SCENE_SETTLE_MS, INSTALL_RETRY_MS, SELFVIEW_MODES, STANDBY_MODES } from './constants.js';
 import * as commands from './commands.js';
 import { sceneName, activeSceneId } from './scenes.js';
+import { PANEL_ORDER } from '../shared/panelOrder.js';
 
-export function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, range, supported, updateSupported, scenes, runner, lecture }) {
+export function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, range, supported, updateSupported, scenes, runner, lecture, setSpeakerTrack }) {
   const t = i18n.t;
   const rows = config.rows;
   //Widgets are only written after the panel exists on the device
@@ -72,7 +73,7 @@ export function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, 
       }
       pages.push(kit.page({ id: PAGE_SCENES, name: t('pageScenes'), rows: sceneRows }));
     }
-    return kit.panel({ id: PANEL_ID, name: t('panelName'), location: config.location, icon: config.icon, pages });
+    return kit.panel({ id: PANEL_ID, name: t('panelName'), location: config.location, icon: config.icon, order: PANEL_ORDER.ROOM, pages });
   }
 
   //*****[Sync]***************************/
@@ -266,7 +267,7 @@ export function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, 
           return;
         }
         known.set(W.speakerTrack, onOff(isOn(event.Value)));
-        resyncAfter(W.speakerTrack, commands.setSpeakerTrack(isOn(event.Value)), syncSpeakerTrack);
+        resyncAfter(W.speakerTrack, setSpeakerTrack(isOn(event.Value)), syncSpeakerTrack);
       });
     }
     if (lecture.enabled) {

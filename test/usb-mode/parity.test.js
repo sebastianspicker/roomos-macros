@@ -31,6 +31,7 @@ const FIXTURES = {
   },
   'Room Kit dual screen': {
     platform: 'Room Kit',
+    keepsOffset2: true,
     config: {
       'Video Monitors': 'Dual', ...outputs(2), 'Audio Microphones AGC': 'On',
       'Audio Output Line 1 Mode': 'Off', 'Audio Output Line 1 OutputType': 'LocalOutput'
@@ -57,6 +58,7 @@ const FIXTURES = {
 // The strict mock accepts the commands that only 2-2-12 uses (Macros Runtime Restart, Macro Deactivate, Panel Remove),
 // see KNOWN_COMMANDS in scripts/simulator/xapiMock.js
 const HDMI_2_MODE = 'Audio Output HDMI 2 Mode';
+const OFFSET_2 = 'Video Output Connector 2 Location HorizontalOffset';
 
 function snapshot(mock, keys) {
   return Object.fromEntries([...keys].filter((key) => key !== HDMI_2_MODE).sort().map((key) => [key, mock.getConfig(key)]));
@@ -120,6 +122,12 @@ for (const [name, fixture] of Object.entries(FIXTURES)) {
     if (fixture.config[HDMI_2_MODE] !== undefined) {
       assert.deepEqual(savedHdmi2, { mode: fixture.config[HDMI_2_MODE] }, 'saved HDMI 2 audio mode');
       assert.deepEqual(now.hdmi2, { afterSetup: 'On', usbOn: 'Off', usbOff: 'On' }, 'HDMI 2 audio off only while USB mode is on');
+    }
+    if (fixture.keepsOffset2) {
+      //Intentional since 2-7-0: outside USB mode output 2 keeps the room's own offset, 2-2-12 overwrites it at every start
+      const own = fixture.config[OFFSET_2];
+      assert.deepEqual([savedDefaults.hzOffset_2, now.afterSetup[OFFSET_2], now.usbOff[OFFSET_2]], [own, own, own], 'the offset of output 2 is kept');
+      before.savedDefaults.hzOffset_2 = before.afterSetup[OFFSET_2] = before.usbOff[OFFSET_2] = own;
     }
     assert.deepEqual(savedDefaults, before.savedDefaults, 'saved defaults');
     assert.deepEqual(now.afterSetup, before.afterSetup, 'configuration after first-time setup');

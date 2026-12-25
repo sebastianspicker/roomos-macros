@@ -17,12 +17,12 @@ after a restart the macro saves the panel again only when its XML changed.
 
 ## Panel
 
-- One button `prjQH_panel` at `location`, with the icon `Help` and the name "Room guide" ("Raumhilfe").
+- One button `prjQH_panel` at `location`, with the icon `Info` and the name "Instructions" ("Anleitung").
 - Each topic has one page `prjQH_page_<id>`, named after the topic title. Each line is a row with a Text widget
   `prjQH_text_<id>_<n>`.
 - A topic with a valid `url` shows its address as the **last text line** of the page (`prjQH_text_<id>_url`, see
-  `showUrl`). It also gets a row with "Open guide" (`prjQH_guide_<id>`). If the device has
-  `UserInterface WebView Clear`, that row also holds "Close guide" (`prjQH_close_<id>`).
+  `showUrl`). It also gets a row with "Open web page" (`prjQH_guide_<id>`). If the device has
+  `UserInterface WebView Clear`, that row also holds "Close web page" (`prjQH_close_<id>`).
 - The texts are part of the XML, so there are no widget values to update. When the language changes, the macro builds
   the panel again and saves it only if the XML differs from the saved one.
 - Widget events are matched exactly: the full id and the type `clicked`.
@@ -39,7 +39,7 @@ value falls back to the default with a warning in the log. An invalid topic is s
 | `hideTopics` | `[]` | Ids of built-in topics to leave out. It hides only built-in topics, not your own: `usbmode`, `zoom`, `sip`, `report`, `reset`, `laptop`, `contact` |
 | `topics` | `[]` | Your own topics, at most 8: `{ id, title: { en, de }, lines: { en: [...], de: [...] }, url?, webViewTarget? }`. A topic with the id of a built-in one replaces it |
 | `contact` | all empty | The topic "Who to call": `{ name, phone, email, hours: { en, de } }`. Empty fields are left out. If all are empty, the topic is omitted |
-| `showUrl` | `true` | Shows the address of a topic's guide as the last text line of its page, so people can type it on a phone. It is shown without `https://` and cut to 60 characters, counted as code points so that a character outside the BMP is never split. The 60th is `…` when cut. The "Open guide" button stays. A wrong value falls back to `true` with a warning |
+| `showUrl` | `true` | Shows the address of a topic's guide as the last text line of its page, so people can type it on a phone. It is shown without `https://` and cut to 60 characters, counted as code points so that a character outside the BMP is never split. The 60th is `…` when cut. The "Open web page" button stays. A wrong value falls back to `true` with a warning |
 | `webViewTarget` | `''` | Target of the guide web page: `''` (device default), `'Controller'` or `'OSD'`. A topic can override it, see below |
 | `language` | `'auto'` | `'auto'` follows the device language (German gives German, anything else English). `'en'` / `'de'` forces one |
 | `texts` | `{ en: {}, de: {} }` | Overrides of single texts: `panelName`, `openGuide`, `closeGuide` |
@@ -55,7 +55,7 @@ Topics:
 - `url` (optional): `https` only, at most 500 characters, no spaces, a host, and no user information (`user:pw@`). A
   wrong URL drops the button with a warning, and the topic stays.
 - `webViewTarget` (optional): `''`, `'Controller'` or `'OSD'`, validated like the global one. It applies to
-  "Open guide" and "Close guide" of this topic and wins over the global `webViewTarget`. Here `''` means the device default,
+  "Open web page" and "Close web page" of this topic and wins over the global `webViewTarget`. Here `''` means the device default,
   also when the global one is set. A wrong value is ignored with a warning, and the global one is used.
 - The address line is an extra row: a topic with 8 lines and a `url` has 9 text rows.
 - All text is escaped for the XML, so `<`, `>` and `&` are safe.
@@ -104,23 +104,23 @@ it only when its XML changed. A look that fails changes nothing.
 
 | Id | Title (en / de) | Shown when |
 |---|---|---|
-| `usbmode` | USB mode / laptop as camera / USB-Modus / Laptop als Kamera | `USB_Mode_Version_2` is active and `prjUSB_widget_disabled` or `prjUSB_widget_enabled` exists |
-| `zoom` | Join a Zoom meeting / Zoom-Besprechung beitreten | `Join_Zoom` is active and `prjZOOM_join` exists |
-| `sip` | Join a video conference / Videokonferenz beitreten | `SIP_Join` is active and `prjSIP_join` exists |
+| `usbmode` | Meeting on my laptop / Meeting am Laptop | `USB_Mode_Version_2` is active and `prjUSB_widget_disabled` or `prjUSB_widget_enabled` exists |
+| `zoom` | Join a Zoom meeting / Zoom-Meeting beitreten | `Join_Zoom` is active and `prjZOOM_join` exists |
+| `sip` | Join a SIP meeting / SIP-Meeting beitreten | `SIP_Join` is active and `prjSIP_join` exists |
 | `report` | Report a problem / Problem melden | `Help_Button` is active and `prjHELP_panel` exists |
-| `reset` | After the meeting / Nach der Besprechung | `Room_Reset` is active (see above) |
+| `reset` | After the meeting / Nach dem Meeting | `Room_Reset` is active (see above) |
 | `laptop` | Laptop / HDMI | always |
 | `contact` | Who to call / Wen anrufen | `contact` has at least one field |
 
-The texts are short and generic. They name the buttons the other macros show ('Enable USB Mode' / 'Disable USB Mode',
-'Join Zoom', 'Video conference', 'Help', 'Reset room'), with the German names in the German texts. A test compares them
+The texts are short and generic. They name the buttons the other macros show ('Meeting on my laptop' / 'End laptop mode',
+'Join Zoom', 'Other meeting (SIP)', 'Request help', 'Reset room'), with the German names in the German texts. A test compares them
 with the default names in the sources of those macros. The texts promise nothing the macro was not asked to do. If you
 renamed a button with the `texts` of that macro, replace the topic with your own (same id). The button is called
-"Room guide" ("Raumhilfe") so that it does not clash with the "Help" button of Help_Button.
+"Instructions" ("Anleitung") so that it does not clash with "Request help" of Help_Button.
 
 ## Web view
 
-The "Open guide" button runs `UserInterface WebView Display { Url, Target? }`. "Close guide" runs
+The "Open web page" button runs `UserInterface WebView Display { Url, Target? }`. "Close web page" runs
 `UserInterface WebView Clear`, which clears all web views of the target. The user can also close the page on the
 device.
 
@@ -130,7 +130,7 @@ The buttons are shown only when all of this holds (checked once at start):
 - `Configuration WebEngine Mode` is not `Off` (a value that cannot be read counts as on),
 - the topic has a valid URL.
 
-"Close guide" also needs the command `UserInterface WebView Clear`.
+"Close web page" also needs the command `UserInterface WebView Clear`.
 
 ## ASSUMPTIONS, to verify on a device
 
@@ -162,12 +162,12 @@ Nothing below was seen on a Room 55. The tests use the mock.
 
 | # | Check | Expected | Result |
 |---|---|---|---|
-| 1 | Install and enable the macro with the default configuration | No warning in the log, button "Room guide" (icon Help) on the home screen, `Quick_Help_Storage` created | |
+| 1 | Install and enable the macro with the default configuration | No warning in the log, button "Instructions" (icon Info) on the home screen, `Quick_Help_Storage` created | |
 | 2 | Open the button | One page per topic; at least "Laptop / HDMI" | |
 | 3 | Install and enable Join_Zoom (its button is saved) | Page "Join a Zoom meeting" is added within 10 minutes (or after a restart of Quick_Help) | |
 | 4 | Switch Join_Zoom off, restart Quick_Help | The page is gone | |
 | 5 | Restart Quick_Help without any change | The panel is not saved again (no `Panel Save` in the log of the device) | |
-| 6 | Change the UI language to German | Button "Raumhilfe", German page names and lines | |
+| 6 | Change the UI language to German | Button "Anleitung", German page names and lines | |
 | 7 | Change it back | English again; one save per change | |
 | 8 | `hideTopics: ['laptop']` | The page "Laptop / HDMI" is gone | |
 | 9 | Fill in `contact` | Page "Who to call" with the filled fields only | |
@@ -176,15 +176,15 @@ Nothing below was seen on a Room 55. The tests use the mock.
 | 12 | Own topic with the id `Bad-Id` | One warning, topic skipped | |
 | 13 | Own topic with 10 lines, one of 250 characters | 8 lines, one cut, one warning | |
 | 14 | Own text with `<`, `&` and `>` | Shown as typed | |
-| 15 | Topic with `url: 'https://...'` | "Open guide" is shown only if the device has the web view | |
-| 16 | Tap "Open guide" | The page opens (note where: controller or screen) | |
-| 17 | Tap "Close guide" | The page closes | |
+| 15 | Topic with `url: 'https://...'` | "Open web page" is shown only if the device has the web view | |
+| 16 | Tap "Open web page" | The page opens (note where: controller or screen) | |
+| 17 | Tap "Close web page" | The page closes | |
 | 18 | `url: 'http://...'` | Warning, no button, page stays | |
 | 19 | `WebEngine Mode` Off, restart Quick_Help | No guide button | |
 | 20 | `webViewTarget: 'OSD'`, then `'Controller'` | Note which target works on the Room 55 | |
 | 21 | `location: 'ControlPanel'` | The button moves to the control panel | |
-| 22 | Topic with a long `url` (over 60 characters after `https://`) | The last text line shows it without `https://`, cut with `…` at 60 characters; "Open guide" opens the full address | |
+| 22 | Topic with a long `url` (over 60 characters after `https://`) | The last text line shows it without `https://`, cut with `…` at 60 characters; "Open web page" opens the full address | |
 | 23 | `showUrl: false` | No address line; the buttons stay | |
 | 24 | Two topics, global `webViewTarget: 'OSD'`, one topic with `webViewTarget: 'Controller'` | Each guide opens on its own target (note which work on the Room 55) | |
-| 35 | Make `Quick_Help_Storage` unavailable (full macro storage), restart the macro | The panel is saved again at the start (storage unreadable, so the hash is unknown) |
-| 36 | Open a topic page, change the UI language in the web interface while it is open | The page stays open; after closing it the button shows the new texts (one save) |
+| 25 | Make `Quick_Help_Storage` unavailable (full macro storage), restart the macro | The panel is saved again at the start (storage unreadable, so the hash is unknown) | |
+| 26 | Open a topic page, change the UI language in the web interface while it is open | The page stays open; after closing it the button shows the new texts (one save) | |

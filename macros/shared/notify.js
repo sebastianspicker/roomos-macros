@@ -173,11 +173,20 @@ function fingerprint(target, index) {
 }
 
 //targets: { type, ...}, each with an optional id (see fingerprint); deviceInfo: async () => object, e.g. collectDeviceInfo;
-//outbox (optional): createOutbox, requests are then delivered later and retried. The outbox (and so the storage, which logs what it writes) only gets { notifyTarget, check, body }: the URL
+//outbox (optional): createOutbox, requests are then delivered later and retried. The outbox (and so the storage, which logs what it writes) only gets { check, body }: the URL
 //and the credentials (Webex token, webhook headers, the signature in a Teams URL) are added from the configuration when sending
 export function createNotifier({ http, outbox, targets = [], deviceInfo, log = createLogger('Notify') }) {
   const reported = new Set();
   const list = targets || [];
+  //The fingerprint of every target; two targets that have the same one (a copied id) are told apart by their order
+  const checks = [];
+  list.forEach((target, index) => {
+    let check = target && fingerprint(target, index);
+    while (target && checks.includes(check)) {
+      check += '+';
+    }
+    checks[index] = check;
+  });
 
   function reportOnce(key, message) {
     if (!reported.has(key)) {
@@ -207,13 +216,14 @@ export function createNotifier({ http, outbox, targets = [], deviceInfo, log = c
 
   //A stored item -> the request, or null when its target is gone or changed
   function resolveStored(item) {
-    const target = item && list[item.notifyTarget];
+    //By the fingerprint, not by the position: a target with an id may have moved in the list
+    const target = item && item.check !== undefined ? list[checks.indexOf(item.check)] : undefined;
     const kind = target && TARGETS[target.type];
-    if (!kind || item.check !== fingerprint(target, item.notifyTarget)) {
+    if (!kind) {
       return null;
     }
     const endpoint = kind.endpoint(target);
-    return typeof endpoint === 'string' ? null : { method: 'Post', ...endpoint, body: item.body };
+    return typeof endpoint === 'string' ? null : { method: 'Post', ...endpoint, body: item.body, lane: item.check };
   }
 
   if (outbox && typeof outbox.setResolve === 'function') {
@@ -222,7 +232,7 @@ export function createNotifier({ http, outbox, targets = [], deviceInfo, log = c
 
   async function deliver(index, target, endpoint, body) {
     if (outbox) {
-      return Boolean(await outbox.enqueue({ notifyTarget: index, check: fingerprint(target, index), body }));
+      return Boolean(await outbox.enqueue({ check: checks[index], body }));
     }
     return (await http.request({ method: 'Post', ...endpoint, body })).ok;
   }

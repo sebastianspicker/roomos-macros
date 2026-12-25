@@ -41,17 +41,25 @@ export function createTriggers({ reset, log }) {
     }
   }
 
-  //'Halfwake' resets on halfwake and on standby, 'Standby' on standby only
-  function watchStandby() {
+  //'Halfwake' resets on halfwake and on standby, 'Standby' on standby only. Halfwake right after Standby is somebody who comes in, not
+  //the end of a use; after EnteringStandby it can still be the way down
+  async function watchStandby() {
     const mode = config.triggers.standby;
     if (mode === 'Off') {
       return;
     }
+    let state;
     listen(xapi.Status, ['Standby', 'State'], guarded(log, 'Handling standby', (value) => {
-      if (value === 'Standby' || (mode === 'Halfwake' && value === 'Halfwake')) {
+      const wakingUp = state === 'Standby';
+      state = value;
+      if (value === 'Standby' || (mode === 'Halfwake' && value === 'Halfwake' && !wakingUp)) {
         reset.request('standby');
       }
     }), log);
+    const initial = await attempt('watchStandby()', 'Reading Status Standby State', () => withTimeout(xapi.Status.Standby.State.get(), COMMAND_TIMEOUT_MS, 'Status Standby State'));
+    if (state === undefined) {
+      state = initial;
+    }
   }
 
   //Nobody in the room and no call for idleMinutes: one reset. The next one needs someone to have been in the room since a reset
@@ -107,7 +115,7 @@ export function createTriggers({ reset, log }) {
 
   async function start() {
     await watchCalls();
-    watchStandby();
+    await watchStandby();
     await watchIdle();
   }
 

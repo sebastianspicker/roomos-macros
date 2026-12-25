@@ -7,6 +7,7 @@ import {
   PANEL_ID, PAGE_ID, WIDGET_LIST, CONFIRM_FEEDBACK, CONFIRM_SECONDS, CONFIRM_GRACE_SECONDS, COMMAND_TIMEOUT_MS, INSTALL_RETRY_MS, RESYNC_MS, RESYNC_MAX
 } from './constants.js';
 import { nativeName, columnsFor, readLanguage, setLanguage } from './languages.js';
+import { PANEL_ORDER } from '../shared/panelOrder.js';
 
 //The FeedbackId of the question for one language
 const confirmFeedback = (language) => `${CONFIRM_FEEDBACK}_${language}`;
@@ -53,6 +54,7 @@ export function createSelector({ widgets, kit, storage, i18n, languages, queue, 
       name,
       location: config.location,
       icon: config.icon,
+      order: PANEL_ORDER.LANGUAGE,
       pages: [kit.page({ id: PAGE_ID, name, rows: [kit.row({ widgets: [list] })] })]
     });
   }

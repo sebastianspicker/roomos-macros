@@ -163,6 +163,8 @@ export function commonCommands() {
     'userinterface webview display': ui('webview display'),
     'userinterface webview clear': ui('webview clear'),
     'message send': (args, _body, { mock, emitLater }) => {
+      //MaxLength of the documented value space (RoomOS 11.28); the macros stay far below it (macros/shared/bus.js)
+      if (String(args?.Text ?? '').length > 8192) return Promise.reject(new Error('Text is longer than 8192 characters'));
       mock.records.push({ kind: 'message send', args });
       emitLater('Message Send', { Text: args?.Text });
       return {};
@@ -207,7 +209,8 @@ export function commonCommands() {
     },
     'video input mainvideo mute': setState('Video Input MainVideoMute', 'On'),
     'video input mainvideo unmute': setState('Video Input MainVideoMute', 'Off'),
-    'audio volume set': (args, _body, api) => setVolume(api, args?.Level),
+    'audio volume set': (args, _body, api) => (Number.isInteger(Number(args?.Level)) && args.Level >= 0 && args.Level <= 100
+      ? setVolume(api, args.Level) : Promise.reject(new Error(`Level must be 0 to 100: ${args?.Level}`))),
     'audio volume increase': (args, _body, api) => setVolume(api, currentVolume(api) + Number(args?.Steps ?? 1)),
     'audio volume decrease': (args, _body, api) => setVolume(api, currentVolume(api) - Number(args?.Steps ?? 1)),
     'audio volume settodefault': (_args, _body, api) => setVolume(api, defaultVolume(api)),

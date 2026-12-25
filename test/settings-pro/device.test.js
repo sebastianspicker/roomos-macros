@@ -1,7 +1,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  boot, restart, cleanupAll, advance, press, pressWithPin, enterPin, setValues, xmlOf, configSets, allLogs, alerts, hangDoc, SETTING_DOCS, STORAGE_NAME, W, PIN
+  boot, restart, cleanupAll, advance, answerHide, press, pressWithPin, enterPin, setValues, xmlOf, configSets, allLogs, alerts, hangDoc, SETTING_DOCS, STORAGE_NAME, W, PIN
 } from './helpers.js';
 import { PROFILES } from '../support/macro-harness.js';
 import { assertContract, assertNoPanelResave } from '../support/contract.js';
@@ -83,6 +83,7 @@ for (const [label, id, path, initial, [onValue, offValue]] of TOGGLES) {
     const isOnAtStart = initial === onValue;
     assert.equal(run.mock.widgets.get(id), isOnAtStart ? 'on' : 'off');
     await pressWithPin(run, id, 'changed', isOnAtStart ? 'off' : 'on');
+    if (id === W.hideAll) await answerHide(run);
     assert.deepEqual(values(run.mock, path), [isOnAtStart ? offValue : onValue]);
     await advance(run, 100);
     assert.equal(run.mock.widgets.get(id), isOnAtStart ? 'off' : 'on');
@@ -98,6 +99,7 @@ for (const [label, id, path, initial, [onValue, offValue]] of TOGGLES) {
     const sets = setValues(run.mock, id).length;
     const isOnAtStart = initial === onValue;
     await pressWithPin(run, id, 'changed', isOnAtStart ? 'off' : 'on');
+    if (id === W.hideAll) await answerHide(run);
     await advance(run, 100);
     const after = setValues(run.mock, id);
     assert.ok(after.length > sets);
@@ -205,18 +207,18 @@ test('a failed SpeakerTrack diagnostics command shows an alert', async () => {
 
 //*****[USB-C slider]*****/
 test('the USB-C slider shows the level and the dB text rounded (Math.round, not truncated)', async () => {
-  const run = await boot({ profile: 'deskPro', config: { 'Audio Input USBC 1 Level': '36' } });
-  assert.equal(run.mock.widgets.get(W.usbc), String(Math.round(36 / 70 * 255)));
-  assert.equal(run.mock.widgets.get(W.usbcText), '36 dB');
+  const run = await boot({ profile: 'deskPro', config: { 'Audio Input USBC 1 Level': '-6' } });
+  assert.equal(run.mock.widgets.get(W.usbc), String(Math.round(18 / 24 * 255)));
+  assert.equal(run.mock.widgets.get(W.usbcText), '-6 dB');
   await pressWithPin(run, W.usbc, 'changed', '130');
-  //130 / 255 * 70 = 35.69
-  assert.deepEqual(values(run.mock, 'Audio Input USBC 1 Level'), [36]);
-  assert.equal(setValues(run.mock, W.usbcText).at(-1).args.Value, '36 dB');
+  //-24 + 130 / 255 * 24 = -11.76
+  assert.deepEqual(values(run.mock, 'Audio Input USBC 1 Level'), [-12]);
+  assert.equal(setValues(run.mock, W.usbcText).at(-1).args.Value, '-12 dB');
   await press(run, W.usbc, 'changed', '100');
   await advance(run, 300);
-  //100 / 255 * 70 = 27.45
-  assert.equal(setValues(run.mock, W.usbcText).at(-1).args.Value, '27 dB');
-  assert.equal(values(run.mock, 'Audio Input USBC 1 Level').at(-1), 27);
+  //-24 + 100 / 255 * 24 = -14.59
+  assert.equal(setValues(run.mock, W.usbcText).at(-1).args.Value, '-15 dB');
+  assert.equal(values(run.mock, 'Audio Input USBC 1 Level').at(-1), -15);
 });
 
 test('the USB-C slider sends at most every 200 ms and ends with the last value', async () => {
@@ -232,10 +234,10 @@ test('the USB-C slider sends at most every 200 ms and ends with the last value',
   await advance(run, 300);
   const sets = configSets(run.mock, 'Audio Input USBC 1 Level');
   assert.equal(sets.length - base, 1, 'one trailing command');
-  assert.equal(sets.at(-1).value, Math.round(200 / 255 * 70));
+  assert.equal(sets.at(-1).value, -24 + Math.round(200 / 255 * 24));
   run.mock.emit('UserInterface Extensions Widget Action', { WidgetId: W.usbc, Type: 'released', Value: '200' });
   await advance(run, 2500);
-  assert.equal(run.mock.widgets.get(W.usbc), String(Math.round(Math.round(200 / 255 * 70) / 70 * 255)));
+  assert.equal(run.mock.widgets.get(W.usbc), String(Math.round(Math.round(200 / 255 * 24) / 24 * 255)));
 });
 
 test('a failed USB-C change shows the device level again after the drag', async () => {
@@ -247,9 +249,9 @@ test('a failed USB-C change shows the device level again after the drag', async 
   run.mock.emit('UserInterface Extensions Widget Action', { WidgetId: W.usbc, Type: 'released', Value: '250' });
   await advance(run, 2500);
   //the first change (10 of 255) was accepted, the failed one (250) was not
-  const accepted = Math.round(10 / 255 * 70);
+  const accepted = -24 + Math.round(10 / 255 * 24);
   assert.equal(run.mock.getConfig('Audio Input USBC 1 Level'), accepted);
-  assert.equal(setValues(run.mock, W.usbc).at(-1).args.Value, String(Math.round(accepted / 70 * 255)));
+  assert.equal(setValues(run.mock, W.usbc).at(-1).args.Value, String(Math.round((accepted + 24) / 24 * 255)));
   assert.equal(setValues(run.mock, W.usbcText).at(-1).args.Value, `${accepted} dB`);
 });
 
@@ -413,17 +415,17 @@ test('DeleteStorage is sent without arguments when the documentation has no Type
 });
 
 test('DeleteStorage sends the Type value that contains All', async () => {
-  const run = await boot({ docs: { [DELETE_DOC]: typeDoc('Cookies', 'AllData', 'Cache') } });
+  const run = await boot({ docs: { [DELETE_DOC]: typeDoc('Signage', 'All', 'WebApps') } });
   await pressWithPin(run, W.webClear, 'clicked', '');
   await pressWithPin(run, W.webClear, 'clicked', '');
-  assert.deepEqual(deleteArgs(run.mock), [{ Type: 'AllData' }, { Type: 'AllData' }]);
+  assert.deepEqual(deleteArgs(run.mock), [{ Type: 'All' }, { Type: 'All' }]);
   assert.equal(allLogs(run.mock).split('is sent with Type').length - 1, 1, 'the choice is logged once');
 });
 
 test('DeleteStorage sends the first Type value when none contains All', async () => {
-  const run = await boot({ docs: { [DELETE_DOC]: typeDoc('Cache', 'Cookies') } });
+  const run = await boot({ docs: { [DELETE_DOC]: typeDoc('WebApps', 'Signage') } });
   await pressWithPin(run, W.webClear, 'clicked', '');
-  assert.deepEqual(deleteArgs(run.mock), [{ Type: 'Cache' }]);
+  assert.deepEqual(deleteArgs(run.mock), [{ Type: 'WebApps' }]);
 });
 
 //*****[Value spaces of the other settings]*****/

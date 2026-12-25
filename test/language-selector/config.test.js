@@ -78,18 +78,18 @@ test('texts overrides replace single texts and keep the others', async () => {
 
 test("language: 'de' forces German texts on an English UI and the panel is not saved again when the UI language changes", async () => {
   const run = await boot({ overrides: { language: 'de' } });
-  assert.equal(panelName(run.mock), 'Sprache');
+  assert.equal(panelName(run.mock), 'Sprache / Language');
   run.mock.setConfig(LANG, 'German');
   await advance(run);
   run.mock.setConfig(LANG, 'English');
   await advance(run);
   assert.equal(saves(run.mock).length, 1);
-  assert.equal(panelName(run.mock), 'Sprache');
+  assert.equal(panelName(run.mock), 'Sprache / Language');
 });
 
 test("language: 'en' forces English texts on a German UI", async () => {
   const run = await boot({ overrides: { language: 'en' }, config: { [LANG]: 'German' } });
-  assert.equal(panelName(run.mock), 'Language');
+  assert.equal(panelName(run.mock), 'Language / Sprache');
 });
 
 // Values of NATIVE_NAMES that the approximate device profiles do not list (the real list is longer); each is checked against docs below

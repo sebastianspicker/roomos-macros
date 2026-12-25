@@ -1,7 +1,9 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, restart, advance, cleanupAll, press, release, tap, ramps, widget, entryOf, logs, W, PREFIX } from './helpers.js';
+import { boot, restart, advance, cleanupAll, press, release, tap, ramps, allRamps, widget, entryOf, logs, visit, W, PREFIX, PAGE_CONTROL } from './helpers.js';
 import { assertContract } from '../support/contract.js';
+import { bootReady } from '../support/macro-harness.js';
+import { configVariant } from '../support/variant.js';
 
 afterEach(cleanupAll);
 
@@ -283,4 +285,38 @@ test('switching the camera during a ramp: the release still stops the cameras th
   await tap(run, W.camera, '1');
   await release(run, W.dpad, 'right');
   assert.deepEqual(ramps(run.mock).slice(2), [{ CameraId: 1, Pan: 'Stop' }, { CameraId: 2, Pan: 'Stop' }]);
+});
+
+test('a restart while a button is held: the start stops every axis of a camera that can move', async () => {
+  const first = await boot();
+  await press(first, W.dpad, 'left');
+  const second = await restart(first);
+  const stops = allRamps(second.mock);
+  const ids = [...new Set(stops.map((args) => args.CameraId))];
+  assert.ok(ids.length > 0);
+  for (const CameraId of ids) {
+    for (const axis of ['Pan', 'Tilt', 'Zoom']) assert.ok(stops.some((args) => args.CameraId === CameraId && args[axis] === 'Stop'), `${axis} of camera ${CameraId}`);
+  }
+});
+
+const bootAfter = (prelude) => bootReady({ name: 'Camera_Control', file: configVariant('Camera_Control', {}, { prelude: `{ const mock = globalThis.__xapi; ${prelude} }` }) });
+
+test('the stop at the start is sent once more when it fails', async () => {
+  const run = await bootAfter("mock.failCommand('camera ramp', new Error('busy'), { times: 1 });");
+  await advance(run, 5000);
+  const stops = allRamps(run.mock).map((args) => Object.keys(args).find((key) => args[key] === 'Stop'));
+  assert.equal(stops.length, 4);
+  assert.deepEqual([...new Set(stops)].sort(), ['Pan', 'Tilt', 'Zoom']);
+});
+
+test('the stop at the start comes with the first cameras that can be read, once', async () => {
+  const run = await bootAfter("mock.failStatus('Cameras Camera', undefined, { times: 1 });");
+  assert.deepEqual(allRamps(run.mock), []);
+  await visit(run, PAGE_CONTROL);
+  await advance(run, 5000);
+  assert.equal(allRamps(run.mock).length, 3);
+  run.mock.setStatus('Cameras Camera 1 Connected', 'False');
+  run.mock.setStatus('Cameras Camera 1 Connected', 'True');
+  await advance(run, 5000);
+  assert.equal(allRamps(run.mock).length, 3);
 });

@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { boot, cleanupAll, captureConsole, callsText } from './helpers.js';
 
-const { createBookings, parseBookings, currentBooking, nextBooking } = await import('../../macros/shared/bookings.js');
+const { createBookings, parseBookings, currentBooking, nextBooking, followingBooking } = await import('../../macros/shared/bookings.js');
 const { createLogger } = await import('../../macros/shared/log.js');
 
 let capture;
@@ -181,4 +181,19 @@ test('the no-calendar line is logged again after the calendar worked in between'
   run.mock.listFails = true;
   await look();
   assert.equal(infos(), 2, 'second outage');
+});
+
+test('a booking that overlaps the end of the current one is the next one', async () => {
+  const { changes } = await setup({ bookings: [booking(-30, 20, 'now'), booking(10, 60, 'overlap'), booking(30, 40, 'later')] });
+  assert.equal(changes[0].current.id, 'now');
+  assert.equal(changes[0].next.id, 'overlap');
+});
+
+test('followingBooking: an overlapping one that begins later counts, a longer one that runs already does not', () => {
+  const long = booking(-60, 240, 'long');
+  const list = parseBookings({ Booking: [long, booking(-10, 20, 'short'), booking(10, 60, 'overlap'), booking(60, 90, 'later')] });
+  const byId = (id) => list.find((entry) => entry.id === id);
+  assert.equal(followingBooking(list, byId('short')).id, 'overlap');
+  const [outer, inner] = parseBookings({ Booking: [long, booking(-10, 20, 'short')] });
+  assert.equal(followingBooking([outer, inner], inner), undefined);
 });

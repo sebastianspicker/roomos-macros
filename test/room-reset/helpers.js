@@ -1,9 +1,9 @@
 // Helpers of the Room_Reset tests: boots dist/Room_Reset.js, optionally with another macro configuration
 import { createBooter, cleanupAll, panelClicked, promptResponse } from '../support/macro-harness.js';
-import { envelope, fromPeer, answering, published as publishedOn } from '../support/bus.js';
+import { envelope, fromPeer, forged, answering, published as publishedOn } from '../support/bus.js';
 import { logsOf, logText, warningTexts, infoTexts } from '../support/logs.js';
 
-export { cleanupAll, panelClicked, promptResponse, envelope, fromPeer, answering, logsOf, logText };
+export { cleanupAll, panelClicked, promptResponse, envelope, fromPeer, forged, answering, logsOf, logText };
 export { warningTexts as warnings, infoTexts as infoLines };
 
 export const NAME = 'Room_Reset';
@@ -44,7 +44,7 @@ export const DIRTY = {
 };
 
 // overrides: values of the macro configuration (deep-merged); other options go to bootMacro
-export const { boot, restart } = createBooter({ name: NAME, defaults: { docs: COMMAND_DOCS }, restartDefaults: { docs: COMMAND_DOCS } });
+export const { boot, restart } = createBooter({ name: NAME, defaults: { docs: COMMAND_DOCS, extraCommands: answering() }, restartDefaults: { docs: COMMAND_DOCS, extraCommands: answering() } });
 
 export const advance = (run, ms = 0) => run.clock.advance(ms);
 export const MINUTE = 60000;

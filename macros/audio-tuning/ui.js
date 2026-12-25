@@ -11,6 +11,7 @@ import {
 } from './constants.js';
 import { entriesOf } from './looks.js';
 import { nameOf } from '../shared/looks.js';
+import { PANEL_ORDER } from '../shared/panelOrder.js';
 
 const MUSIC = 'Audio Microphones MusicMode';
 const MUSIC_ROW = { key: MUSIC_MODE, base: MUSIC_MODE, kind: 'toggle', page: 'mics' };
@@ -97,7 +98,7 @@ export function createUi({ kit, widgets, storage, i18n, log, settings, tuning, m
     lookRows.push(kit.row({ name: t('rowReset'), widgets: [kit.button({ id: W.reset, text: t('reset') })] }));
     lookRows.push(kit.row({ widgets: [kit.text({ id: W.status, size: 4, align: 'center' })] }));
     pages.push(kit.page({ id: PAGE_LOOKS, name: t('pageLooks'), rows: lookRows }));
-    return kit.panel({ id: PANEL_ID, name: t('panelName'), location: config.location, icon: config.icon, pages });
+    return kit.panel({ id: PANEL_ID, name: t('panelName'), location: config.location, icon: config.icon, order: PANEL_ORDER.AUDIO, pages });
   }
 
   //*****[Sync]***************************/
@@ -216,7 +217,9 @@ export function createUi({ kit, widgets, storage, i18n, log, settings, tuning, m
 
   //entries: what the look has for this device. A look that would change a risky setting asks for the PIN once and is applied whole or
   //not at all; without such a change the risky entries are left out, so a risky value that changes after the check is never written without the PIN
-  async function applyLook(entries, name) {
+  async function applyLook(all, name) {
+    //A row that is hidden now (noise removal while its mode is Disabled) is not switched either
+    const entries = all.filter(({ key }) => !hidden(settingOf(key)));
     if (entries.length === 0) {
       status(t('statusUnavailable'));
       return;
@@ -245,7 +248,11 @@ export function createUi({ kit, widgets, storage, i18n, log, settings, tuning, m
 
   async function saveUser(slot) {
     await tuning.readGroup(GROUP);
-    const ok = await userLooks.save(slot, tuning.capture(GROUP));
+    const values = tuning.capture(GROUP);
+    for (const setting of settings.filter(hidden)) {
+      delete values[setting.key];
+    }
+    const ok = await userLooks.save(slot, values);
     status(t(ok ? 'statusSaved' : 'statusSaveFailed', { n: slot }));
   }
 

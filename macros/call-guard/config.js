@@ -12,7 +12,8 @@ export const config = {
   // Zoom X (Telekom) shows a zoomcrc.com call as ...@lej.zmeu.us: list both, ['zoomcrc.com', 'zmeu.us']
   allow: [],
 
-  // Exact numbers that are never blocked (a bare number only, no @ and no host). Extend it per country, for example '911' or '999'
+  // Exact numbers that are never blocked (a bare number only, no @ and no host). Extend it per country, for example '911' or '999',
+  // and for an outside line: '112' does not cover '0112' or '00112'. 112 and 110 stay allowed whatever is listed here; [] means none
   alwaysAllow: ['112', '110'],
 
   // true: incoming calls from remotes that are not allowed are rejected (or hung up) too

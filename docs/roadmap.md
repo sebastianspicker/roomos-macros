@@ -21,7 +21,8 @@ The macros have only run against the simulator so far. The next step is a sessio
 
 ## 2. Check what newer RoomOS versions do natively
 
-Cisco lists these features for RoomOS 11. Whether a Room 55 still receives these versions needs checking on the device.
+Cisco lists these features for RoomOS 11. Whether a Room 55 still receives these versions needs checking on the device;
+Cisco's release notes for RoomOS 26 list it with RoomOS 11 only.
 
 | Version | Native feature | Affects |
 |---|---|---|
@@ -40,9 +41,6 @@ USB capture through the INOGENI as a presentation source, or the DTMF tools for 
   verified on the Room 55.
 - A `call/state` topic on the message bus, so that Room_Reset, Call_Feedback and Room_Usage stop reading the call status
   each on their own.
-- Check the settings of each macro before deploy with the macro's own validation, so that an invalid PIN or URL is
-  caught before it reaches the device. Today deploy only compares the keys.
-- A queue per notification target, so that one failing webhook no longer holds up the others.
 - A test that runs several macros together on one simulated device.
 - Move code that several macros still repeat into `macros/shared/`: the alert wrappers, `runCommand`, `listen()`, the
   text and flag checks in the `validate.js` files, the three `peers.js`, and USB Mode's own texts, PIN and panel code.
@@ -52,5 +50,5 @@ USB capture through the INOGENI as a presentation source, or the DTMF tools for 
 - A QR code per Quick_Help topic that points to the campus help page. This waits for an image widget or a QR encoder
   on the device; neither exists today.
 
-Join_Zoom is close to its size budget (148.7 of 150 KB). Growth in the shared join or delivery code needs a budget per
+Join_Zoom is close to its size budget (128 of 135 KB). Growth in the shared join or delivery code needs a budget per
 module, or Join_Zoom has to give up a feature.

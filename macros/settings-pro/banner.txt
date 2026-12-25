@@ -1,11 +1,18 @@
 /********************************************************
-Settings_Pro 1-0-3
+Settings_Pro 1-1-0
 
 The PIN-protected admin panel of the room: ultrasound, hide all UI, halfwake, SpeakerTrack diagnostics, USB-C input level,
 audio sharing, immersive share (foreground position, size and opacity), a web view with history, web data handling and
 remote debugging (switches itself off). Every change asks for the PIN first. English and German texts.
 
 Changelog
+1-1-0  The file holds no comments any more outside this header and the settings (smaller); Hide all UI asks before it
+       hides anything; The log says how to repair a damaged storage macro; A device that does not answer the language
+       read no longer stops the start; the storage is also created when the list of macros failed at the start; a
+       panel is saved again when its hash could not be stored; A PIN prompt that is gone is shown again with the next
+       tap; New option restoreUiOnStandby; HideAll that somebody sets during a call stays; The button is called "AV
+       settings"; a fixed place among the buttons; What was shown again while the macro was off does not count as
+       hidden by the panel any more
 1-0-3  The panel is saved again when its stored hash cannot be read; shared helpers for commands and listeners
 1-0-2  A panel of an earlier start is removed when the panel cannot be set up; a failed switch-off of Hide all UI
        for a call is tried again;

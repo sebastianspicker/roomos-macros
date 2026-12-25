@@ -1,14 +1,14 @@
 //Enabling and disabling USB mode, the saved defaults and the screen share
 import xapi from 'xapi';
 import { config } from './config.js';
-import { OWN_STOP_WINDOW_MS, RESTORE_RETRY_MS, PIN_REGEX, PIN_MAX_ATTEMPTS, PIN_LOCKOUT_MS, PIN_LOCKOUT_MAX_MS } from './constants.js';
+import { CALLS_TIMEOUT_MS, OWN_STOP_WINDOW_MS, RESTORE_RETRY_MS, PIN_REGEX, PIN_MAX_ATTEMPTS, PIN_LOCKOUT_MS, PIN_LOCKOUT_MAX_MS } from './constants.js';
 import { SAVED_SETTINGS, MISSING_FALLBACKS, USB_SETTINGS, safeValues, isCriticalSetting, avatarSettings, selfviewMonitorRole, captureConnector, validResolution, validateSetting, looksLikeUsbMode } from './profiles.js';
 import { state } from './state.js';
 import { publishUsbState, privacyOn } from './bus.js';
 import { t } from './i18n.js';
 import { mem, storageError } from './storage.js';
-import { showPinPrompt, showPinUnlocked, showWelcomePrompt, showAlert, setUsbUi, setHideAll, setPanels, setPanelVisibility, listOtherPanels, showSavedHiddenPanels } from './ui.js';
-import { sleep, getKey, setKey, attempt, getConfig, applyConfig, queueTransition, currentTransition, isPlainObject, hasOwn } from './xapiUtils.js';
+import { showPinPrompt, showPinUnlocked, showWelcomePrompt, clearWelcomePrompt, showAlert, setUsbUi, setHideAll, setPanels, setPanelVisibility, listOtherPanels, showSavedHiddenPanels } from './ui.js';
+import { sleep, withTimeout, getKey, setKey, attempt, getConfig, applyConfig, queueTransition, currentTransition, isPlainObject, hasOwn } from './xapiUtils.js';
 
 //*****[USB Mode]***********************************/
 export async function currentPresentationSource() {
@@ -117,6 +117,19 @@ export function submitPin(text) {
   return undefined;
 }
 
+//A call that runs, rings or is being dialled. A status that cannot be read counts as no call, or USB mode could never start
+async function callRunning() {
+  for (const name of ['NumberOfActiveCalls', 'NumberOfInProgressCalls']) {
+    const calls = await withTimeout(xapi.Status.SystemUnit.State[name].get(), CALLS_TIMEOUT_MS, `Status SystemUnit State ${name}`).catch((e) => {
+      console.debug({ 'Error': e, 'Message': `SystemUnit State ${name} cannot be read`, 'Associated_Function': 'callRunning()' });
+    });
+    if (Number(calls) > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 //Resolves false when the presentation could not be started, so the caller can wait for the HDMI signal
 export function startUsbMode() {
   if (state.usbActive) {
@@ -128,18 +141,43 @@ export function startUsbMode() {
     return undefined;
   }
   state.usbActive = true;
-  publishUsbState();
   state.usbSession++;
   const session = state.usbSession;
+  const isCurrent = () => state.usbSession === session && state.usbActive;
+  //Nothing was changed yet. Another macro may have asked meanwhile and got "on" as the answer, so the state is published
+  const refuse = (title, text) => {
+    state.usbActive = false;
+    publishUsbState();
+    showAlert(title, text, 10);
+  };
   return queueTransition('Enabling USB mode', async () => {
+    //USB mode unmutes the microphones and presents the laptop, both would go into the call
+    const inCall = await callRunning();
+    if (!isCurrent()) {
+      return undefined;
+    }
+    if (inCall) {
+      refuse('callActiveTitle', 'callActiveText');
+      return undefined;
+    }
+    //Again: it may have been switched on while this start waited
+    if (privacyOn()) {
+      refuse('privacyActiveTitle', 'privacyActiveText');
+      return undefined;
+    }
+    publishUsbState();
     let saved;
     try {
       saved = await saveDefaults();
+      if (!isCurrent()) {
+        return undefined;
+      }
+      state.touchedSession = session;
       await markUsbModeOn();
     } catch (e) {
       //Only this session: a Disable and a new Enable pressed meanwhile own the state now
       if (state.usbSession === session) {
-        //Nothing was changed yet, so the "Enable USB Mode" button can simply be pressed again
+        //Nothing was changed yet, so the button "Meeting on my laptop" can simply be pressed again
         state.usbActive = false;
         publishUsbState();
         showAlert('storageErrorTitle', 'storageErrorText', 30);
@@ -147,12 +185,12 @@ export function startUsbMode() {
       throw e;
     }
     //The queue gave up on this transition (timeout) and later ones may be running: do not apply USB mode in parallel
-    if (state.usbSession !== session || !state.usbActive) {
+    if (!isCurrent()) {
       return undefined;
     }
     await setUsbUi(true);
-    const { shared, failed } = await runUsbMode(saved);
-    if (!await criticalSettingsApplied(saved, failed)) {
+    const { shared, failed, camera } = await runUsbMode(saved);
+    if (!camera || !await criticalSettingsApplied(saved, failed)) {
       //Only this session: a Disable (and a new Enable) pressed meanwhile has its own transition
       if (state.usbActive && state.usbSession === session) {
         //Not awaited: the restore is queued after this transition
@@ -193,7 +231,12 @@ export function stopUsbMode({ stopPresentation = false } = {}) {
   publishUsbState();
   const session = state.usbSession;
   return queueTransition('Disabling USB mode', async () => {
+    //Ended while the start was still checking: the stored defaults are those of an earlier session
+    if (state.touchedSession !== session) {
+      return;
+    }
     const failedSettings = [];
+    clearWelcomePrompt();
     try {
       await setUsbUi(false);
       await runDefaults(undefined, failedSettings);
@@ -215,9 +258,9 @@ export function stopUsbMode({ stopPresentation = false } = {}) {
       await attempt('stopUsbMode()', 'Presentation Stop', () => xapi.Command.Presentation.Stop());
     }
     if (failedSettings.length > 0) {
-      //Not awaited: one more try of the failed settings later, unless USB mode was enabled again (a new stop schedules its own)
+      //Not awaited: one more try of the failed settings later, unless a new session changed the room meanwhile (its stop schedules its own)
       sleep(RESTORE_RETRY_MS).then(() => queueTransition('Retrying the restore', async () => {
-        if (!state.usbActive && state.usbSession === session) {
+        if (state.touchedSession === session) {
           if ((await applyConfig(failedSettings, 'stopUsbMode()')).length === 0) {
             await mem.write('usbMode_Status', { state: false, fts: false });
           }
@@ -239,6 +282,17 @@ function captureResolutionPath() {
 function captureSavedSettings() {
   const path = captureResolutionPath();
   return path ? [['outputResolution_capture', path]] : [];
+}
+
+//The capture output resolution of the saved defaults, on the connector it was read from: it is restored also when
+//captureOutputResolution was taken out of the configuration meanwhile
+function storedCaptureSettings(saved) {
+  if (saved.outputResolution_capture === undefined) {
+    return [];
+  }
+  const connector = [2, 3].includes(saved.outputResolution_connector) ? saved.outputResolution_connector
+    : captureConnector(state.profile, state.platform, config.sx80_Mx700_800_selfviewOutput);
+  return [['outputResolution_capture', `Video Output Connector ${connector} Resolution`]];
 }
 
 //[key in saved_Defaults, xConfiguration path] of every setting USB mode saves for the current profile
@@ -304,6 +358,9 @@ export async function saveDefaults() {
       setKey(saved, key, current[path]);
     }
   }
+  if (saved.outputResolution_capture !== undefined) {
+    saved.outputResolution_connector = captureConnector(state.profile, state.platform, config.sx80_Mx700_800_selfviewOutput);
+  }
   const selfview = await attempt('saveDefaults()', 'Reading Video Selfview', () => xapi.Status.Video.Selfview.get());
   if (selfview) {
     saved.selfView = {
@@ -328,18 +385,35 @@ export async function saveDefaults() {
     }
   }
   //The room is still (or again) configured for USB mode: the live values are not the originals
-  if (looksLikeUsbMode(state.profile, current) || await restoreWasIncomplete()) {
+  const inUsbMode = looksLikeUsbMode(state.profile, current);
+  if (inUsbMode || await restoreWasIncomplete()) {
     const stored = await readSavedDefaults();
-    if (stored) {
+    if (stored && !inUsbMode) {
+      //Only a part was not restored: a value that USB mode left behind comes from the stored defaults, any other one is what the
+      //room uses now, perhaps changed since then
+      const usbValues = new Map([...USB_SETTINGS[state.profile](stored), ...USB_SETTINGS.all(stored),
+        ...avatarSettings(state.profile, undefined, false, config.touchAvatarCorrection),
+        ['UserInterface Features HideAll', 'True'], ...captureSavedSettings().map(([, path]) => [path, config.captureOutputResolution])]);
+      //A restore that could not read the defaults set the safe values: they are no choice of the room either
+      const safe = safeValues(state.profile);
+      for (const [key, path] of savedSettings()) {
+        const original = getKey(stored, key);
+        const leftBehind = [usbValues.get(path), safe[path]].some((value) => value !== undefined && value === current[path]);
+        if (original !== undefined && leftBehind) {
+          setKey(saved, key, original);
+        }
+      }
+    } else if (stored) {
       console.warn({ 'Message': 'The room still looks like USB mode, the stored defaults are kept', 'Associated_Function': 'saveDefaults()' });
       state.savedDefaults = stored;
       return stored;
-    }
-    console.warn({ 'Message': 'The room still looks like USB mode and no defaults are stored, saving safe values', 'Associated_Function': 'saveDefaults()' });
-    const safe = safeValues(state.profile);
-    for (const [key, path] of savedSettings()) {
-      if (safe[path] !== undefined) {
-        setKey(saved, key, safe[path]);
+    } else {
+      console.warn({ 'Message': 'The room still looks like USB mode and no defaults are stored, saving safe values', 'Associated_Function': 'saveDefaults()' });
+      const safe = safeValues(state.profile);
+      for (const [key, path] of savedSettings()) {
+        if (safe[path] !== undefined) {
+          setKey(saved, key, safe[path]);
+        }
       }
     }
   }
@@ -359,8 +433,8 @@ export async function saveDefaults() {
 }
 
 //saved: the defaults saveDefaults() just stored; share: false runs without starting a presentation (first time setup).
-//Resolves { shared, failed }: shared is false when the presentation could not be started, failed lists the
-//settings that could not be set
+//Resolves { shared, failed, camera }: shared is false when the presentation could not be started, failed lists the
+//settings that could not be set, camera is false when the laptop gets no camera picture
 export async function runUsbMode(saved, { share = true } = {}) {
   console.log('Entering USB Mode, loading USB mode configuration');
   showWelcomePrompt();
@@ -372,8 +446,8 @@ export async function runUsbMode(saved, { share = true } = {}) {
   }
   await sleep(100);
   failed.push(...await applyConfig(USB_SETTINGS.all(saved), 'runUsbMode()'));
-  await startUsbSession();
-  return { shared, failed };
+  const camera = await startUsbSession();
+  return { shared, failed, camera };
 }
 
 //Stored before USB mode changes anything (the UI included), so a restart in the middle of enabling
@@ -382,7 +456,7 @@ export function markUsbModeOn() {
   return mem.write('usbMode_Status', { state: true, fts: false });
 }
 
-//The parts of USB mode that do not survive a reboot
+//The parts of USB mode that do not survive a reboot. Resolves false when the camera image cannot be shown on the capture output
 export async function startUsbSession() {
   await attempt('startUsbSession()', 'Conference DoNotDisturb Activate', () => xapi.Command.Conference.DoNotDisturb.Activate({ Timeout: 1440 }));
   await attempt('startUsbSession()', 'Audio VuMeter Start', () => xapi.Command.Audio.VuMeter.Start({ ConnectorId: 2, ConnectorType: 'Microphone' }));
@@ -391,16 +465,21 @@ export async function startUsbSession() {
   await applyAvatarCorrection(false);
   await sleep(500);
   //Changing self-view should always run last, it is the camera image sent to the USB capture device
-  await setUsbSelfview();
+  if (await setUsbSelfview()) {
+    return true;
+  }
+  await sleep(1000);
+  return setUsbSelfview();
 }
 
-//The camera image on the capture output; set after the share, also again when the presentation is back after a dropout
+//The camera image on the capture output; set after the share, also again when the presentation is back after a dropout.
+//Resolves true when the device took it
 export function setUsbSelfview() {
   return attempt('setUsbSelfview()', 'Video Selfview Set', () => xapi.Command.Video.Selfview.Set({
     Mode: 'On',
     FullscreenMode: 'On',
     OnMonitorRole: selfviewMonitorRole(state.profile, state.platform, config.sx80_Mx700_800_selfviewOutput)
-  }));
+  }).then(() => true)).then(Boolean);
 }
 
 //Takes the room out of USB mode when the original values are unknown: room UI visible, microphones off the
@@ -469,7 +548,7 @@ export async function runDefaults(saved, failedSettings = []) {
       return [path, value === undefined ? safe[path] : value];
     })
     .filter(Boolean);
-  const profileSettings = restore([...SAVED_SETTINGS[state.profile], ...captureSavedSettings()], missing);
+  const profileSettings = restore([...SAVED_SETTINGS[state.profile], ...storedCaptureSettings(saved)], missing);
   const allSettings = restore(SAVED_SETTINGS.all);
   //Each value may be plausible on its own while together they describe USB mode (saved while the room was in it):
   //the UI and the microphones on the line output then get the safe values

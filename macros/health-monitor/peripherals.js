@@ -14,7 +14,9 @@ const PATH = 'Peripherals ConnectedDevice';
 
 
 export async function startPeripherals({ issues, caps, storage, log }) {
-  if (!await caps.hasStatus(PATH)) {
+  //Only a definite "missing" switches the check off, not a lookup that failed
+  const probe = await caps.probeStatus(PATH);
+  if (!probe.value && probe.definitive) {
     log.info(`Status ${PATH} does not exist on this device, the peripherals check is off`);
     return [];
   }

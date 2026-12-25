@@ -75,12 +75,12 @@ If init validation fails, `init()` logs the problem and stops; there is no autom
 
 - Cisco RoomOS macros environment for deployment.
 - Node.js 22.15+ for local linting (development only; nothing is built or bundled).
-- Companion macros `JoinZoom_Config_4-1-1` and `JoinZoom_JoinText_4-1-1` (not included here; see [Required companion macros](#required-companion-macros-not-included-in-this-repo)).
+- Companion macros `JoinZoom_Config_4-1-1` and `JoinZoom_JoinText_4-1-1` (in this folder; see [Required companion macros](#required-companion-macros)).
 
 ## Quickstart
 
-1. Copy `Memory_Functions.js` and `JoinZoom_Main_4-1-1.js` from this repo into the Macro Editor on your Cisco device (these already contain the fix).
-2. Ensure companion macros `JoinZoom_Config_4-1-1` and `JoinZoom_JoinText_4-1-1` are installed.
+1. In the UI Extensions Editor of the device, import the panels: `joinZoom~4-1-1.xml` (or one of the two `Style_New` files) and the `jzoomTools~4-1-1~Tools~….xml` files.
+2. In the Macro Editor, create `JoinZoom_Main_4-1-1`, `JoinZoom_Config_4-1-1`, `JoinZoom_JoinText_4-1-1` and `Memory_Functions` from the files in this folder (they already contain the fix). Keep the names. Only `JoinZoom_Main_4-1-1` has to be active.
 3. Search any **other** macros in your deployment for `module.name` and replace with the [universal snippet](#universal-replacement-snippet) below.
 4. Restart all macros.
 5. Verify the UI loads and no `ReferenceError` appears in the Macro Editor console.
@@ -116,14 +116,14 @@ await localMem.update('counter', (n) => n + 1);
 
 Storage writes are queued inside the `Memory_Functions` module instance. If your RoomOS version gives each importing macro its own module instance, writes from *different* macros can still race, because each write replaces the whole `Memory_Storage` document.
 
-## Required companion macros (not included in this repo)
+## Required companion macros
 
-`JoinZoom_Main_4-1-1.js` depends on two macros that are not bundled here:
+`JoinZoom_Main_4-1-1.js` depends on two other macros of the suite:
 
 - `JoinZoom_Config_4-1-1`
 - `JoinZoom_JoinText_4-1-1`
 
-These are part of the original Cisco DevNet Join Zoom macro suite. Download them from the same source as the original macro bundle before deploying. Without them, `JoinZoom_Main_4-1-1.js` will fail to load.
+Both are in this folder. `JoinZoom_JoinText_4-1-1` is unchanged from the original Cisco DevNet suite, `JoinZoom_Config_4-1-1` has one small change (see the table). Without them, `JoinZoom_Main_4-1-1.js` will fail to load.
 
 ## What was patched (already applied in this repo)
 
@@ -131,6 +131,7 @@ These are part of the original Cisco DevNet Join Zoom macro suite. Download them
 | ------------------------ | ------- |
 | `Memory_Functions.js`    | Replaced `mem.localScript = module.name;` with the universal snippet; added scoped memory API (`mem.for`, including atomic `update`); storage operations are serialized; `Memory_Storage` is created only when it does not exist. |
 | `JoinZoom_Main_4-1-1.js` | Replaced `module.name` usage with `localScriptNameFrom()`; updated `mem.remove.global()` to use `localScriptName`; personal meeting fields are updated atomically. |
+| `JoinZoom_Config_4-1-1.js` | `dualScreen: 'Off'` switches the dual screen option off (it switched it on); the comment on `securityMode` says what is deleted. |
 | Any other macro in your deployment | You must replace all remaining `module.name` references with the universal snippet yourself. |
 
 ## Compatibility matrix

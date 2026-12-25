@@ -36,11 +36,33 @@ export const KNOWN_COMMANDS = new Set([
   'audio microphones mute', 'audio microphones unmute',
   'userinterface extensions list', 'userinterface extensions panel save', 'userinterface extensions panel update',
   'userinterface message alert display', 'userinterface message alert clear',
-  'userinterface message prompt display', 'userinterface message textinput display',
+  'userinterface message prompt display', 'userinterface message prompt clear', 'userinterface message textinput display',
   'macros macro deactivate', 'macros runtime restart', 'userinterface extensions panel remove',
   //the bus of the collection (USB mode publishes usb-mode/state): accepted, no event unless a test adds one
   'message send'
 ]);
+
+//Why a text is not well-formed XML (tags that do not match, a bare & or <), or undefined. Enough for the panels of the macros
+export function xmlProblem(xml) {
+  const open = [];
+  const text = xml.replace(/<\?[\s\S]*?\?>|<!--[\s\S]*?-->/g, '');
+  const tag = /<(\/?)([A-Za-z_][\w.-]*)((?:\s+[\w:.-]+="[^"<]*")*)\s*(\/?)>/g;
+  let rest = '';
+  let last = 0;
+  for (const match of text.matchAll(tag)) {
+    rest += text.slice(last, match.index) + match[3];
+    last = match.index + match[0].length;
+    if (match[1]) {
+      if (open.pop() !== match[2]) return `</${match[2]}> closes nothing`;
+    } else if (!match[4]) {
+      open.push(match[2]);
+    }
+  }
+  rest += text.slice(last);
+  if (open.length > 0) return `<${open.at(-1)}> is not closed`;
+  if (rest.includes('<')) return 'a < that is no tag';
+  return /&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);)/i.test(rest) ? 'a bare &' : undefined;
+}
 
 //Storage text -> the macro's object; same search as macros/shared/storage.js: from the first '{' to one of the last '}',
 //so a trailing comment or code that contains '}' is skipped
@@ -164,8 +186,9 @@ export function createMock(initial = {}) {
   };
   const failures = new Map(); // lowercase command key -> [{ error, times, match }]
   const configFailures = []; // { key, method: 'get' | 'set', error, times }
-  const statusFailures = new Map(); // lowercase status path -> error
+  const statusFailures = new Map(); // lowercase status path -> { error, times }
   const hungStatuses = new Set(); // lowercase status paths whose get never answers
+  const hungConfigs = new Set(); // lowercase configuration paths whose get never answers
   const holds = new Map(); // lowercase command key -> hold
   const afterHooks = new Map(); // lowercase command key -> [{ fn, times }]
 
@@ -214,6 +237,7 @@ export function createMock(initial = {}) {
 
   function configGet(path) {
     mock.activity++;
+    if (hungConfigs.has(keyOf(path))) return new Promise(() => { });
     const failure = takeConfigFailure(path, 'get');
     if (failure) return Promise.reject(failure);
     const r = config.read(path);
@@ -240,8 +264,11 @@ export function createMock(initial = {}) {
     mock.activity++;
     const key = keyOf(path);
     if (hungStatuses.has(key)) return new Promise(() => { });
-    for (const [failed, error] of statusFailures) {
-      if (key === failed || key.startsWith(`${failed} `) || failed.startsWith(`${key} `)) return Promise.reject(error);
+    for (const [failed, entry] of statusFailures) {
+      if (entry.times > 0 && (key === failed || key.startsWith(`${failed} `) || failed.startsWith(`${key} `))) {
+        entry.times--;
+        return Promise.reject(entry.error);
+      }
     }
     const r = status.read(path);
     if (emptyListRejects && r.found && Array.isArray(r.value) && r.value.length === 0) return noMatch();
@@ -353,9 +380,14 @@ export function createMock(initial = {}) {
       case 'userinterface extensions panel save': {
         const name = /<Name>([\s\S]*?)<\/Name>/.exec(String(body ?? ''))?.[1];
         if (!args?.PanelId || name === undefined) return Promise.reject(new Error('Invalid panel XML'));
+        const problem = xmlProblem(String(body));
+        if (problem) return Promise.reject(new Error(`Invalid panel XML: ${problem}`));
         const existing = panels.get(args.PanelId);
+        const head = String(body).replace(/<Page>[\s\S]*<\/Page>/, '');
+        const listed = Object.fromEntries(['Order', 'Location', 'Icon', 'Color']
+          .map((field) => [field, new RegExp(`<${field}>([^<]*)</${field}>`).exec(head)?.[1]]).filter(([, value]) => value !== undefined));
         panels.set(args.PanelId, {
-          Origin: 'local', ActivityType: 'Custom', ...existing, PanelId: args.PanelId, Name: unescapeXml(name), Visibility: existing?.Visibility ?? 'Auto'
+          Origin: 'local', ActivityType: 'Custom', ...existing, PanelId: args.PanelId, Name: unescapeXml(name), Visibility: existing?.Visibility ?? 'Auto', ...listed
         });
         return Promise.resolve({});
       }
@@ -466,13 +498,16 @@ export function createMock(initial = {}) {
     configFailures.length = 0;
     statusFailures.clear();
     hungStatuses.clear();
+    hungConfigs.clear();
   };
   //Registering a listener (.on) for this path throws, like a path the device does not know
   mock.failRegistration = (path, error = new Error(`Unknown path ${path}`)) => registrationFailures.set(keyOf(path), error);
-  //Status get of this path (and everything below / above it) rejects
-  mock.failStatus = (path, error = new Error(`Status ${path} failed`)) => statusFailures.set(keyOf(path), error);
+  //Status get of this path (and everything below / above it) rejects; times: how many reads (default all)
+  mock.failStatus = (path, error = new Error(`Status ${path} failed`), { times = Infinity } = {}) => statusFailures.set(keyOf(path), { error, times });
   //Status get of exactly this path never answers
   mock.hangStatus = (path) => hungStatuses.add(keyOf(path));
+  //Config get of exactly this path never answers
+  mock.hangConfigGet = (path) => hungConfigs.add(keyOf(path));
   mock.failConfigGet = (path, error = new Error(`Config get ${path} failed`), { times = Infinity } = {}) =>
     configFailures.push({ key: keyOf(path), method: 'get', error, times });
   mock.failConfigSet = (path, error = new Error(`Config set ${path} failed`), { times = Infinity } = {}) =>

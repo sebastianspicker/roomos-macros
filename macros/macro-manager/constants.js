@@ -1,8 +1,13 @@
 //Constants shared by the Macro_Manager modules
-import { detectMacroName } from '../shared/macroName.js';
+import { detectMacroName, rawMacroName } from '../shared/macroName.js';
 
 //The name is the key in Macro_Manager_Storage, so detectMacroName only accepts plain names (else the shipped name is used)
 export const macroName = detectMacroName('Macro_Manager');
+//The name on the device; it differs from macroName when it is not a plain one ('Macro Manager')
+export const deviceName = rawMacroName() || macroName;
+
+//Protected when protectedMacros is not usable
+export const DEFAULT_PROTECTED = ['USB_Mode_Version_2', 'Settings_Pro'];
 
 export const STORAGE_MACRO = 'Macro_Manager_Storage';
 export const STORAGE_TEMPLATE = `var memory = {

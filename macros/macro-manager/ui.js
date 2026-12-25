@@ -7,11 +7,12 @@ import { listen, guarded } from '../shared/listen.js';
 import { byName } from '../shared/macros.js';
 import { config } from './config.js';
 import {
-  macroName, PANEL_ID, PAGES, W, macroWidgetId, sizeWidgetId, APPLY_FEEDBACK_ID, KEY_ROWS, ALERT_SECONDS, PROMPT_SECONDS, INSTALL_RETRY_MS, TAB_SWITCH_MS
+  macroName, deviceName, PANEL_ID, PAGES, W, macroWidgetId, sizeWidgetId, APPLY_FEEDBACK_ID, KEY_ROWS, ALERT_SECONDS, PROMPT_SECONDS, INSTALL_RETRY_MS, TAB_SWITCH_MS
 } from './constants.js';
 import {
   switchable, safeName, listMacros, readMacros, summarize, formatKb, runtimeStatus, setMacroActive, restartRuntime, showAlert, runCommand
 } from './device.js';
+import { PANEL_ORDER } from '../shared/panelOrder.js';
 
 //What a data widget shows when there is nothing (yet) to show
 const NEUTRAL = '–';
@@ -51,7 +52,7 @@ export function createUi({ kit, widgets, gate, storage, i18n, log }) {
   let lockGen = 0;
 
   const alertText = (text) => showAlert(t('alertTitle'), text, ALERT_SECONDS);
-  const canSwitch = (name) => switchable(name, { self: macroName, protectedMacros: config.protectedMacros });
+  const canSwitch = (name) => name !== deviceName && switchable(name, { self: macroName, protectedMacros: config.protectedMacros });
 
   //*****[XML]****************************/
   function buildXml(target) {
@@ -76,6 +77,7 @@ export function createUi({ kit, widgets, gate, storage, i18n, log }) {
       name: t('panelName'),
       location: config.location,
       icon: config.icon,
+      order: PANEL_ORDER.MACROS,
       pages: [kit.page({ id: PAGES.overview, name: t('pageOverview'), rows: overview }), kit.page({ id: PAGES.macros, name: t('pageMacros'), rows: macroRows })]
     });
   }
@@ -261,6 +263,10 @@ export function createUi({ kit, widgets, gate, storage, i18n, log }) {
       const name = row.name;
       const on = isOn(event.Value);
       const allowed = await gate.request();
+      //The PIN was cancelled when the panel was opened, so nothing was read yet
+      if (allowed && !current) {
+        await refresh();
+      }
       //The panel was saved again meanwhile: the index may belong to another macro now
       if (installBusy || !rows[index] || rows[index].name !== name) {
         return;
@@ -294,8 +300,8 @@ export function createUi({ kit, widgets, gate, storage, i18n, log }) {
       Title: t('applyTitle'),
       Text: t('applyText', { count: snapshot.size, names: describeChanges(snapshot) }),
       FeedbackId: APPLY_FEEDBACK_ID,
-      'Option.1': t('applyOption'),
-      'Option.2': t('cancelOption'),
+      'Option.1': t('cancelOption'),
+      'Option.2': t('applyOption'),
       Duration: PROMPT_SECONDS
     }));
     if (shown) {
@@ -318,6 +324,7 @@ export function createUi({ kit, widgets, gate, storage, i18n, log }) {
       return;
     }
     applying = true;
+    const gen = lockGen;
     try {
       const fresh = await listMacros();
       if (!fresh) {
@@ -342,12 +349,15 @@ export function createUi({ kit, widgets, gate, storage, i18n, log }) {
         return;
       }
       let succeeded = 0;
+      const failed = [];
       for (const [name, value] of todo) {
         const ok = await setMacroActive(name, value === 'True');
         log.info({ 'Message': `${value === 'True' ? 'Activate' : 'Deactivate'} "${safeName(name)}": ${ok ? 'done' : 'failed'}`, 'Associated_Function': 'applyChanges()' });
         if (ok) {
           succeeded++;
           pending.delete(name);
+        } else {
+          failed.push(safeName(name));
         }
       }
       syncPending();
@@ -355,10 +365,17 @@ export function createUi({ kit, widgets, gate, storage, i18n, log }) {
         await alertText(t('nothingChangedText'));
         return;
       }
+      if (failed.length > 0) {
+        await alertText(t('partlyFailedText', { names: failed.slice(0, 3).join(', ') + (failed.length > 3 ? t('applyMoreText', { more: failed.length - 3 }) : '') }));
+      }
       //This restarts every macro, this one included
       log.info({ 'Message': `${succeeded} change(s) made, restarting the macro runtime`, 'Associated_Function': 'applyChanges()' });
       if (!await restartRuntime()) {
         await alertText(t('restartFailedText'));
+        //The macros run on in their old state, the list shows what was switched. A panel that was locked meanwhile stays empty
+        if (gen === lockGen) {
+          await refresh();
+        }
       }
     } finally {
       applying = false;
@@ -393,7 +410,7 @@ export function createUi({ kit, widgets, gate, storage, i18n, log }) {
     applyOpen = false;
     applySnapshot = undefined;
     clearTimeout(applyTimer);
-    if (String(event.OptionId) !== '1' || !snapshot || !await gate.request()) {
+    if (String(event.OptionId) !== '2' || !snapshot || !await gate.request()) {
       return;
     }
     await applyChanges(snapshot);

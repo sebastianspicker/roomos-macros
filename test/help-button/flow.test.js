@@ -74,7 +74,7 @@ test('the full flow sends one request with the title, the text and the fields', 
   //the person is thanked
   assert.equal(alerts(run.mock).length, 1);
   assert.equal(alerts(run.mock)[0].args.Text, 'Thanks, the request was sent.');
-  assert.equal(alerts(run.mock)[0].args.Title, 'Help');
+  assert.equal(alerts(run.mock)[0].args.Title, 'Request help');
   assertContract(run.mock, { prefix: 'prjHELP_' });
 });
 

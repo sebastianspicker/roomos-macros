@@ -53,7 +53,8 @@ export function createWidgets({ log = createLogger('widgets') } = {}) {
       return false;
     }
     const age = Date.now() - state.last;
-    return state.down ? age < DRAG_STALE_MS : state.slider && age < RELEASE_WINDOW_MS;
+    //age < 0: the clock stepped back
+    return age >= 0 && (state.down ? age < DRAG_STALE_MS : state.slider && age < RELEASE_WINDOW_MS);
   }
 
   function onAction(event) {
@@ -144,7 +145,8 @@ export function throttle(fn, ms) {
   }
 
   return (...args) => {
-    const wait = last + ms - Date.now();
+    //Never longer than ms, also when the clock stepped back
+    const wait = Math.min(ms, last + ms - Date.now());
     if (wait <= 0) {
       clearTimeout(timer);
       timer = undefined;

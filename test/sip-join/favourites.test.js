@@ -388,6 +388,6 @@ test('at most 6 favourites are used (one warning, no index); favourites must be 
 test('with the German texts the page and the names are German', async () => {
   const run = await boot({ overrides: { ...withFavourites([fav()]), language: 'de' } });
   assert.match(xmlOf(run.mock), /<Name>Hörsaal<\/Name>/);
-  assert.match(xmlOf(run.mock), /Andere Konferenz/);
+  assert.match(xmlOf(run.mock), /Anderes Meeting/);
   assert.ok(run.mock.panelXml.has(PANEL));
 });

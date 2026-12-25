@@ -11,7 +11,7 @@ afterEach(cleanupAll);
 
 test('Room 55: brightness, white balance and gamma with Auto toggles and backlight compensation, no black and white', async () => {
   const { mock } = await boot();
-  assert.deepEqual(rowNames(mock), ['Brightness', 'White balance', 'Gamma', 'Backlight compensation', 'Look 1', 'Look 2', 'Look 3', 'Original values']);
+  assert.deepEqual(rowNames(mock), ['Brightness', 'White balance', 'Gamma', 'Backlight compensation', 'Memory 1', 'Memory 2', 'Memory 3', 'Original values']);
   for (const id of [W.brightness, W.brightnessAuto, W.whitebalance, W.whitebalanceAuto, W.gamma, W.gammaAuto, W.backlight]) {
     assert.ok(hasWidget(mock, id), id);
   }
@@ -31,7 +31,7 @@ test('Room 55: brightness, white balance and gamma with Auto toggles and backlig
 
 test('Desk Pro: saturation and exposure on the paths without an index, black and white, no Auto toggles', async () => {
   const run = await boot({ profile: 'deskPro' });
-  assert.deepEqual(rowNames(run.mock), ['Colour', 'Exposure', 'Black and white', 'Look 1', 'Look 2', 'Look 3', 'Original values']);
+  assert.deepEqual(rowNames(run.mock), ['Colour', 'Exposure', 'Black and white', 'Memory 1', 'Memory 2', 'Memory 3', 'Original values']);
   assert.equal(shown(run.mock, W.saturation), '0');
   assert.equal(shown(run.mock, W.exposure), '0');
   assert.equal(shown(run.mock, W.bw), 'off');
@@ -112,7 +112,7 @@ test('paths: a path without a value space is skipped with a warning (no fallback
 
 test('settings: the subset and the order of config.settings', async () => {
   const { mock } = await boot({ overrides: { settings: ['Backlight', 'Gamma'] } });
-  assert.deepEqual(rowNames(mock), ['Backlight compensation', 'Gamma', 'Look 1', 'Look 2', 'Look 3', 'Original values']);
+  assert.deepEqual(rowNames(mock), ['Backlight compensation', 'Gamma', 'Memory 1', 'Memory 2', 'Memory 3', 'Original values']);
   assert.equal(hasWidget(mock, W.brightness), false);
 });
 
@@ -242,4 +242,66 @@ test('xapi.doc stops answering during the camera lookup: a camera-less result do
   assert.equal(run.mock.commandsOf('userinterface extensions panel remove').length, 0);
   assert.equal(warnings(run.mock).length, 1);
   assert.match(warnings(run.mock)[0], /^xapi\.doc does not answer/);
+});
+
+test('a second camera that is connected after the start gets on the panel, with its own baseline and looks', async () => {
+  const looks = [{ name: { en: 'Bright', de: 'Hell' }, values: { Brightness: 12 } }];
+  const run = await boot({ profile: 'codecProDualPtz', overrides: { looks }, status: { 'Cameras Camera 2 Connected': 'False' }, config: { 'Cameras Camera 2 Brightness DefaultLevel': 9 } });
+  assert.equal(hasWidget(run.mock, W.camera), false);
+  run.mock.setStatus('Cameras Camera 2 Connected', 'True');
+  await advance(run, 6000);
+  assert.deepEqual(groupOf(run.mock, W.camera).map(({ key }) => key), ['1', '2']);
+  widget(run.mock, W.camera, 'released', '2');
+  await advance(run, 100);
+  assert.equal(shown(run.mock, W.brightness), '9');
+  widget(run.mock, 'prjIMG_look_a1', 'clicked', '');
+  await advance(run, 100);
+  assert.equal(run.mock.getConfig('Cameras Camera 2 Brightness DefaultLevel'), 12);
+  widget(run.mock, W.reset, 'clicked', '');
+  await advance(run, 100);
+  assert.equal(run.mock.getConfig('Cameras Camera 2 Brightness DefaultLevel'), 9);
+  assert.equal(run.mock.getConfig(P.brightness), 1, 'camera 1 is not touched');
+});
+
+const SECOND_LATE = { profile: 'codecProDualPtz', status: { 'Cameras Camera 2 Connected': 'False' } };
+const cameraOptions = (mock) => groupOf(mock, W.camera).map(({ key }) => key);
+
+test('two looks at the same time add a new camera once', async () => {
+  const run = await boot(SECOND_LATE);
+  await advance(run, 6000);
+  //the lookup of the settings is slow
+  const { doc } = run.mock;
+  run.mock.doc = (path) => new Promise((resolve) => setTimeout(resolve, 2000)).then(() => doc.call(run.mock, path));
+  run.mock.setStatus('Cameras Camera 2 Connected', 'True');
+  await advance(run, 6000);
+  run.mock.setStatus('Cameras Camera 2 SignalStatus', 'OK');
+  await advance(run, 120000);
+  assert.deepEqual(cameraOptions(run.mock), ['1', '2']);
+});
+
+test('a camera that is connected between the first look and the listener is found without another event', async () => {
+  //no event reaches the listener at all, so only the look after the start can find the camera
+  const run = await bootWithPrelude(`{
+    const mock = globalThis.__xapi;
+    mock.failRegistration('Cameras Camera');
+    const { push } = mock.commands;
+    mock.commands.push = function (command) {
+      if (command.key === 'macros macro save' && String(command.body).includes('baseline') && mock.getStatus('Cameras Camera 2 Connected') === 'False') {
+        mock.setStatus('Cameras Camera 2 Connected', 'True');
+      }
+      return push.call(this, command);
+    };
+  }`, SECOND_LATE);
+  await advance(run, 10000);
+  assert.deepEqual(cameraOptions(run.mock), ['1', '2']);
+});
+
+test('a later look that cannot read the cameras adds none', async () => {
+  const run = await boot({ ...SECOND_LATE, overrides: { cameras: ['1', '2'] } });
+  await advance(run, 6000);
+  run.mock.failStatus('Cameras Camera');
+  run.mock.setStatus('Cameras Camera 1 SignalStatus', 'OK');
+  await advance(run, 10000);
+  assert.equal(infoLines(run.mock).some((line) => /was connected/.test(line)), false);
+  assert.equal(hasWidget(run.mock, W.camera), false);
 });

@@ -4,7 +4,7 @@ export const config = {
   // The Zoom SIP domain of your organisation (the part after the @ of the dial string, a host name)
   sipDomain: 'zoomcrc.com',
 
-  // More domains that also count as Zoom: for the Zoom Tools and for clearing the call history. Example: ['lej.zmeu.us']
+  // More domains that also count as Zoom: for the Zoom controls and for clearing the call history. Example: ['lej.zmeu.us']
   extraDomains: [],
 
   // 'panel': the button opens a form (meeting ID, passcode, role, host key, "Connect to Zoom")
@@ -58,10 +58,10 @@ export const config = {
     suppressReactions: false                  // 508 Suppress in-meeting reactions of other participants
   },
 
-  // true: the in-call panel "Zoom Tools" (DTMF controls of Zoom) is shown during a Zoom call
+  // true: the in-call panel "Zoom controls" (DTMF controls of Zoom) is shown during a Zoom call
   dtmfTools: true,
 
-  // How the Zoom Tools send DTMF: 'Off' (silent), 'On' (the tones are heard), 'Tone' (a key tone, otherwise silent) or
+  // How the Zoom controls send DTMF: 'Off' (silent), 'On' (the tones are heard), 'Tone' (a key tone, otherwise silent) or
   // 'Soften' (the tones are heard at the volume softenVolume, the volume is restored afterwards)
   dtmfFeedback: 'Off',
 

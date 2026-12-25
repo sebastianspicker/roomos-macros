@@ -1,7 +1,7 @@
 //The join: provider (prompt, only with several providers), meeting number and PIN (text inputs), then the dial and the DTMF.
 //Dismissing any step cancels the flow. An answer to a step that is not on the screen any more is dropped (as in the form of Join_Zoom)
 import xapi from 'xapi';
-import { clearLatest, newestHistoryId, HISTORY_READ_TIMEOUT_MS } from '../shared/callHistory.js';
+import { clearLatest, historyIds, userOf, HISTORY_READ_TIMEOUT_MS } from '../shared/callHistory.js';
 import { redactError, failureFields } from '../shared/join.js';
 import { showAlert } from '../shared/common.js';
 import { createStepFlow } from '../shared/stepFlow.js';
@@ -82,12 +82,13 @@ export function createFlow({ join, i18n, log }) {
     }
     const what = via === undefined ? 'a typed meeting' : `favourite ${via}`;
     log.info({ 'Message': `Dialling ${chosen.id} ${what}${dtmf === undefined ? '' : ' (with a PIN)'}`, 'Associated_Function': 'dial()' });
-    //The newest entry of the history before this call: only a newer entry is deleted afterwards
-    const historyBefore = clearsHistory(chosen, via) ? await newestHistoryId(HISTORY_READ_TIMEOUT_MS) : undefined;
+    //The entries of the history before this call: only a newer one is deleted afterwards
+    const historyBefore = clearsHistory(chosen, via) ? await historyIds(HISTORY_READ_TIMEOUT_MS) : undefined;
     //The call is over (or never was): a DTMF that was not sent is no failure then
     let ended = false;
     let result;
-    //Once per dial, however it ends: the entry has the host of the provider
+    //Once per dial, however it ends: the entry has the host of the provider, or the number that was dialled (the device can show
+    //a call under another host)
     let historyCleared = false;
     const clearHistory = () => {
       if (historyCleared || !clearsHistory(chosen, via)) {
@@ -95,7 +96,8 @@ export function createFlow({ join, i18n, log }) {
       }
       historyCleared = true;
       const host = hostOf(chosen.dialTemplate);
-      clearLatest({ match: (entry) => hostOf(entry.CallbackNumber) === host, before: historyBefore, log });
+      const user = userOf(dialString);
+      clearLatest({ match: (entry) => hostOf(entry.CallbackNumber) === host || (user !== '' && userOf(entry.CallbackNumber) === user), before: historyBefore, log });
     };
     try {
       result = await join.dial({
@@ -156,6 +158,34 @@ export function createFlow({ join, i18n, log }) {
     if (!result.ended && !ended) {
       await alert(t('connecting'), CONNECTING_SECONDS);
     }
+  }
+
+  //A call that runs while the macro starts was dialled before a restart: its entry in the history is removed after it like the
+  //one of any other call. The macro only knows such a call by its address
+  const isOwnAddress = (address) => config.providers.some((entry) => hostOf(entry.dialTemplate) === hostOf(address) && (clearsHistory(entry)
+    || config.favourites.some((favourite) => favourite.provider === entry.id && clearsHistory(entry, favourite.id)
+      && userOf(buildDialString(entry, favourite.number, '')) === userOf(address))));
+
+  async function watchRunningCalls() {
+    if (config.clearCallHistory === false) {
+      return;
+    }
+    //The calls that were there at the start, also one that is still being set up; undefined until they were read
+    let found = undefined;
+    const running = new Map();   // call id -> { address, before }
+    join.watchCalls({
+      match: (address, id) => (found === undefined || found.includes(id)) && isOwnAddress(address),
+      onConnected: (call) => { running.set(call.callId, { address: call.remoteNumber, before: historyIds() }); },
+      onDisconnected: async (call) => {
+        const { address, before } = running.get(call.callId) || {};
+        running.delete(call.callId);
+        if (address !== undefined) {
+          clearLatest({ match: (entry) => hostOf(entry.CallbackNumber) === hostOf(address) || userOf(entry.CallbackNumber) === userOf(address), before: await before, log });
+        }
+      }
+    });
+    await join.refresh();
+    found = join.callIds();
   }
 
   async function submit(pin) {
@@ -271,5 +301,5 @@ export function createFlow({ join, i18n, log }) {
     return digitsOk(text, provider.pin.digits) ? submit(text) : askPin(true);
   }
 
-  return { start, startFavourite, reset, onPrompt, onInput, onCleared: flow.onCleared };
+  return { start, startFavourite, watchRunningCalls, reset, onPrompt, onInput, onCleared: flow.onCleared };
 }

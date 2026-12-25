@@ -1,5 +1,5 @@
 /********************************************************
-Image_Tuning 1-0-4
+Image_Tuning 1-1-0
 
 A panel for the image settings of the cameras: spinners for saturation, exposure, brightness, white balance and gamma
 with Auto toggles where the camera has an automatic mode, backlight compensation, black and white, looks of the
@@ -7,6 +7,13 @@ administrator and of the users, a reset to the values of the first start and an 
 Every setting is found on the device (xapi.doc); one or more cameras. English and German texts.
 
 Changelog
+1-1-0  The file holds no comments any more outside this header and the settings (smaller); The log says how to repair
+       a damaged storage macro; A device that does not answer the language read no longer stops the start; the storage
+       is also created when the list of macros failed at the start; a panel is saved again when its hash could not be
+       stored; A camera that is connected after the start gets on the panel; switching pages never saves the panel; A
+       setting whose lookup is slow at the start is looked up once more; The page "My settings" with numbered
+       memories; a fixed place among the buttons; A camera that is connected during the start is found; a new camera
+       is added once
 1-0-4  A value whose write and read-back both failed shows as unknown and can be set again
 1-0-3  A failed first panel save is tried again after a minute; after a baseline read error Reset reads it again (or says it failed)
 1-0-2  When xapi.doc does not answer, the panel of an earlier start is kept and the cameras are looked up again
@@ -46,7 +53,6 @@ Script Dependencies:
 ********************************************************/
 import xapi from 'xapi';
 
-//Configuration that is edited on the device
 //[Image_Tuning Configuration Start]************************/
 const config = {
   // Where the panel button is shown: 'HomeScreen', 'HomeScreenAndCallControls', 'CallControls', 'ControlPanel' or 'Hidden'
@@ -66,7 +72,7 @@ const config = {
   // paths: { ColorSaturation: 'Cameras Camera {n} ColorSaturation Level' }. The device must document the path (value space)
   paths: {},
 
-  // Looks of the administrator, at most 6, each with a button on the page "Looks", e.g.
+  // Looks of the administrator, at most 6, each with a button on the page "My settings", e.g.
   // looks: [{ name: { en: 'Bright', de: 'Hell' }, values: { Brightness: 24, Gamma: 'Auto', Backlight: 'On' } }]
   // A level is a number or a value of the device, 'Auto' switches the automatic mode on; Backlight is 'On' or 'Off'
   looks: [],
@@ -86,16 +92,10 @@ const config = {
 };
 //[Image_Tuning Configuration End]************************/
 
-//DO NOT EDIT below this LINE. You do so at your own risk :)
 
-//Tree-shaking would inline unchanged values of the object above, so a value edited on the device would have no effect.
-//Rollup must see config passed to a call that may change it. The object stays extensible (not sealed), so the macro can add
-//a default for a key that an older block lacks
 Object.assign(config, {});
 
-//Generic helpers around the xAPI, shared by the bundled macros: sleep, key paths, safe config access and the transition queue
 
-//*****[Helpers]************************/
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -112,7 +112,8 @@ function hasOwn(obj, key) {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-//The deadline is a chain of short timers rather than one long one, so it also holds when timers fire early
+const GET_TIMEOUT_MS = 15000;
+
 const TIMEOUT_TICK_MS = 500;
 
 function withTimeout(promise, ms, label) {
@@ -139,12 +140,10 @@ function withTimeout(promise, ms, label) {
   });
 }
 
-//'Video Output Connector 2 MonitorRole' -> xapi.Config.Video.Output.Connector[2].MonitorRole
 function configNode(path) {
   return path.split(' ').reduce((node, part) => node[part], xapi.Config);
 }
 
-//Runs one xAPI call; a failure is logged and resolves undefined so the calling sequence carries on
 async function attempt(context, description, task) {
   try {
     return await task();
@@ -155,27 +154,23 @@ async function attempt(context, description, task) {
 }
 
 function getConfig(path, context) {
-  return attempt(context, `Reading "${path}"`, () => configNode(path).get());
+  return attempt(context, `Reading "${path}"`, () => withTimeout(configNode(path).get(), GET_TIMEOUT_MS, `Configuration ${path}`));
 }
 
-//A macro's data in its own storage macro ("var memory = {...}", one entry per macro), and a one-time legacy migration
 
 const STORAGE_MAX_LENGTH = 512 * 1024;
 const STORAGE_TIMEOUT_MS = 15000;
 const STORAGE_WRITE_ATTEMPTS = 3;
 const PARSE_ATTEMPTS = 50;
 const KEY_REGEX = /^[A-Za-z0-9_.$-]{1,128}$/;
-//Object property names that would reach the prototype of the storage object; never used as a macro name
 const RESERVED_NAMES = ['__proto__', 'constructor', 'prototype'];
 
-//code 'NOT_FOUND': the key is not stored; 'STORAGE_ERROR': the storage macro could not be read, parsed or written
 function storageError(message, code = 'STORAGE_ERROR') {
   const error = new Error(message);
   error.code = code;
   return error;
 }
 
-//"var memory = {...}" with or without ";" (Join Zoom writes it); the object ends at one of the last '}' (skips a trailing comment)
 function parseStore(content, name) {
   if (content.length > STORAGE_MAX_LENGTH) {
     throw storageError(`${name} is larger than ${STORAGE_MAX_LENGTH} characters`);
@@ -190,19 +185,16 @@ function parseStore(content, name) {
       }
       break;
     } catch {
-      //Not valid JSON up to this '}', the previous one is tried
     }
     end = content.lastIndexOf('}', end - 1);
   }
   throw storageError(`${name} parse error: no JSON object found`);
 }
 
-//The macro in the answer of a Macros Macro Get; RoomOS may resolve with an empty list for a missing macro
 function hasMacro(answer, name) {
   return Boolean(answer) && [].concat(answer.Macro || []).some(macro => macro && macro.Name === name);
 }
 
-//A key of read and write: a short string of safe characters that is not a reserved name; null when it is fine
 function keyProblem(key) {
   if (typeof key !== 'string' || !KEY_REGEX.test(key) || RESERVED_NAMES.includes(key)) {
     return storageError(`Invalid storage key ${JSON.stringify(String(key)).slice(0, 140)}`, 'STORAGE_ERROR');
@@ -210,8 +202,6 @@ function keyProblem(key) {
   return null;
 }
 
-//storageMacro is created from template when missing; localScript: the key of this macro's entry; legacyStorageMacro: only
-//read, for the migration; logValues: false logs only the key and the length of a written value
 function createStorage({ storageMacro, template, localScript, legacyStorageMacro, logValues = true }) {
   if (RESERVED_NAMES.includes(localScript)) {
     throw new Error(`"${localScript}" cannot be used as a storage key`);
@@ -221,17 +211,17 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     return withTimeout(xapi.Command.Macros.Macro.Get(args), STORAGE_TIMEOUT_MS, `Macros Macro Get ${name}`);
   }
 
-  //Missing only when a listing lacks it and a Get by name fails or lacks it too (a failed listing does not count)
+  let listFailed = false;
+
   async function storageMissing(name = storageMacro) {
     const macros = await getStorageMacro(undefined, name).catch(() => undefined);
+    listFailed = !macros;
     if (!macros || hasMacro(macros, name)) {
       return false;
     }
     return getStorageMacro({ Name: name }, name).then(answer => !hasMacro(answer, name), () => true);
   }
 
-  //Creates the storage macro only when it is missing twice, so existing data is never overwritten; it is read with Macros
-  //Macro Get, so no runtime restart is needed. Then the legacy entry is copied once
   async function memoryInit() {
     await ensureStorage();
     if (legacyStorageMacro) {
@@ -252,7 +242,6 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     await sleep(500);
   }
 
-  //A write replaces the whole storage macro: one read or write at a time, so overlapping writes keep each other's keys
   let memQueue = Promise.resolve();
 
   function memEnqueue(task) {
@@ -273,10 +262,34 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     } catch (e) {
       throw storageError(`${name} could not be read: ${e && e.message}`);
     }
-    return parseStore(content, name);
+    try {
+      return parseStore(content, name);
+    } catch (e) {
+      reportBroken(name, e);
+      throw e;
+    }
   }
 
-  //The entry of this macro, undefined when there is none
+  let brokenReported = false;
+  function reportBroken(name, e) {
+    if (name === storageMacro && !brokenReported) {
+      brokenReported = true;
+      console.error({ 'Error': e, 'Message': `${name} is damaged, so this macro can neither read nor store anything (a PIN stays locked). To repair it, delete ${name} in the Macro Editor and restart the macros; what it stored is lost`, 'Associated_Function': 'memLoadStore()' });
+    }
+  }
+
+  async function loadOwnStore() {
+    if (listFailed) {
+      listFailed = false;
+      await ensureStorage();
+      if (legacyStorageMacro) {
+        await migrateLegacyStorage((task) => task());
+      }
+      listFailed = false;
+    }
+    return memLoadStore();
+  }
+
   function localEntry(store) {
     return hasOwn(store, localScript) ? store[localScript] : undefined;
   }
@@ -287,7 +300,7 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
       return Promise.reject(invalid);
     }
     return memEnqueue(async () => {
-      const store = await memLoadStore();
+      const store = await loadOwnStore();
       const local = localEntry(store);
       if (local !== undefined && !isPlainObject(local)) {
         throw storageError(`The entry of "${localScript}" in '${storageMacro}' is not an object`);
@@ -299,17 +312,15 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     });
   }
 
-  //Read, change(local), save, verify(written) the read-back entry; retried, as a parallel save of another macro can drop it
   async function saveEntry(description, change, verify) {
     let lastError;
     for (let tries = 0; tries < STORAGE_WRITE_ATTEMPTS; tries++) {
       try {
-        const store = await memLoadStore();
+        const store = await loadOwnStore();
         const local = isPlainObject(localEntry(store)) ? localEntry(store) : {};
         change(local);
         store[localScript] = local;
         const content = `var memory = ${JSON.stringify(store, null, 4)}`;
-        //Longer content could be saved but never read again, so nothing is saved and trying again does not help
         if (content.length > STORAGE_MAX_LENGTH) {
           throw Object.assign(storageError(`Writing ${description} to '${storageMacro}' failed: the content (${content.length} characters) exceeds ${STORAGE_MAX_LENGTH}`, 'STORAGE_ERROR'), { final: true });
         }
@@ -334,7 +345,6 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     if (invalid) {
       return Promise.reject(invalid);
     }
-    //The value is copied now: a change by the caller while the write waits or runs must not fail the verification
     const expected = JSON.stringify(value);
     if (expected === undefined) {
       return Promise.reject(storageError(`The value of "${key}" cannot be stored: it has no JSON form`, 'STORAGE_ERROR'));
@@ -350,8 +360,7 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     });
   }
 
-  //Once: without an own entry the legacy entry is copied (an own entry wins, the legacy storage is only read; unreadable: skipped)
-  async function migrateLegacyStorage() {
+  async function migrateLegacyStorage(enqueue = memEnqueue) {
     try {
       const own = await memLoadStore().catch(() => undefined);
       if (!own || localEntry(own) !== undefined) {
@@ -371,8 +380,8 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
         return;
       }
       const expected = JSON.stringify(legacy);
-      await memEnqueue(() => saveEntry('the migrated entry', (local) => {
-        //defineProperty, so a key like "__proto__" becomes a plain property and never reaches the prototype
+      listFailed = false;
+      await enqueue(() => saveEntry('the migrated entry', (local) => {
         for (const name of Object.keys(legacy)) {
           Object.defineProperty(local, name, { value: legacy[name], enumerable: true, writable: true, configurable: true });
         }
@@ -391,10 +400,8 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
   };
 }
 
-//Logger of a macro: every line is an object with the macro name first
 const LEVELS = ['debug', 'info', 'warn', 'error'];
 
-//console[level] is looked up on every call, so a replaced console is honoured
 function createLogger(macro) {
   const logger = {};
   for (const level of LEVELS) {
@@ -406,7 +413,6 @@ function createLogger(macro) {
   return logger;
 }
 
-//Texts of a macro in English and German, with the language following UserInterface Language of the device
 
 const pad = (n) => (n < 10 ? '0' : '') + n;
 
@@ -414,8 +420,6 @@ function pick(table, key) {
   return table && hasOwn(table, key) && typeof table[key] === 'string' ? table[key] : undefined;
 }
 
-//texts: { en: {...}, de: {...} }; overrides (optional, same shape) win over texts;
-//language: 'auto' follows the device, 'en' or 'de' is fixed
 function createI18n({ texts, overrides, language = 'auto' }) {
   const fixed = language === 'en' || language === 'de' ? language : undefined;
   const listeners = [];
@@ -454,7 +458,6 @@ function createI18n({ texts, overrides, language = 'auto' }) {
     return text.replace(/\{(\w+)\}/g, (match, name) => (vars && hasOwn(vars, name) ? String(vars[name]) : match));
   }
 
-  //Reads the language and, for 'auto', follows later changes; resolves the language
   async function init() {
     if (fixed) {
       return current;
@@ -472,13 +475,11 @@ function createI18n({ texts, overrides, language = 'auto' }) {
     return date === undefined ? new Date() : new Date(date);
   }
 
-  //'HH:MM', 24 hours
   function formatTime(date) {
     const d = toDate(date);
     return isNaN(d.getTime()) ? '' : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
-  //de: 'DD.MM.YYYY', en: 'YYYY-MM-DD'
   function formatDate(date) {
     const d = toDate(date);
     if (isNaN(d.getTime())) {
@@ -499,8 +500,6 @@ function createI18n({ texts, overrides, language = 'auto' }) {
   };
 }
 
-//Hash of texts, shared by the panel install and the outbox of notify.js
-//FNV-1a, 32 bit, as 8 hex digits: tells whether a text (e.g. the XML of a panel) changed
 function hashText(text) {
   const str = String(text);
   let hash = 0x811c9dc5;
@@ -511,26 +510,21 @@ function hashText(text) {
   return hash.toString(16).padStart(8, '0');
 }
 
-//Builders for the XML of UI extensions (RoomOS 11, Extensions version 1.11) and the install of a panel
 
 const XML_VERSION = '1.11';
 const LOCATIONS$1 = ['HomeScreen', 'HomeScreenAndCallControls', 'CallControls', 'ControlPanel', 'Hidden'];
 const ID_REGEX = /^[A-Za-z0-9_-]+$/;
-//The values of the Options of a widget (icon, style, align, fontSize, columns, size)
 const OPTION_REGEX = /^[A-Za-z0-9_.#-]+$/;
-//Drops the characters that XML 1.0 does not allow (control characters except tab, newline and carriage return)
 const stripInvalidXml = (value) => Array.from(String(value)).filter((ch) => {
   const code = ch.charCodeAt(0);
   return code >= 0x20 || code === 0x09 || code === 0x0A || code === 0x0D;
 }).join('');
 const COMMAND_TIMEOUT_MS$2 = 15000;
 
-//*****[Builders]***********************/
 const tag = (name, content) => `<${name}>${content}</${name}>`;
 const textTag = (name, value) => tag(name, escapeXml(stripInvalidXml(value)));
 const defined = (value) => value !== undefined && value !== null;
 
-//'size=2;icon=power', keys with an undefined value are left out
 function options(map) {
   return Object.keys(map).filter(key => defined(map[key])).map(key => {
     if (!OPTION_REGEX.test(String(map[key]))) {
@@ -560,7 +554,6 @@ function makeBuilders(checkId) {
   const joined = (items) => (items || []).filter(Boolean).join('');
 
   return {
-    //pages empty: the panel is an action button. icon is a built-in RoomOS icon name (Info, Camera, Help, Language, Microphone, Sliders, ...)
     panel({ id: panelId, name, location = 'HomeScreen', icon = 'Info', color, order, activityType = 'Custom', pages = [] }) {
       if (!LOCATIONS$1.includes(location)) {
         throw new Error(`Invalid panel location "${location}"`);
@@ -588,7 +581,6 @@ function makeBuilders(checkId) {
         hideRowNames ? textTag('Options', 'hideRowNames=1') : ''
       ].join(''));
     },
-    //A row without any widget is left out (an empty row is invalid)
     row({ name, widgets }) {
       const content = joined(widgets);
       return content ? tag('Row', (defined(name) ? textTag('Name', name) : '') + content) : '';
@@ -607,7 +599,6 @@ function makeBuilders(checkId) {
   };
 }
 
-//Builders that also require every id to start with prefix (the prefix of the macro)
 function createPanelKit(prefix) {
   if (!ID_REGEX.test(prefix)) {
     throw new Error(`Invalid prefix "${prefix}"`);
@@ -619,10 +610,8 @@ function createPanelKit(prefix) {
   });
 }
 
-//*****[Install]************************/
 const validId = (value) => ID_REGEX.test(value);
 
-//Every PanelId in an Extensions List answer
 function collectPanelIds(node, ids = []) {
   if (node === null || typeof node !== 'object') {
     return ids;
@@ -641,17 +630,12 @@ function collectPanelIds(node, ids = []) {
   return ids;
 }
 
-//Every PanelId on the device; resolves [] when the list cannot be read
 async function listPanelIds() {
   const ids = await attempt('listPanelIds()', 'Reading the UI extensions', async () => collectPanelIds(
     await withTimeout(xapi.Command.UserInterface.Extensions.List(), COMMAND_TIMEOUT_MS$2, 'UserInterface Extensions List')));
   return ids || [];
 }
 
-//Saves the panel only when it is missing on the device or its XML changed since the last save
-//(the hash is kept in the storage of the macro; without storage only a missing panel is saved).
-//Saving a panel drops its widget values, so callers reset their widget cache after { saved: true }.
-//ok: the panel with this XML is on the device afterwards (saved now, or unchanged); false when it is invalid or the save failed
 async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
   if (!validId(id)) {
     log.error({ 'Message': `Invalid PanelId "${id}", the panel is not saved`, 'Associated_Function': 'installPanel()' });
@@ -670,21 +654,25 @@ async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
 
   let changed = false;
   let unknownHash = false;
+  let replaces = false;
   if (storage) {
     let stored;
     try {
       stored = await storage.read(key);
     } catch (e) {
-      //NOT_FOUND: the panel was never saved with a hash. Another error: the hash is unknown, so the panel is saved again
       if (!e || e.code !== 'NOT_FOUND') {
         unknownHash = true;
         log.warn({ 'Error': e, 'Message': `The hash of the panel "${id}" cannot be read, the panel is saved again`, 'Associated_Function': 'installPanel()' });
       }
     }
     changed = unknownHash || stored !== hash;
+    replaces = Boolean(stored) && stored !== hash;
   }
   if (!missing && !changed) {
     return { saved: false, ok: true };
+  }
+  if (replaces) {
+    await storage.write(key, '').catch((e) => log.warn({ 'Error': e, 'Message': `The old hash of the panel "${id}" cannot be cleared`, 'Associated_Function': 'installPanel()' }));
   }
 
   try {
@@ -703,7 +691,6 @@ async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
   return { saved: true, ok: true };
 }
 
-//Resolves true when the command worked
 function removePanel(id) {
   if (!validId(id)) {
     createLogger('panel').error({ 'Message': `Invalid PanelId "${id}", the panel is not removed`, 'Associated_Function': 'removePanel()' });
@@ -715,12 +702,9 @@ function removePanel(id) {
   }).then(Boolean);
 }
 
-//Widget events and values of UI extensions: dispatch by exact id, cached SetValue and a guard against slider feedback
 
 const COMMAND_TIMEOUT_MS$1 = 5000;
-//After a slider was released the device may still send older status; feedback in that window would snap the slider back
 const RELEASE_WINDOW_MS = 1500;
-//A drag whose 'released' event got lost does not block the widget for good
 const DRAG_STALE_MS = 10000;
 
 function createWidgets({ log = createLogger('widgets') } = {}) {
@@ -741,8 +725,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //'pressed' or a numeric 'changed' (a toggle sends 'on'/'off') starts a drag, 'released' ends it.
-  //Only a widget that sent numeric 'changed' events is a slider and keeps the guard for RELEASE_WINDOW_MS
   function track(event) {
     const id = event.WidgetId;
     const now = Date.now();
@@ -767,7 +749,7 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
       return false;
     }
     const age = Date.now() - state.last;
-    return state.down ? age < DRAG_STALE_MS : state.slider && age < RELEASE_WINDOW_MS;
+    return age >= 0 && (state.down ? age < DRAG_STALE_MS : state.slider && age < RELEASE_WINDOW_MS);
   }
 
   function onAction(event) {
@@ -775,7 +757,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
       return;
     }
     track(event);
-    //The user changed the widget, so the device may no longer show the value that was sent last
     cache.delete(event.WidgetId);
     const handler = handlers.get(event.WidgetId);
     if (handler) {
@@ -790,7 +771,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //One listener per event for all widgets and panels; calling start() again does nothing
   function start() {
     if (started) {
       return;
@@ -804,7 +784,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //Resolves true when the value was sent
   async function set(id, value) {
     const text = String(value);
     if (cache.get(id) === text || dragging(id)) {
@@ -839,7 +818,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     onPanel: (panelId, handler) => { panelHandlers.set(panelId, handler); },
     set,
     unset,
-    //After a panel was saved the device has dropped all values
     reset: () => { cache.clear(); },
     start
   };
@@ -851,19 +829,15 @@ function onOff(bool) {
   return bool ? 'on' : 'off';
 }
 
-//Helpers that many macros repeat (not in xapi.js, which USB Mode bundles whole)
 
-//Whether an error says that a path does not exist (pattern: how broad)
 function isMissing(e, pattern = /no match|not found|unknown/i) {
   return pattern.test(String(e && e.message !== undefined ? e.message : e));
 }
 
-//What the device supports, asked through xapi.doc() or, where that is missing, by trying the call
 
 const PROBE_TIMEOUT_MS = 5000;
+const MAX_SECOND_TRIES = 5;
 
-//ASSUMPTION, to verify on a device: xapi.doc(path) resolves with the documentation of the node as an object whose
-//ValueSpace has type 'Literal' (Value: [...]) or 'Integer' (Min, Max as strings), and rejects when the path does not exist
 function doc(path) {
   if (typeof xapi.doc !== 'function') {
     return Promise.reject(new Error('xapi.doc is not available'));
@@ -871,7 +845,6 @@ function doc(path) {
   return withTimeout(Promise.resolve().then(() => xapi.doc(path)), PROBE_TIMEOUT_MS, `doc ${path}`);
 }
 
-//Whether xapi.doc answers at all (asked with a path every device has); a doc error other than "no such path" or a timeout means no
 async function docUsable() {
   if (typeof xapi.doc !== 'function') {
     return false;
@@ -884,12 +857,27 @@ async function docUsable() {
   }
 }
 
-//The definitive results are cached per instance, so each path is asked once; a timeout or another error is not cached
 function createCapabilities() {
   const cache = new Map();
+  let secondTries = MAX_SECOND_TRIES;
 
-  //load resolves { value, definitive }; only a definitive result is kept (also while it is still being loaded).
-  //detailed() resolves the whole result, cached() only its value
+  async function docTwice(path) {
+    try {
+      return await doc(path);
+    } catch (e) {
+      if (typeof xapi.doc !== 'function' || isMissing(e) || secondTries <= 0) {
+        throw e;
+      }
+      secondTries--;
+      try {
+        return await doc(path);
+      } catch (again) {
+        secondTries = isMissing(again) ? secondTries : 0;
+        throw again;
+      }
+    }
+  }
+
   function detailed(key, load) {
     if (!cache.has(key)) {
       const promise = load().then((result) => {
@@ -904,22 +892,18 @@ function createCapabilities() {
   }
   const cached = (key, load) => detailed(key, load).then((result) => result.value);
 
-  //doc first; when that fails or does not exist, the path counts if a get resolves.
-  //false is definitive only when doc and get both say the path is missing
   async function probe(docPath, get) {
     let docMissing;
     try {
       await doc(docPath);
       return { value: true, definitive: true };
     } catch (e) {
-      //No doc for the path (or no doc function): try to read it
       docMissing = typeof xapi.doc !== 'function' || isMissing(e);
     }
     try {
       await withTimeout(Promise.resolve().then(get), PROBE_TIMEOUT_MS, `get ${docPath}`);
       return { value: true, definitive: true };
     } catch (e) {
-      //Without xapi.doc a missing path and an empty list answer alike ("No match on address expression"): false, but it is not kept
       return { value: false, definitive: isMissing(e) && docMissing && typeof xapi.doc === 'function' };
     }
   }
@@ -935,7 +919,6 @@ function createCapabilities() {
     return statusProbe(path).then((result) => result.value);
   }
 
-  //Without xapi.doc a command cannot be probed (calling it would run it), so fallback is the answer
   function hasCommand(path, options) {
     return commandProbe(path, options).then((result) => result.value);
   }
@@ -946,7 +929,7 @@ function createCapabilities() {
         return { value: fallback, definitive: true };
       }
       try {
-        await doc(`Command ${path}`);
+        await docTwice(`Command ${path}`);
         return { value: true, definitive: true };
       } catch (e) {
         return { value: false, definitive: isMissing(e) };
@@ -954,21 +937,18 @@ function createCapabilities() {
     });
   }
 
-  //{ type: 'Literal', values: [...] }, { type: 'Integer', min, max } or undefined
   function valueSpace(path) {
     return cached(`valuespace ${path}`, async () => {
       try {
-        const space = (await doc(`Configuration ${path}`)).ValueSpace;
+        const space = (await docTwice(`Configuration ${path}`)).ValueSpace;
         if (space.type === 'Literal') {
           return { value: { type: 'Literal', values: [].concat(space.Value).map(String) }, definitive: true };
         }
         if (space.type === 'Integer' && isFinite(Number(space.Min)) && isFinite(Number(space.Max))) {
           return { value: { type: 'Integer', min: Number(space.Min), max: Number(space.Max) }, definitive: true };
         }
-        //An unexpected shape stays the same
         return { value: undefined, definitive: true };
       } catch (e) {
-        //No doc, or a timeout
         return { value: undefined, definitive: typeof xapi.doc !== 'function' || isMissing(e) };
       }
     });
@@ -986,17 +966,13 @@ function createCapabilities() {
     });
   }
 
-  //probe*: the same questions, resolving { value, definitive }; definitive false means the answer is not known (a timeout ...),
-  //so a caller can keep an earlier answer instead of treating it as missing
   return {
     hasConfig, hasStatus, hasCommand, valueSpace, productPlatform,
     probeConfig: configProbe, probeStatus: statusProbe, probeCommand: commandProbe
   };
 }
 
-//Registering listeners so that an unknown path or a failing handler never stops the macro
 
-//root: xapi.Status or xapi.Event, path: ['Standby', 'State']
 function listen(root, path, handler, log) {
   try {
     path.reduce((node, part) => node[part], root).on(handler);
@@ -1005,9 +981,20 @@ function listen(root, path, handler, log) {
   }
 }
 
-//Values of a value space of xapi.doc (Integer min/max or Literal values): keeping, reading and stepping them
+function guarded(log, what, handler) {
+  return (event) => {
+    try {
+      const result = handler(event);
+      if (result && typeof result.catch === 'function') {
+        result.catch((e) => log.error({ 'Error': e, 'Message': `${what} failed`, 'Associated_Function': 'guarded()' }));
+      }
+    } catch (e) {
+      log.error({ 'Error': e, 'Message': `${what} failed`, 'Associated_Function': 'guarded()' });
+    }
+  };
+}
 
-//A value as the macro keeps it: a number for an Integer space, else a text; undefined when there is none
+
 function normalize(space, value) {
   if (value === undefined || value === null || String(value).trim() === '') {
     return undefined;
@@ -1019,13 +1006,10 @@ function normalize(space, value) {
   return String(value);
 }
 
-//Config <path>, or read() for a setting read elsewhere (a status)
 function readPath(path, timeoutMs, read) {
   return withTimeout(Promise.resolve().then(() => (read ? read() : configNode(path).get())), timeoutMs, read ? path : `Config ${path}`);
 }
 
-//The value one step up (direction 1) or down (-1), at most the limit; undefined when the current value is unknown.
-//Integer: a step of 1 for a span up to 40, else a twentieth of the span; Literal: the next value of the list
 function stepValue(space, value, direction) {
   if (space.type === 'Integer') {
     if (typeof value !== 'number') {
@@ -1039,14 +1023,10 @@ function stepValue(space, value, direction) {
   return at < 0 ? undefined : space.values[clamp(at + direction, 0, space.values.length - 1)];
 }
 
-//The middle of an Integer space
 const middleOf = (space) => Math.round((space.min + space.max) / 2);
 
-//One write at a time; a path that still waits gets the newer value in place (it keeps its position), so the last value wins
 
-//onFailure(path) runs after a write failed (the value is not secret, so the path and the value are logged)
 function createWriter({ log, onFailure, timeoutMs }) {
-  //[{ path, value, write }] in write order
   const pending = [];
   let current;
   let running = false;
@@ -1075,8 +1055,6 @@ function createWriter({ log, onFailure, timeoutMs }) {
     running = false;
   }
 
-  //ahead: a waiting path this write must come before (a Mode before its Level); write(value) replaces Config <path> set
-  //(then path is any name, e.g. 'command:NoiseRemoval')
   function enqueue(path, value, ahead, write) {
     const waiting = pending.find((entry) => entry.path === path);
     if (waiting) {
@@ -1091,19 +1069,12 @@ function createWriter({ log, onFailure, timeoutMs }) {
     }
   }
 
-  //true while a write of the path waits or runs: a value read now may be older than the one being written
   const busy = (path) => current === path || pending.some((entry) => entry.path === path);
 
   return { enqueue, busy };
 }
 
-//The engine of a tuning panel: values of groups of settings (a camera), writes, baseline, reset, standby, looks
 
-//groups: [{ id, settings }], a setting { key, kind: 'level' | 'toggle' | 'choice', path, space, read?, write? } (they replace Config
-//get and set). storage: undefined keeps the baseline for this run only. onChange(id) after a value changed; messages: { standby(id,
-//count), readFailed }. hooks (optional; ops [{ path, value, ahead? }]): pathsOf(setting) [{ path, space, read?, write? }] in read
-//order, levelOps / entryOps(setting, value, valueOf), captureValue(setting, valueOf), resetOps(setting, baselineOf(path)),
-//remembered(id, path) (a baseline value instead of the current one), beforeBaseline(), onHandChange(id, setting), onReset(id, count)
 function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onChange, onWriteFailed, messages, hooks = {} }) {
   const pathsOf = hooks.pathsOf || ((setting) => [setting]);
   const levelOps = hooks.levelOps || ((setting, value) => [{ path: setting.path, value }]);
@@ -1115,22 +1086,19 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
   });
   const call = (name, ...args) => (hooks[name] ? hooks[name](...args) : undefined);
 
-  //path -> the value; a change is shown at once, the write follows
   const values = new Map();
-  //path -> { space, owner, read, write }
   const entries = new Map();
-  //group id -> { path: value } of the first start
   let baseline = {};
-  //true after a baseline read failed (not NOT_FOUND): the baseline of this run holds current values, a reset reads it again first
   let baselineUnsure = false;
 
-  for (const group of groups) {
+  function register(group) {
     for (const setting of group.settings) {
       for (const { path, space, read, write } of pathsOf(setting)) {
         entries.set(path, { space, owner: group.id, read, write });
       }
     }
   }
+  groups.forEach(register);
 
   const valueOf = (path) => values.get(path);
   const groupOf = (id) => groups.find((group) => group.id === id);
@@ -1162,7 +1130,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     }
   }
 
-  //Reads one path again, unless a write of it waits (that value is newer). Resolves true when the value changed
   async function refreshPath(path) {
     const value = await readOne(path);
     if (value === undefined || writer.busy(path) || values.get(path) === value) {
@@ -1172,7 +1139,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     return true;
   }
 
-  //Reads every value of the group again (one after the other)
   async function readGroup(id) {
     const group = groupOf(id);
     if (!group) {
@@ -1187,7 +1153,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     }
   }
 
-  //A failed write: the device value is read again and shown
   function onFailure(path) {
     const id = entries.get(path).owner;
     try {
@@ -1198,15 +1163,12 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     if (writer.busy(path)) {
       return;
     }
-    //The value was never written: unknown until the read below gives it
     values.delete(path);
     refreshPath(path).then(() => changed(id), (e) => log.error({ 'Error': e, 'Message': `Reading "${path}" again failed`, 'Associated_Function': 'onFailure()' }));
   }
 
   const writer = createWriter({ log, onFailure, timeoutMs });
 
-  //ops: [{ path, value, ahead }] in the order of the writes; a value the device has already is left out.
-  //The value is changed here at once, so the next press starts from it (no read between press and write)
   function apply(id, ops) {
     let count = 0;
     for (const { path, value, ahead } of ops) {
@@ -1223,8 +1185,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     return count;
   }
 
-  //*****[Changes]************************/
-  //A press of a spinner (a level or a choice); a press beyond the limit changes nothing
   function step(id, key, direction) {
     const setting = settingOf(id, key);
     if (!setting || setting.kind === 'toggle') {
@@ -1244,7 +1204,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     apply(id, levelOps(setting, next, valueOf));
   }
 
-  //A value of a toggle or a choice as it is
   function set(id, key, value) {
     const setting = settingOf(id, key);
     if (setting) {
@@ -1252,7 +1211,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     }
   }
 
-  //entries: [{ key, value }] that are valid for the group (checked by the macro). The values are read first, so only what differs is written
   async function applyEntries(id, list) {
     await readGroup(id);
     const ops = [];
@@ -1266,7 +1224,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     return apply(id, ops);
   }
 
-  //The values of the group for a look: { key: value }
   function capture(id) {
     const group = groupOf(id);
     const result = {};
@@ -1279,12 +1236,9 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     return result;
   }
 
-  //*****[Baseline and reset]*************/
   const baselineOf = (id, path) => (isPlainObject(baseline[id]) && hasOwn(baseline[id], path) ? normalize(entries.get(path).space, baseline[id][path]) : undefined);
 
-  //The value of every path without one in the baseline is kept, also in the storage; a value that is kept already is never replaced,
-  //and a path that cannot be read is taken at the next start
-  async function captureBaseline() {
+  async function captureBaseline(list = groups) {
     let stored = {};
     let canStore = Boolean(storage);
     if (storage) {
@@ -1301,19 +1255,18 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
         }
       }
     }
-    await mergeBaseline(stored, canStore);
+    await mergeBaseline(stored, canStore, list);
   }
 
-  async function mergeBaseline(stored, canStore) {
+  async function mergeBaseline(stored, canStore, list = groups) {
     let added = 0;
-    const next = { ...stored };
-    for (const group of groups) {
-      //The baseline of this run seeds it (after a failed read: the startup values); stored values win
+    const next = { ...baseline, ...stored };
+    for (const group of list) {
       const kept = isPlainObject(stored[group.id]) ? stored[group.id] : {};
       const own = { ...baseline[group.id], ...kept };
       for (const path of groupPaths(group)) {
         const remembered = call('remembered', group.id, path);
-        if (!hasOwn(own, path) && (remembered !== undefined || values.has(path))) {
+        if (!hasOwn(own, path) && !call('skipBaseline', path) && (remembered !== undefined || values.has(path))) {
           own[path] = remembered !== undefined ? remembered : values.get(path);
         }
         if (hasOwn(own, path) && !hasOwn(kept, path)) {
@@ -1333,7 +1286,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     }
   }
 
-  //After a failed read at the start: reads the stored baseline again. Resolves false when that fails again
   async function settleBaseline() {
     if (!baselineUnsure) {
       return true;
@@ -1355,8 +1307,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     return true;
   }
 
-  //Back to the baseline of the group; only values that differ are written. Resolves the number of writes, undefined when
-  //the baseline is unsure and cannot be read (nothing is written)
   async function reset(id) {
     const group = groupOf(id);
     if (!group) {
@@ -1375,11 +1325,9 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     return count;
   }
 
-  //*****[Standby]************************/
   let standby;
   let standbyRun = Promise.resolve();
 
-  //Going into standby resets every group that differs from its baseline, one after the other
   function onStandby(value) {
     const previous = standby;
     standby = value;
@@ -1398,8 +1346,6 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     }).catch((e) => log.error({ 'Error': e, 'Message': 'The reset on standby failed', 'Associated_Function': 'onStandby()' }));
   }
 
-  //*****[Start]**************************/
-  //Reads every value and keeps the baseline
   async function start() {
     for (const group of groups) {
       await readGroup(group.id);
@@ -1408,11 +1354,17 @@ function createTuningState({ groups, storage, log, timeoutMs, baselineKey, onCha
     await captureBaseline();
   }
 
-  return { start, readGroup, apply, step, set, applyEntries, capture, reset, onStandby, settingOf, baselineOf, value: valueOf };
+  async function addGroup(group, beforeBaseline = () => {}) {
+    register(group);
+    groups.push(group);
+    await readGroup(group.id);
+    await beforeBaseline();
+    await captureBaseline([group]);
+  }
+
+  return { start, addGroup, readGroup, apply, step, set, applyEntries, capture, reset, onStandby, settingOf, baselineOf, value: valueOf };
 }
 
-//*****[User looks]*********************/
-//count slots under <key>.u<slot>, none without storage. get(slot): the values or undefined; save(slot, values) resolves true when stored
 function createUserLooks({ storage, count, log, key }) {
   const slots = storage ? count : 0;
   const saved = {};
@@ -1446,8 +1398,6 @@ function createUserLooks({ storage, count, log, key }) {
   return { slots, load, save, get: (slot) => (hasOwn(saved, slot) ? saved[slot] : undefined) };
 }
 
-//Waits for xapi.doc to answer (every retryMs, at most retryMax times); without it a missing setting cannot be told from a failed lookup.
-//what: 'camera' or 'audio'
 async function waitForDoc({ log, name, what, retryMs, retryMax }) {
   for (let attempt = 0; ; attempt++) {
     if (await docUsable()) {
@@ -1466,7 +1416,6 @@ async function waitForDoc({ log, name, what, retryMs, retryMax }) {
   }
 }
 
-//Shared checks of the configuration block, one export each (a bundle holds only the ones it uses); keep the comments short, they are bundled
 const ICON_REGEX = /^[A-Za-z0-9_-]+$/;
 
 const configWarn = (log, context = 'checkConfig()') => (message) => log.warn({ 'Message': message, 'Associated_Function': context });
@@ -1481,7 +1430,6 @@ function warnUnknownKeys(config, keys, warn, macro) {
   }
 }
 
-//rows: [[key, fallback], ...]
 function checkFlags(config, rows, warn) {
   for (const [key, fallback] of rows) {
     if (typeof config[key] !== 'boolean') {
@@ -1491,7 +1439,6 @@ function checkFlags(config, rows, warn) {
   }
 }
 
-//rows: [[key, fallback, min, max], ...]
 function checkNumbers(config, rows, warn) {
   for (const [key, fallback, min, max] of rows) {
     if (!isWhole(config[key], min, max)) {
@@ -1526,12 +1473,11 @@ function checkLanguageAndTexts(config, warn) {
   }
 }
 
-//Default texts; single texts can be overridden in config.texts
 const texts = {
   en: {
     panelName: 'Image',
     pageImage: 'Image',
-    pageLooks: 'Looks',
+    pageLooks: 'My settings',
     rowCamera: 'Camera',
     rowColorSaturation: 'Colour',
     rowExposureCompensation: 'Exposure',
@@ -1543,23 +1489,23 @@ const texts = {
     rowReset: 'Original values',
     camera: 'Camera {id}',
     auto: 'Auto',
-    look: 'Look {n}',
+    look: 'Memory {n}',
     apply: 'Apply',
     save: 'Save',
     reset: 'Reset',
-    statusSaved: 'Look {n} saved',
+    statusSaved: 'Memory {n} saved',
     statusApplied: '{name} applied',
-    statusEmpty: 'Look {n} is empty',
+    statusEmpty: 'Memory {n} is empty',
     statusReset: 'Reset done',
     statusResetFailed: 'Reset failed, the saved values cannot be read',
-    statusSaveFailed: 'Look {n} could not be saved',
+    statusSaveFailed: 'Memory {n} could not be saved',
     statusSetFailed: 'A value could not be set',
     statusUnavailable: 'Not available for this camera'
   },
   de: {
     panelName: 'Bild',
     pageImage: 'Bild',
-    pageLooks: 'Bildstile',
+    pageLooks: 'Eigene Werte',
     rowCamera: 'Kamera',
     rowColorSaturation: 'Farbe',
     rowExposureCompensation: 'Belichtung',
@@ -1571,45 +1517,37 @@ const texts = {
     rowReset: 'Ursprüngliche Werte',
     camera: 'Kamera {id}',
     auto: 'Auto',
-    look: 'Stil {n}',
+    look: 'Speicher {n}',
     apply: 'Anwenden',
     save: 'Speichern',
     reset: 'Zurücksetzen',
-    statusSaved: 'Stil {n} gespeichert',
+    statusSaved: 'Speicher {n} belegt',
     statusApplied: '{name} angewendet',
-    statusEmpty: 'Stil {n} ist leer',
+    statusEmpty: 'Speicher {n} ist leer',
     statusReset: 'Zurückgesetzt',
     statusResetFailed: 'Zurücksetzen fehlgeschlagen, die gespeicherten Werte sind nicht lesbar',
-    statusSaveFailed: 'Stil {n} konnte nicht gespeichert werden',
+    statusSaveFailed: 'Speicher {n} konnte nicht belegt werden',
     statusSetFailed: 'Ein Wert konnte nicht gesetzt werden',
     statusUnavailable: 'Für diese Kamera nicht verfügbar'
   }
 };
 
-//The name a macro runs under on the device
 
-//RoomOS 11.28+ runs macros as ES modules (QuickJS) without CommonJS globals,
-//so the macro name comes from import.meta.url, falling back to the shipped macro name.
-//The name is the key in the macro's storage, so only plain names are accepted.
-//url is only passed by tests; Rollup bundles this module into the macro, so import.meta.url is the macro's own file
 function detectMacroName(fallback, url) {
-  try {
-    const source = url !== undefined ? url : (typeof import.meta !== 'undefined' ? import.meta.url : undefined);
-    if (source) {
-      const name = decodeURIComponent(String(source).split(/[?#]/)[0].split('/').pop()).replace(/\.m?js$/i, '');
-      if (/^[A-Za-z0-9_.-]{1,64}$/.test(name) && !RESERVED_NAMES.includes(name)) {
-        return name;
-      }
-    }
-  } catch {
-    //Malformed URL, the shipped name is used
-  }
-  return fallback;
+  const name = rawMacroName(url);
+  return name !== undefined && /^[A-Za-z0-9_.-]{1,64}$/.test(name) && !RESERVED_NAMES.includes(name) ? name : fallback;
 }
 
-//Constants shared by the Image_Tuning modules
+function rawMacroName(url) {
+  try {
+    const source = url !== undefined ? url : (typeof import.meta !== 'undefined' ? import.meta.url : undefined);
+    return source ? decodeURIComponent(String(source).split(/[?#]/)[0].split('/').pop()).replace(/\.m?js$/i, '') || undefined : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
-//The name is the key in Image_Tuning_Storage, so detectMacroName only accepts plain names (else the shipped name is used)
+
 const macroName = detectMacroName('Image_Tuning');
 
 const STORAGE_MACRO = 'Image_Tuning_Storage';
@@ -1628,7 +1566,6 @@ const W = {
   reset: 'prjIMG_reset',
   status: 'prjIMG_status'
 };
-//The spinner of a level setting, its Auto toggle and the text next to that toggle
 const spinnerId = (key) => `${PREFIX}${key.toLowerCase()}`;
 const autoId = (key) => `${spinnerId(key)}_auto`;
 const autoTextId = (key) => `${spinnerId(key)}_autotext`;
@@ -1636,31 +1573,25 @@ const adminLookId = (i) => `${PREFIX}look_a${i}`;
 const userApplyId = (i) => `${PREFIX}look_u${i}_apply`;
 const userSaveId = (i) => `${PREFIX}look_u${i}_save`;
 
-//The settings in the order of the panel; all but Backlight are levels (a spinner), Backlight is a toggle
 const SATURATION = 'ColorSaturation';
 const BACKLIGHT = 'Backlight';
 const SETTINGS = [SATURATION, 'ExposureCompensation', 'Brightness', 'Whitebalance', 'Gamma', BACKLIGHT];
 
-//Storage keys: the values of the first start per camera and path, the saturation before black and white (+ '.' + camera id),
-//the user looks (+ '.u' + slot)
 const BASELINE_KEY = 'baseline';
 const BW_KEY = 'bw';
 const LOOKS_KEY = 'looks';
 
 const COMMAND_TIMEOUT_MS = 15000;
-//Without a connected camera the cameras are looked for again this often, at most RETRY_MAX times
 const RETRY_MS = 5 * 60000;
 const RETRY_MAX = 12;
-//The panel is saved again this often after a failed save
+const TAB_SWITCH_MS = 1000;
+const CAMERA_SETTLE_MS = 5000;
 const INSTALL_RETRY_MS = 60000;
 const MAX_LOOKS = 6;
 const MAX_USER_LOOKS = 6;
 const LOCATIONS = ['HomeScreen', 'HomeScreenAndCallControls', 'CallControls', 'ControlPanel', 'Hidden'];
 
-//The cameras and the configuration path of every setting per camera (found through xapi.doc)
 
-//Status Cameras Camera answers an array of { id, Connected, ... } on a device and an object keyed by the camera id in other
-//shapes; both are accepted. Returns the ids (texts) of the connected cameras, lowest first
 function parseCameras(answer) {
   const found = [];
   if (Array.isArray(answer)) {
@@ -1679,7 +1610,6 @@ function parseCameras(answer) {
   return found.sort((a, b) => Number(a) - Number(b));
 }
 
-//Resolves the ids of the connected cameras, undefined when they cannot be read
 async function discoverCameras(log) {
   try {
     const answer = await withTimeout(Promise.resolve().then(() => xapi.Status.Cameras.Camera.get()), COMMAND_TIMEOUT_MS, 'Status Cameras Camera');
@@ -1690,14 +1620,10 @@ async function discoverCameras(log) {
   }
 }
 
-//A level needs a number range or at least two values to step through; Backlight needs On and Off
 const isLevelSpace = (space) => Boolean(space) && (space.type === 'Integer' || (space.type === 'Literal' && space.values.length >= 2));
 const hasValues = (space, values) => Boolean(space) && space.type === 'Literal' && values.every((value) => space.values.includes(value));
 const isOnOff = (space) => hasValues(space, ['On', 'Off']);
 
-//The paths tried for a setting of camera id, in this order. single: exactly one camera is in use.
-//ASSUMPTION, to verify on a device: where a setting is documented without the camera index (for example Cameras Camera ExposureCompensation Level on a Desk Pro), that path is also the one to get and set
-//ASSUMPTION, to verify on a device: a level is named <setting> DefaultLevel (Room series: Brightness), <setting> Level or <setting>; Backlight DefaultMode is a Literal with On and Off (Backlight Mode or Backlight elsewhere)
 function candidates(key, id, single) {
   const tails = key === BACKLIGHT ? ['Backlight DefaultMode', 'Backlight Mode', 'Backlight'] : [`${key} DefaultLevel`, `${key} Level`, key];
   const paths = tails.map((tail) => `Cameras Camera ${id} ${tail}`);
@@ -1714,8 +1640,6 @@ async function firstUsable(paths, caps, usable) {
   return undefined;
 }
 
-//The path of config.paths for the camera, undefined when the candidates decide. A path without {n} while several cameras are in use belongs
-//to the camera of its index (the first camera when it has none); warned: the keys that were warned about already
 function overrideFor(key, id, ids, warned, log) {
   if (!hasOwn(config.paths, key)) {
     return undefined;
@@ -1733,8 +1657,6 @@ function overrideFor(key, id, ids, warned, log) {
   return id === owner ? path : undefined;
 }
 
-//{ key, kind: 'level' | 'toggle', path, space, modePath?, modeSpace? } or undefined when the camera does not have the setting.
-//override (config.paths) wins over the candidates; it still needs a value space
 async function resolveSetting(key, id, single, caps, log, override) {
   const usable = key === BACKLIGHT ? isOnOff : isLevelSpace;
   let found;
@@ -1752,7 +1674,6 @@ async function resolveSetting(key, id, single, caps, log, override) {
   }
   const setting = { key, kind: key === BACKLIGHT ? 'toggle' : 'level', path: found.path, space: found.space };
   if (setting.kind === 'level') {
-    //ASSUMPTION, to verify on a device: a Mode with Auto and Manual next to the Level (or DefaultLevel) decides whether the Level has an effect (Manual) or the camera chooses (Auto)
     const modePath = `${found.path.replace(/ (Default)?Level$/, '')} Mode`;
     const modeSpace = await caps.valueSpace(modePath);
     if (hasValues(modeSpace, ['Auto', 'Manual'])) {
@@ -1763,16 +1684,17 @@ async function resolveSetting(key, id, single, caps, log, override) {
   return setting;
 }
 
-//Resolves { cameras: [{ id, settings }], connected } of the cameras to tune: config.cameras, or every connected camera. A camera without
-//any setting is left out; connected is false when no camera to tune is connected (the start waits for one)
-async function resolveCameras({ caps, log }) {
+async function resolveCameras({ caps, log, known = [] }) {
   const connected = await discoverCameras(log);
   let ids;
+  if (connected === undefined && known.length > 0) {
+    return { cameras: [], ids: [], connected: false };
+  }
   if (connected === undefined) {
     ids = config.cameras.length > 0 ? config.cameras : ['1'];
   } else if (config.cameras.length > 0) {
     ids = config.cameras.filter((id) => {
-      if (!connected.includes(id)) {
+      if (!connected.includes(id) && known.length === 0) {
         log.warn({ 'Message': `cameras: camera ${id} is not connected, it is skipped`, 'Associated_Function': 'resolveCameras()' });
       }
       return connected.includes(id);
@@ -1782,7 +1704,8 @@ async function resolveCameras({ caps, log }) {
   }
   const cameras = [];
   const warned = [];
-  for (const id of ids) {
+  const wanted = ids.filter((id) => !known.includes(id));
+  for (const id of wanted) {
     const settings = [];
     for (const key of config.settings) {
       const setting = await resolveSetting(key, id, ids.length === 1, caps, log, overrideFor(key, id, ids, warned, log));
@@ -1796,17 +1719,13 @@ async function resolveCameras({ caps, log }) {
       log.info({ 'Message': `Camera ${id} has no image setting that this macro can change, it is left out` });
     }
   }
-  return { cameras, connected: ids.length > 0 };
+  return { cameras, ids: wanted, connected: ids.length > 0 };
 }
 
-//The camera part of the tuning engine (shared/tuningState.js): the Mode next to a Level, black and white, Auto and Backlight
 
-//cameras: [{ id, settings }] of settings.js, the rest as in createTuningState (without storage black and white is kept for this run only)
 function createTuning({ cameras, storage, log, onChange, onWriteFailed }) {
-  //camera id -> the saturation before black and white was switched on
   const bw = new Map();
 
-  //A level that the camera must use: a Mode that is not Manual is switched to Manual first
   function levelOps(setting, value, valueOf) {
     const ops = [];
     if (setting.modePath && valueOf(setting.modePath) !== 'Manual') {
@@ -1819,7 +1738,6 @@ function createTuning({ cameras, storage, log, onChange, onWriteFailed }) {
   const hooks = {
     pathsOf: (setting) => (setting.modePath ? [{ path: setting.modePath, space: setting.modeSpace }, setting] : [setting]),
     levelOps,
-    //A look: a toggle as it is, 'Auto' switches the Mode on, any other level is a Manual level
     entryOps(setting, value, valueOf) {
       if (setting.kind === 'toggle') {
         return [{ path: setting.path, value }];
@@ -1829,9 +1747,7 @@ function createTuning({ cameras, storage, log, onChange, onWriteFailed }) {
       }
       return levelOps(setting, value, valueOf);
     },
-    //'Auto' when the Mode is Auto
     captureValue: (setting, valueOf) => (setting.modePath && valueOf(setting.modePath) === 'Auto' ? 'Auto' : valueOf(setting.path)),
-    //A Manual baseline as Mode Manual, then the Level; an Auto baseline as the Level, then Mode Auto
     resetOps(setting, baselineOf) {
       const level = baselineOf(setting.path);
       const mode = setting.modePath ? baselineOf(setting.modePath) : undefined;
@@ -1841,14 +1757,11 @@ function createTuning({ cameras, storage, log, onChange, onWriteFailed }) {
       }
       return mode === undefined ? levelOp : [...levelOp, { path: setting.modePath, value: mode }];
     },
-    //While black and white is on (remembered), that saturation is the baseline, not the minimum
     remembered(id, path) {
       const saturation = bwSetting(id);
       return saturation && path === saturation.path && bw.has(id) ? bw.get(id) : undefined;
     },
-    //The baseline may need the memory of black and white
     beforeBaseline: () => loadBw(),
-    //The saturation changed by hand ends black and white
     onHandChange(id, setting) {
       if (setting.key === SATURATION) {
         forgetBw(id);
@@ -1867,8 +1780,6 @@ function createTuning({ cameras, storage, log, onChange, onWriteFailed }) {
   });
   const { settingOf, value } = state;
 
-  //*****[Black and white]****************/
-  //The saturation setting of a camera when it is an Integer (black and white is its minimum)
   function bwSetting(id) {
     const setting = settingOf(id, SATURATION);
     return setting && setting.space.type === 'Integer' ? setting : undefined;
@@ -1913,7 +1824,6 @@ function createTuning({ cameras, storage, log, onChange, onWriteFailed }) {
     if (current !== min) {
       return;
     }
-    //The saturation before black and white, else the baseline, else the middle (a minimum would stay black and white)
     const stored = state.baselineOf(id, setting.path);
     let target = bw.has(id) ? bw.get(id) : stored;
     if (typeof target !== 'number' || target === min) {
@@ -1923,8 +1833,8 @@ function createTuning({ cameras, storage, log, onChange, onWriteFailed }) {
     state.apply(id, levelOps(setting, target, value));
   }
 
-  async function loadBw() {
-    for (const camera of cameras) {
+  async function loadBw(list = cameras) {
+    for (const camera of list) {
       const setting = bwSetting(camera.id);
       if (!setting || !storage) {
         continue;
@@ -1942,7 +1852,6 @@ function createTuning({ cameras, storage, log, onChange, onWriteFailed }) {
     }
   }
 
-  //*****[Changes from the panel]*********/
   function setAuto(id, key, on) {
     const setting = settingOf(id, key);
     if (setting && setting.modePath) {
@@ -1950,8 +1859,6 @@ function createTuning({ cameras, storage, log, onChange, onWriteFailed }) {
     }
   }
 
-  //Back to the baseline of the camera. clearBw: the memory of black and white is dropped even when nothing differs.
-  //Resolves the number of writes, undefined when the baseline cannot be read
   async function reset(id, { clearBw }) {
     const count = await state.reset(id);
     if (clearBw && count !== undefined) {
@@ -1960,16 +1867,15 @@ function createTuning({ cameras, storage, log, onChange, onWriteFailed }) {
     return count;
   }
 
+  const addCamera = (camera) => state.addGroup(camera, () => loadBw([camera]));
+
   return {
-    ...state, setAuto, setBacklight: (id, on) => state.set(id, BACKLIGHT, on ? 'On' : 'Off'), setBw, isBw,
+    ...state, addCamera, setAuto, setBacklight: (id, on) => state.set(id, BACKLIGHT, on ? 'On' : 'Off'), setBw, isBw,
     hasBw: (id) => Boolean(bwSetting(id)), reset
   };
 }
 
-//The pure helpers of the looks of Image_Tuning and Audio_Tuning
 
-//Why the value cannot be used for the setting (a text), undefined when it can.
-//A level is a number of the range or a value of the list, or 'Auto' when the setting has a Mode; a toggle is 'On' or 'Off'
 function valueProblem(setting, value) {
   const { space } = setting;
   if (setting.kind === 'toggle') {
@@ -1988,7 +1894,6 @@ function valueProblem(setting, value) {
 
 const textOf = (value) => (typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined);
 
-//A name as a text or { en, de } -> { en, de }, undefined when there is none
 function nameOf(name) {
   if (textOf(name)) {
     return { en: textOf(name), de: textOf(name) };
@@ -1999,7 +1904,6 @@ function nameOf(name) {
   return undefined;
 }
 
-//The looks of the administrator: [{ name: { en, de }, ...extend(look, warn, i) }]; a look without a name or values is skipped with a warning
 function prepareLooks$1(list, log, extend) {
   const looks = [];
   list.forEach((look, i) => {
@@ -2014,10 +1918,7 @@ function prepareLooks$1(list, log, extend) {
   return looks;
 }
 
-//Looks: the ones of the administrator (config.looks, checked against the settings of every camera at the start) and the ones
-//the users save on the panel (Image_Tuning_Storage, key looks.u<slot>; the slots are createUserLooks of macros/shared/tuningState.js)
 
-//The entries of values that camera can use: [{ key, value }]; problem(text) is told about every other key
 function entriesFor(camera, values, problem) {
   const entries = [];
   for (const key of Object.keys(values)) {
@@ -2035,8 +1936,6 @@ function entriesFor(camera, values, problem) {
   return entries;
 }
 
-//The looks of the administrator: [{ name: { en, de }, entries: { [cameraId]: [{ key, value }] } }]. A look without a name or values
-//is skipped, a key that is unknown or whose value does not fit a camera is skipped for that camera; both with a warning, nothing is clamped
 const prepareLooks = (list, cameras, log) => prepareLooks$1(list, log, (look, warn) => {
   for (const key of Object.keys(look.values)) {
     if (!SETTINGS.includes(key)) {
@@ -2050,39 +1949,48 @@ const prepareLooks = (list, cameras, log) => prepareLooks$1(list, log, (look, wa
   return { entries };
 });
 
-//The entries of a saved user look that the camera has (the others are left out without a warning: the look may come from another camera)
 const userEntries = (camera, values) => entriesFor(camera, values, () => {});
 
-//The panel: XML, the handlers of the widgets and the sync of every widget with the values of the selected camera
+const PANEL_ORDER = {
+  IMAGE: 20};
 
-//cameras: [{ id, settings }]; tuning: tuning.js; looks: the prepared looks of the administrator; userLooks: the slots of the users
+
+const OWN_PAGES = [PAGE_IMAGE, PAGE_LOOKS];
+
 function createUi({ kit, widgets, storage, i18n, log, cameras, tuning, looks, userLooks }) {
   const t = i18n.t;
   let selected = cameras[0].id;
-  //Widgets are only written after the panel exists on the device
   let ready = false;
-  //true while a page of this panel is the open one; the panel is not saved then (saving can close the page on the device)
-  let ownPageOpen = false;
+  const openPages = new Set();
+  let pageTimer;
   let panelDirty = false;
   let installing = Promise.resolve();
   let installTimer;
   let reading = Promise.resolve();
   let readQueued = false;
 
-  //The rows are the same for every camera: a setting that one of the cameras has, in the order of config.settings
   const has = (camera, key) => camera.settings.some((setting) => setting.key === key);
-  const keys = config.settings.filter((key) => cameras.some((camera) => has(camera, key)));
-  const levels = keys.filter((key) => key !== BACKLIGHT);
-  const withMode = (key) => cameras.some((camera) => camera.settings.some((setting) => setting.key === key && setting.modePath));
-  const withBw = cameras.some((camera) => tuning.hasBw(camera.id));
+  let keys;
+  let levels;
+  let withBw;
+  let withCameras;
+  let modes;
+  const withMode = (key) => modes.includes(key);
+  function layout() {
+    keys = config.settings.filter((key) => cameras.some((camera) => has(camera, key)));
+    levels = keys.filter((key) => key !== BACKLIGHT);
+    withBw = cameras.some((camera) => tuning.hasBw(camera.id));
+    withCameras = cameras.length > 1;
+    modes = keys.filter((key) => cameras.some((camera) => camera.settings.some((setting) => setting.key === key && setting.modePath)));
+  }
+  layout();
   const rowName = (key) => t(`row${key}`);
   const lookName = (look) => look.name[i18n.lang()] || look.name.en;
 
-  //*****[XML]****************************/
   function buildXml() {
     const imageRows = [];
-    if (cameras.length > 1) {
-      const options = cameras.map((camera) => ({ key: camera.id, name: t('camera', { id: camera.id }) }));
+    if (withCameras) {
+      const options = [...cameras].sort((a, b) => Number(a.id) - Number(b.id)).map((camera) => ({ key: camera.id, name: t('camera', { id: camera.id }) }));
       imageRows.push(kit.row({ name: t('rowCamera'), widgets: [kit.groupButton({ id: W.camera, options })] }));
     }
     for (const key of keys) {
@@ -2113,20 +2021,19 @@ function createUi({ kit, widgets, storage, i18n, log, cameras, tuning, looks, us
       name: t('panelName'),
       location: config.location,
       icon: config.icon,
+      order: PANEL_ORDER.IMAGE,
       pages: [kit.page({ id: PAGE_IMAGE, name: t('pageImage'), rows: imageRows }), kit.page({ id: PAGE_LOOKS, name: t('pageLooks'), rows: lookRows })]
     });
   }
 
-  //*****[Sync]***************************/
   const show = (id, value) => (ready ? widgets.set(id, String(value)) : Promise.resolve(false));
   const clear = (id) => (ready ? widgets.unset(id) : Promise.resolve(false));
 
-  //Every widget shows the value of the selected camera; a setting it does not have shows nothing (a toggle off)
   function sync() {
     if (!ready) {
       return;
     }
-    if (cameras.length > 1) {
+    if (withCameras) {
       show(W.camera, selected);
     }
     for (const key of levels) {
@@ -2152,11 +2059,10 @@ function createUi({ kit, widgets, storage, i18n, log, cameras, tuning, looks, us
 
   const status = (text) => show(W.status, text);
 
-  //*****[Install]************************/
-  //Saves the panel when it changed (or is missing); a saved panel has lost its widget values, so everything is written again
   async function install() {
     clearTimeout(installTimer);
     installTimer = undefined;
+    layout();
     const result = await installPanel({ id: PANEL_ID, xml: buildXml(), storage, log });
     if (result.saved) {
       widgets.reset();
@@ -2171,10 +2077,10 @@ function createUi({ kit, widgets, storage, i18n, log, cameras, tuning, looks, us
     sync();
   }
 
-  //One install at a time; while a page of this panel is open the panel is never saved: the request waits until the page is
-  //closed or another page opens
+  const ownPageOpen = () => openPages.size > 0 || pageTimer !== undefined;
+
   function rebuild() {
-    if (ownPageOpen) {
+    if (ownPageOpen()) {
       panelDirty = true;
       return Promise.resolve();
     }
@@ -2186,14 +2092,12 @@ function createUi({ kit, widgets, storage, i18n, log, cameras, tuning, looks, us
   }
 
   function flushDirty() {
-    if (panelDirty && !ownPageOpen) {
+    if (panelDirty && !ownPageOpen()) {
       rebuild();
     }
   }
 
-  //Reads the values of the selected camera again (the panel was opened: someone may have changed them elsewhere); one read at a time
   function refresh() {
-    //A refresh asked for while one waits to start is the same read (a click on the panel button is followed by PageOpened)
     if (readQueued) {
       return reading;
     }
@@ -2204,15 +2108,12 @@ function createUi({ kit, widgets, storage, i18n, log, cameras, tuning, looks, us
     return reading;
   }
 
-  //*****[Handlers]***********************/
-  //A toggle sends 'changed' with 'on' or 'off'; the widget shows the real state afterwards (also when nothing could be changed)
   const onToggle = (fn) => (event) => {
     if (event.Type === 'changed' && (event.Value === 'on' || event.Value === 'off')) {
       fn(event.Value === 'on');
       sync();
     }
   };
-  //A button of a page counts with Type 'clicked' (as in SIP_Join)
   const onButton = (fn) => (event) => (event.Type === 'clicked' ? fn() : undefined);
 
   async function select(id) {
@@ -2221,8 +2122,6 @@ function createUi({ kit, widgets, storage, i18n, log, cameras, tuning, looks, us
     await refresh();
   }
 
-  //The actions below keep the camera that was selected at the tap (a selection during a read must not change their camera)
-  //entries: what the look has for that camera; a look without any of its settings is not applied
   async function applyLook(id, entries, name) {
     if (entries.length === 0) {
       status(t('statusUnavailable'));
@@ -2260,7 +2159,6 @@ function createUi({ kit, widgets, storage, i18n, log, cameras, tuning, looks, us
     status(t(count === undefined ? 'statusResetFailed' : 'statusReset'));
   }
 
-  //Every handler belongs to exactly one WidgetId
   function registerHandlers() {
     widgets.on(W.camera, (event) => {
       if (event.Type === 'released' && cameras.some((camera) => camera.id === event.Value)) {
@@ -2268,24 +2166,19 @@ function createUi({ kit, widgets, storage, i18n, log, cameras, tuning, looks, us
       }
       return undefined;
     });
-    for (const key of levels) {
+    for (const key of config.settings.filter((entry) => entry !== BACKLIGHT)) {
       widgets.on(spinnerId(key), (event) => {
-        //ASSUMPTION, to verify on a device: a press of a Spinner sends Widget Action Type 'clicked' with Value 'increment' or 'decrement' (and 'pressed' / 'released' before it)
         if (event.Type === 'clicked' && (event.Value === 'increment' || event.Value === 'decrement')) {
           tuning.step(selected, key, event.Value === 'increment' ? 1 : -1);
           sync();
         }
       });
-      if (withMode(key)) {
-        widgets.on(autoId(key), onToggle((on) => tuning.setAuto(selected, key, on)));
-      }
+      widgets.on(autoId(key), onToggle((on) => tuning.setAuto(selected, key, on)));
     }
-    if (keys.includes(BACKLIGHT)) {
+    if (config.settings.includes(BACKLIGHT)) {
       widgets.on(W.backlight, onToggle((on) => tuning.setBacklight(selected, on)));
     }
-    if (withBw) {
-      widgets.on(W.bw, onToggle((on) => tuning.setBw(selected, on)));
-    }
+    widgets.on(W.bw, onToggle((on) => tuning.setBw(selected, on)));
     looks.forEach((look, i) => widgets.on(adminLookId(i + 1), onButton(() => applyAdmin(look))));
     for (let slot = 1; slot <= userLooks.slots; slot++) {
       widgets.on(userApplyId(slot), onButton(() => applyUser(slot)));
@@ -2295,22 +2188,33 @@ function createUi({ kit, widgets, storage, i18n, log, cameras, tuning, looks, us
     widgets.onPanel(PANEL_ID, () => refresh());
   }
 
-  //The page listeners (PageOpened reads the values again, as Camera_Control reads its presets), then the panel
+  function pagesClosed() {
+    if (openPages.size > 0) {
+      return;
+    }
+    clearTimeout(pageTimer);
+    pageTimer = setTimeout(() => {
+      pageTimer = undefined;
+      flushDirty();
+    }, TAB_SWITCH_MS);
+  }
+
   async function start() {
     listen(xapi.Event, ['UserInterface', 'Extensions', 'Event', 'PageOpened'], (event) => {
-      const page = event && event.PageId;
-      ownPageOpen = page === PAGE_IMAGE || page === PAGE_LOOKS;
-      if (ownPageOpen) {
+      if (OWN_PAGES.includes(event && event.PageId)) {
+        openPages.add(event.PageId);
+        clearTimeout(pageTimer);
+        pageTimer = undefined;
         refresh();
       } else {
-        flushDirty();
+        openPages.clear();
+        pagesClosed();
       }
     }, log);
     listen(xapi.Event, ['UserInterface', 'Extensions', 'Event', 'PageClosed'], (event) => {
-      const page = event && event.PageId;
-      if (page === PAGE_IMAGE || page === PAGE_LOOKS) {
-        ownPageOpen = false;
-        flushDirty();
+      if (OWN_PAGES.includes(event && event.PageId)) {
+        openPages.delete(event.PageId);
+        pagesClosed();
       }
     }, log);
     await rebuild();
@@ -2319,16 +2223,12 @@ function createUi({ kit, widgets, storage, i18n, log, cameras, tuning, looks, us
   return { registerHandlers, start, rebuild, sync: (id) => (id === undefined || id === selected ? sync() : undefined), writeFailed: () => status(t('statusSetFailed')) };
 }
 
-//Entry point: Image_Tuning, a panel with the image settings of the cameras (spinners, Auto toggles, Backlight, black and white),
-//looks, a reset to the values of the first start and an optional reset on standby
 
 const log = createLogger(macroName);
 
 const KEYS = ['location', 'icon', 'settings', 'cameras', 'paths', 'looks', 'userLooks', 'resetOnStandby', 'language', 'texts'];
-//A configuration path: words and numbers separated by single spaces, {n} for the camera id
 const PATH_REGEX = /^[A-Za-z][A-Za-z0-9]*( ([A-Za-z0-9]+|\{n\}))+$/;
 
-//The settings to offer, in the order given; unknown ones are dropped, an empty list means all
 function checkSettings(warn) {
   if (!Array.isArray(config.settings)) {
     warn('settings must be a list, all settings are used');
@@ -2383,7 +2283,6 @@ function checkPaths(warn) {
   return paths;
 }
 
-//A wrong value in the configuration falls back to the default instead of breaking the panel
 function checkConfig() {
   const warn = configWarn(log);
   warnUnknownKeys(config, KEYS, warn, 'Image_Tuning');
@@ -2405,13 +2304,11 @@ function checkConfig() {
   checkLanguageAndTexts(config, warn);
 }
 
-//The cameras with their settings; without a connected camera they are looked for again every RETRY_MS (at most RETRY_MAX times),
-//a panel of an earlier start stays. Resolves [] when no connected camera has a setting, undefined when no camera was connected
 async function findCameras(caps) {
   for (let attempt = 0; ; attempt++) {
-    const { cameras, connected } = await resolveCameras({ caps, log });
+    const { cameras, ids, connected } = await resolveCameras({ caps, log });
     if (connected) {
-      return cameras;
+      return { cameras, ids };
     }
     if (attempt >= RETRY_MAX) {
       log.warn({ 'Message': `Still no camera is connected after ${RETRY_MAX} tries, Image_Tuning stops until the next start`, 'Associated_Function': 'findCameras()' });
@@ -2422,9 +2319,47 @@ async function findCameras(caps) {
   }
 }
 
+function watchCameras({ caps, ids, tuning, looks, ui }) {
+  let timer;
+  let looking = false;
+  let again = false;
+  const lookOnce = async () => {
+    const found = await resolveCameras({ caps, log, known: ids });
+    ids.push(...found.ids);
+    for (const camera of found.cameras) {
+      await tuning.addCamera(camera);
+      prepareLooks(config.looks, [camera], { ...log, warn: () => {} }).forEach((entry, i) => Object.assign(looks[i].entries, entry.entries));
+      log.info({ 'Message': `Camera ${camera.id} was connected, it is on the panel now` });
+    }
+    if (found.cameras.length > 0) {
+      await ui.rebuild();
+    }
+  };
+  const look = async () => {
+    if (looking) {
+      again = true;
+      return;
+    }
+    looking = true;
+    try {
+      do {
+        again = false;
+        await lookOnce();
+      } while (again);
+    } finally {
+      looking = false;
+    }
+  };
+  const schedule = () => {
+    clearTimeout(timer);
+    timer = setTimeout(guarded(log, 'Looking for a new camera', look), CAMERA_SETTLE_MS);
+  };
+  listen(xapi.Status, ['Cameras', 'Camera'], schedule, log);
+  schedule();
+}
+
 async function init() {
   checkConfig();
-  //Widget events are listened to from the start; the handlers are registered before the panel exists
   const widgets = createWidgets({ log });
   widgets.start();
   let storage = createStorage({ storageMacro: STORAGE_MACRO, template: STORAGE_TEMPLATE, localScript: macroName, logValues: false });
@@ -2440,25 +2375,24 @@ async function init() {
   if (!(await waitForDoc({ log, name: 'Image_Tuning', what: 'camera', retryMs: RETRY_MS, retryMax: RETRY_MAX }))) {
     return;
   }
-  const cameras = await findCameras(createCapabilities());
-  if (cameras === undefined) {
+  const caps = createCapabilities();
+  const found = await findCameras(caps);
+  if (found === undefined) {
     return;
   }
+  const { cameras } = found;
   if (cameras.length === 0) {
-    //A failed lookup looks like a camera without settings
     if (!(await docUsable())) {
       log.warn({ 'Message': 'xapi.doc does not answer, so the camera settings cannot be looked up; Image_Tuning stops until the next start, the panel of an earlier start is kept', 'Associated_Function': 'init()' });
       return;
     }
     log.info({ 'Message': 'No camera has an image setting that this macro can change, so no panel is installed' });
-    //A panel saved by an earlier start would offer settings the device does not have
     if ((await listPanelIds()).includes(PANEL_ID)) {
       await removePanel(PANEL_ID);
     }
     return;
   }
 
-  //let: a value may change before the panel exists (a const would throw)
   let ui = undefined;
   const tuning = createTuning({ cameras, storage, log, onChange: (id) => ui && ui.sync(id), onWriteFailed: () => ui && ui.writeFailed() });
   await tuning.start();
@@ -2472,6 +2406,7 @@ async function init() {
     listen(xapi.Status, ['Standby', 'State'], (value) => tuning.onStandby(value), log);
   }
   await ui.start();
+  watchCameras({ caps, ids: found.ids, tuning, looks, ui });
 }
 
 init().catch((e) => log.error({ 'Error': e, 'Message': 'Image_Tuning stopped working (fail-safe), the camera settings are unchanged', 'Associated_Function': 'init()' }));

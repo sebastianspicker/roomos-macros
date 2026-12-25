@@ -276,3 +276,17 @@ test('listPanelIds lists the PanelIds and resolves [] when the list fails', asyn
   await settle(mock);
   assert.deepEqual(mock.unhandled, []);
 });
+
+test('a hash that cannot be stored after the save leaves no old hash behind, so the next start saves the panel', async () => {
+  const { mock } = await boot();
+  const storage = createStorage({ storageMacro: STORAGE_MACRO, template: 'var memory = {}', localScript: MACRO });
+  await installPanel({ id: 'tst_panel', xml: demoXml(), storage });
+  let writes = 0;
+  const failing = { read: storage.read, write: (key, value) => (++writes > 1 ? Promise.reject(new Error('busy')) : storage.write(key, value)) };
+  const logs = { debug() {}, info() {}, warn() {}, error() {} };
+  assert.equal((await installPanel({ id: 'tst_panel', xml: demoXml(' new'), storage: failing, log: logs })).saved, true);
+  //the first configuration again: the device shows the other panel
+  assert.equal((await installPanel({ id: 'tst_panel', xml: demoXml(), storage })).saved, true);
+  assert.equal((await installPanel({ id: 'tst_panel', xml: demoXml(), storage })).saved, false);
+  assert.ok(mock.panels.has('tst_panel'));
+});

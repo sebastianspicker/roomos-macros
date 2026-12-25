@@ -103,5 +103,5 @@ test('a user look with a risky value asks when the value differs; when it is equ
   await press(run, userApply(2), 'clicked', '');
   assert.equal(prompts(run.mock).length, 1, 'no PIN: the risky value is equal');
   assert.deepEqual(writes(run.mock), [['Audio DefaultVolume', 30]]);
-  assert.equal(shown(run.mock, W.status), 'Profile 2 applied');
+  assert.equal(shown(run.mock, W.status), 'Memory 2 applied');
 });

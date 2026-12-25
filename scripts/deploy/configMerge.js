@@ -1,7 +1,7 @@
 //Edits of the configuration block of a macro: keeps the block of the device in a new file, sets room settings into it.
 //The block is only parsed, never run (see scripts/configBlock.js)
 import { parseAst } from 'rollup/parseAst';
-import { findBlock, parseBlock, topLevelObjects, hasMarker } from '../configBlock.js';
+import { findBlock, parseBlock, topLevelObjects, declaredNames, hasMarker } from '../configBlock.js';
 import { oneLine, listKeys, jsonText } from './text.js';
 
 function propertyName(property) {
@@ -72,7 +72,8 @@ function lineEnding(text) {
 export function mergeConfig(name, dist, deviceContent) {
   const fresh = findBlock(dist);
   if (fresh === undefined) {
-    return { content: dist, kept: 0, warnings: [] };
+    return findBlock(deviceContent) === undefined ? { content: dist, kept: 0, warnings: [] }
+      : { blocked: `dist/${name}.js has no configuration block but the macro on the device has one: its settings would be lost; run npm run build` };
   }
   if (fresh === null) {
     throw new Error(`dist/${name}.js has configuration markers that do not form one block`);
@@ -113,6 +114,12 @@ export function mergeConfig(name, dist, deviceContent) {
   } catch {
     return { blocked: `${name} would not be valid JavaScript with the configuration block of the device; fix the block or use --fresh-config ${name}` };
   }
+  //A name that the block declares and the rest of the new version declares too would stop the whole macro
+  const outside = new Set(declaredNames(parseAst(dist.slice(0, fresh.bodyStart) + dist.slice(fresh.bodyEnd))));
+  const clash = declaredNames(parseBlock(device.body)).filter(entry => outside.has(entry));
+  if (clash.length) {
+    return { blocked: `the configuration block on the device for ${name} declares ${listKeys(clash)}, which the macro uses itself; remove it there or use --fresh-config ${name}` };
+  }
   return {
     content,
     kept: present.size,
@@ -150,8 +157,9 @@ function valueRanges(block) {
 }
 
 //Sets the values of one macro into the configuration block of content: the source range of the value of an existing key path is
-//replaced by JSON text that is indented to fit. { content, keys } or { blocked }; names of keys only, never values
-export function applyRoomSettings(name, content, settings) {
+//replaced by JSON text that is indented to fit. { content, keys } or { blocked }; names of keys only, never values.
+//dist: the macro with the default block, its keys must all stay (as in mergeConfig); entries of a free map (presetLabels, texts) may go
+export function applyRoomSettings(name, content, settings, dist = content) {
   const keys = Object.keys(settings);
   const block = findBlock(content);
   if (!block) {
@@ -191,6 +199,18 @@ export function applyRoomSettings(name, content, settings) {
   if (!after || after.bodyStart !== block.bodyStart || merged.slice(0, block.bodyStart) !== content.slice(0, block.bodyStart)
     || merged.slice(after.bodyEnd) !== content.slice(block.bodyEnd)) {
     return { blocked: `${name} would not keep exactly one configuration block with the room settings (${listKeys(keys)})` };
+  }
+  //A value for a parent key replaces the whole object: every key of the default must still be there, or the next deploy is blocked
+  try {
+    const present = configKeys(after.body);
+    const defaults = findBlock(dist);
+    const lost = [...configKeys(defaults ? defaults.body : block.body)].filter(key => !present.has(key));
+    if (lost.length) {
+      const parents = keys.filter(key => lost.some(entry => entry.startsWith(`${key}.`)));
+      return { blocked: `room settings for ${name}: the new value of ${listKeys(parents)} lacks ${listKeys(lost)}; give every key, or set single keys such as ${oneLine(lost[0])}` };
+    }
+  } catch (error) {
+    return { blocked: `room settings for ${name}: ${error.message}` };
   }
   try {
     parseAst(merged);

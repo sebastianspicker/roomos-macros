@@ -13,6 +13,7 @@ const quietLog = () => {
   return { entries, debug() { }, info() { }, warn: (e) => entries.push(e), error: (e) => entries.push(e) };
 };
 
+const HOUR_MS = 3600000;
 const kit = createPanelKit('wd_');
 const PANEL = kit.panel({
   id: 'wd_panel',
@@ -240,4 +241,19 @@ test('an action of the user drops the cached value of that widget only', async (
     assert.equal(await widgets.set('wd_on', 'on'), true, types.join());
   }
   assert.deepEqual(setValues(mock), ['wd_on=on', 'wd_vol2=10', 'wd_on=on', 'wd_on=on', 'wd_on=on']);
+});
+
+test('a clock that steps back holds back neither a slider nor its feedback', async () => {
+  const { mock, clock, widgets } = await setup();
+  const sent = [];
+  const send = throttle((value) => sent.push(value), 200);
+  send(1);
+  widget(mock, 'wd_vol', 'changed', '10');
+  widget(mock, 'wd_vol', 'released', '10');
+  await settle(mock);
+  await clock.set(clock.now - HOUR_MS);
+  send(2);
+  await clock.advance(200);
+  assert.deepEqual(sent, [1, 2]);
+  assert.equal(await widgets.set('wd_vol', 50), true);
 });

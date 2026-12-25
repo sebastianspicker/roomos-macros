@@ -9,6 +9,7 @@ import { collectDeviceInfo } from '../shared/notify.js';
 import { createBus } from '../shared/bus.js';
 import { createBookings } from '../shared/bookings.js';
 import { createScheduler } from '../shared/schedule.js';
+import { createStep } from '../shared/listen.js';
 import { texts } from './texts.js';
 import { macroName, STORAGE_MACRO, STORAGE_TEMPLATE, OUTBOX_TTL_MS, SAMPLE_MS } from './constants.js';
 import { checkConfig } from './validate.js';
@@ -18,14 +19,7 @@ import { createTracker } from './tracker.js';
 const log = createLogger(macroName);
 
 //One part that fails to start must not stop the others
-async function step(what, task, fallback) {
-  try {
-    return await task();
-  } catch (e) {
-    log.error({ 'Error': e, 'Message': `${what} failed to start, the rest keeps working`, 'Associated_Function': 'step()' });
-    return fallback;
-  }
-}
+const step = createStep(log);
 
 async function init() {
   checkConfig(log);

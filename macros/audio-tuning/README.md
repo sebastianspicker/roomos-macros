@@ -31,7 +31,7 @@ The button "Audio" (in the control panel by default) opens up to five pages. A p
 - "Microphones" / "Mikrofone": level, noise reduction and dereverberation per microphone, USB microphone level, microphone mode (Desk series: Focused / Wide), noise removal, music mode. With a PIN: microphone on/off, echo control, phantom power, automatic gain and the noise removal mode.
 - "Inputs" / "Eingänge": HDMI input levels. With a PIN: HDMI input on/off and the USB-C input level.
 - "Equalizer": the bands of the equalizer editor (when it is on), then equalizer on/off and equalizer number per microphone and line out. Only Codec Pro, Codec EQ, Room 70 G2 and Panorama have them; a Room 55 has no equalizer page.
-- "Profiles" / "Profile": one row per look of the administrator ("Apply"), one row per user look ("Profile 1" with "Apply" and "Save"), "Original values" with "Reset", and a status line.
+- "My settings" / "Eigene Werte": one row per look of the administrator ("Apply"), one row per user look ("Memory 1" with "Apply" and "Save"), "Original values" with "Reset", and a status line.
 
 A connector row is named after its connector, "Microphone 2: Level" / "Mikrofon 2: Pegel", or after its name in `connectorNames`. The default names stay within 30 characters. The rows follow the order of `settings`. A setting with connectors has one row per connector, in the order of the connectors. A risky row shows the text "(PIN)" in front of its widget. A page has at most 20 rows. More are left out with a warning (choose fewer settings or connectors).
 
@@ -109,9 +109,9 @@ Turn it on with `eqEditor: { equalizerId: 1 to 8, sections: [1, 2, 3] }` on devi
 
 Each step sends `Audio Equalizer Update` with `EqualizerId`, the `Section` of the band, `FilterType`, `Frequency`, `Gain` and `Q` as texts, and `Enabled: 'True'` (`'False'` for a gain of 0). Only the command counts as the write; the value is stored afterwards.
 
-The answer of `Audio Equalizer List` is not documented, so the macro doesn't read the equalizer back. The value of a band is the one it wrote last (`Audio_Tuning_Storage`, key `eq.<band>`), else 0. A change in the Audio Console isn't seen. The baseline of a band is 0, or its stored value at the first start.
+The answer of `Audio Equalizer List` is not documented, so the macro doesn't read the equalizer back. The value of a band is the one it wrote last (`Audio_Tuning_Storage`, key `eq.<equalizer>.<section>`), else 0. A change in the Audio Console isn't seen. The baseline of a band is 0, or its stored value at the first start.
 
-Use an equalizer number that the Audio Console doesn't use, and assign it to the connectors with the rows "Equalizer number" and "Equalizer" (Equalizer ID and Mode).
+Use an equalizer number that the Audio Console doesn't use, and assign it to the connectors with the rows "EQ number" ("EQ-Nummer") and "Equalizer" (Equalizer ID and Mode).
 
 ## Configuration
 
@@ -120,12 +120,12 @@ The options are at the top of the macro. A wrong value falls back to the default
 | Option | Default | Meaning |
 |---|---|---|
 | `location` | `'ControlPanel'` | Where the button is shown: `'HomeScreen'`, `'HomeScreenAndCallControls'`, `'CallControls'`, `'ControlPanel'`, `'Hidden'` |
-| `icon` | `'Volume'` | Built-in RoomOS icon of the button |
+| `icon` | `'Media'` | Built-in RoomOS icon of the button |
 | `settings` | the everyday settings | The settings and their order (keys above). Unknown entries are dropped with a warning. A risky one needs `pin` |
 | `pin` | `''` | 4 to 8 digits as text; needed for the risky settings |
 | `unlockMinutes` | `5` | Minutes without a new PIN after a right PIN (0 to 60; 0 asks every time) |
 | `maxConnectors` | `8` | Connector settings are looked for on the connectors 1 to this (1 to 16) |
-| `connectors` | `{ Microphone: [], USBMicrophone: [], HDMI: [], Line: [], OutputHDMI: [], USBC: [] }` | The connector numbers to offer per type (1 to 16, no leading zero), for example `{ Microphone: [2, 3] }`. `[]` = all found. HDMI is the HDMI input, Line the line out, OutputHDMI the HDMI output, USBC the USB-C input |
+| `connectors` | `{ Microphone: [], USBMicrophone: [], HDMI: [], Line: [], OutputHDMI: [], USBC: [] }` | The connector numbers to offer per type (1 to 16, no leading zero), for example `Microphone: [2, 3]`. `[]` = all found. Keep every type in the list, otherwise the deploy tool refuses to update the macro. HDMI is the HDMI input, Line the line out, OutputHDMI the HDMI output, USBC the USB-C input |
 | `connectorNames` | `{}` | Names of single connectors (the types of `connectors`): `{ 'Microphone.2': { en: 'Lectern', de: 'Pult' } }` or a text for both languages |
 | `eqEditor` | `{ equalizerId: 0, sections: [1, 2, 3] }` | The equalizer editor, see above. 0 = off. The sections are three different numbers from 1 to 6 |
 | `looks` | `[]` | Looks of the administrator, at most 6: `{ name: 'Lecture' \| { en, de }, values: { DefaultVolume: 60, 'MicLevel.2': 18, NoiseRemoval: 'On' } }` |
@@ -136,9 +136,9 @@ The options are at the top of the macro. A wrong value falls back to the default
 
 ## Baseline, reset and looks
 
-At every start the macro reads and keeps the value of every setting that has none in the baseline yet (`Audio_Tuning_Storage`, key `baseline`, `{ "device": { "<path>": <value> } }`). Noise removal is kept as `command:NoiseRemoval`, a band as `eq:<band>`. A kept value is never replaced. A value that can't be read is taken at the next start.
+At every start the macro reads and keeps the value of every setting that has none in the baseline yet (`Audio_Tuning_Storage`, key `baseline`, `{ "device": { "<path>": <value> } }`). Noise removal is kept as `command:NoiseRemoval`, a band as `eq:<equalizer>.<section>`. A kept value is never replaced. A value that can't be read is taken at the next start.
 
-Reset reads the values and writes only the everyday settings that differ from the baseline. It leaves risky settings alone, and noise removal while its mode is Disabled. resetOnStandby does the same when `Status Standby State` becomes `Standby`. If the baseline could not be read from the storage at the start, Reset reads it again first; when that fails too, nothing is written and the status says "Reset failed, the saved values cannot be read" (the reset on standby is skipped).
+Reset reads the values and writes only the everyday settings that differ from the baseline. It leaves risky settings alone, and noise removal while its mode is Disabled. resetOnStandby does the same when `Status Standby State` becomes `Standby`. If the baseline could not be read from the storage at the start, Reset reads it again first; when that fails too, nothing is written and the status says "Reset failed, the saved values cannot be read" (the reset on standby is skipped). While that mode is Disabled, noise removal gets no baseline either, looks leave it alone, and a saved look holds no value for it.
 
 To recapture the baseline, delete the entry `"baseline"` inside `"Audio_Tuning"` in `Audio_Tuning_Storage` and restart the macro.
 
@@ -148,7 +148,7 @@ For user looks, "Save" keeps the values of every setting except music mode in `l
 
 ## Storage
 
-`Audio_Tuning_Storage`, entry `Audio_Tuning`, holds `baseline`, `looks.u<slot>`, `eq.<band>`, `pinState` (the lockout of the PIN prompt) and `panelHash.prjAUD_panel`. Without the storage the macro logs an error and still works. The baseline is kept for this run only, the bands in memory, the PIN lockout isn't kept and there are no user looks.
+`Audio_Tuning_Storage`, entry `Audio_Tuning`, holds `baseline`, `looks.u<slot>`, `eq.<equalizer>.<section>`, `pinState` (the lockout of the PIN prompt) and `panelHash.prjAUD_panel`. Without the storage the macro logs an error and still works. The baseline is kept for this run only, the bands in memory, the PIN lockout isn't kept and there are no user looks.
 
 When the device has none of the settings of the configuration, the macro writes an info line, removes a panel of an earlier start and does nothing else.
 
@@ -165,7 +165,7 @@ The device profiles of the tests (`scripts/simulator/devices/audio.js`, opt-in w
 
 | # | Check | Expected | Result |
 |---|---|---|---|
-| 1 | Install and enable the macro on the Room 55 | Button "Audio"; pages Output, Microphones, Inputs, Profiles (no Equalizer); no warnings | |
+| 1 | Install and enable the macro on the Room 55 | Button "Audio"; pages Output, Microphones, Inputs, My settings (no Equalizer); no warnings | |
 | 2 | Compare the values with the web interface (`Audio DefaultVolume`, `Audio Input Microphone 2 Level`, ...) | The same values, levels with "dB" | |
 | 3 | Press + and - of the default volume and of a microphone level | 5 and 1 per press; the device follows | |
 | 4 | Change a value in the web interface, open the panel | The panel shows the new value | |
@@ -173,8 +173,8 @@ The device profiles of the tests (`scripts/simulator/devices/audio.js`, opt-in w
 | 6 | Music mode outside a call, then in a call, then end the call | Outside: "Only during a call", nothing changes; in the call it switches on; after the call it is off | |
 | 6a | With `pin`: enter the PIN, close the panel, wait a second and change a risky row again | The PIN is asked again; switching between the pages of the panel does not ask | |
 | 7 | With `pin` and `MicMode` in `settings`: switch a microphone off, enter a wrong PIN, then the right one | Wrong: nothing changes and the toggle shows the real value; right: the microphone goes off; within 5 minutes no new PIN | |
-| 8 | Save Profile 1, change values, apply it; change values, Reset; change values, go to standby | The values come back each time; without changes nothing is written | |
+| 8 | Save Memory 1, change values, apply it; change values, Reset; change values, go to standby | The values come back each time; without changes nothing is written | |
 | 9 | Codec Pro with `eqEditor`: press Bass + and assign the equalizer to a microphone | The sound changes; note whether `Audio Equalizer Update` accepts the texts | |
-| 10 | Device language German | Button "Audio", pages "Ausgabe", "Mikrofone", "Eingänge", "Profile" | |
+| 10 | Device language German | Button "Audio", pages "Ausgabe", "Mikrofone", "Eingänge", "Eigene Werte" | |
 | 11 | Start the macro right after a device reboot, while the panel cannot be saved yet | The log says the panel could not be installed; about a minute later the button "Audio" appears | |
 | 12 | Open the panel with its button | The values are read once (one read warning per unreadable setting, not two) | |

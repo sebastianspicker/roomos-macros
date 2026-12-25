@@ -53,10 +53,12 @@ Keys of `texts`: `panelName`, `pageControls`, `pageScenes`, `rowVolume`, `rowSel
 |---|---|---|---|
 | Volume | `prjRC_volume` (slider), `prjRC_volume_text` | `Audio Volume Set Level` | `Status Audio Volume` |
 | Selfview | `prjRC_selfview` | `Video Selfview Set` (`Mode` On/Off, `FullscreenMode` On/Off) | `Status Video Selfview Mode` and `FullscreenMode` |
-| System | `prjRC_standby` | `Standby Deactivate` / `Standby Halfwake` / `Standby Activate` | `Status Standby State`: Off = awake, Halfwake = halfwake, Standby and EnteringStandby = standby |
-| SpeakerTrack | `prjRC_speakertrack` | `Cameras SpeakerTrack Activate` / `Deactivate` | `Status Cameras SpeakerTrack Status` (Active / Inactive) |
+| Device | `prjRC_standby` | `Standby Deactivate` / `Standby Halfwake` / `Standby Activate` | `Status Standby State`: Off = awake, Halfwake = halfwake, Standby and EnteringStandby = standby |
+| Follow speaker | `prjRC_speakertrack` | `Cameras SpeakerTrack Activate` / `Deactivate` | `Status Cameras SpeakerTrack Status` (Active / Inactive) |
 
 The SpeakerTrack row is shown only when `Status Cameras SpeakerTrack Availability` is `Available`. Only if that status can't be read does the existence of the command `Cameras SpeakerTrack Activate` decide. The macro follows the availability live and renders the panel again when it changes, adding or removing the row.
+
+When the toggle or a scene switches SpeakerTrack, the macro publishes `camera/tracking-set` with `{ on: true }` or `{ on: false }` on the macro bus. [Camera_Control](../camera-control/README.md) then ends its own tracking pause, so it doesn't switch SpeakerTrack on again later.
 
 ## Scenes
 
@@ -92,15 +94,16 @@ scenes: [
 The steps run in a fixed order. Each one is attempted even if an earlier one failed.
 
 1. Wake up (`Standby Deactivate`), only for `standby: 'awake'` and only if the device isn't awake. The scene then waits until `Status Standby State` is `Off`, at most 5 s. Then it goes on and logs it.
-2. Camera preset
-3. Volume
-4. Selfview
-5. SpeakerTrack
-6. Do Not Disturb
-7. Presentation (`Presentation Start`)
-8. Standby (`halfwake` / `standby`). It comes last because it ends the session.
+2. SpeakerTrack off, only for `speakerTrack: false`: it could move the camera away from the preset
+3. Camera preset
+4. Volume
+5. Selfview
+6. SpeakerTrack on, only for `speakerTrack: true`
+7. Do Not Disturb
+8. Presentation (`Presentation Start`)
+9. Standby (`halfwake` / `standby`). It comes last because it ends the session.
 
-A step the device can't do (SpeakerTrack on a device without it, or while it isn't available) is skipped with a log line, without an alert. A step that fails (command rejected, camera preset not found) is listed in an alert: "These steps failed: Volume, Camera preset ...".
+A step the device can't do (SpeakerTrack on a device without it, or while it isn't available) is skipped with a log line, without an alert. A step that fails (command rejected, camera preset not found) is listed in an alert: "Please set by hand: Volume, Camera view ...".
 
 Scenes aren't queued. While a scene is being applied or its PIN prompt is open, further taps on scenes are ignored with a log line, and the running scene stays highlighted.
 
@@ -135,9 +138,9 @@ For a hybrid lecture, with people in the room and others in a call, a scene can 
 
 ### `shareReminderMinutes` (0 to 30, `0` = off)
 
-If a call is active and nobody presents (`Status Conference Presentation LocalInstance` is empty) `n` minutes after the scene was applied, the macro shows one alert "Nobody is sharing" / "Share your screen so the remote side sees it." (German: "Niemand teilt den Bildschirm"). Without a call at that time, or when something is shared, nothing is shown.
+If a call is active and the far end sees no presentation (`Status Conference Presentation LocalInstance` is empty, or its `SendingMode` is `LocalOnly`) `n` minutes after the scene was applied, the macro shows one alert "Nobody is sharing" / "Share your screen so the remote side sees it." (German: "Niemand teilt den Bildschirm"). Without a call at that time, or when something is shared with the far end, nothing is shown.
 
-The reminder is cancelled when another scene is applied, the End button is pressed, the call ends or somebody shares. It fires at most once per application of the scene.
+The reminder is cancelled when another scene is applied, the End button is pressed, the call ends or somebody shares with the far end. It fires at most once per application of the scene.
 
 ### `endButton: true`
 
@@ -169,13 +172,13 @@ A PIN written as a number (`scenesPin: 4711`) is read as text. A PIN that isn't 
 
 | # | Check | Expected | Result |
 |---|---|---|---|
-| 1 | Install and enable the macro | Button "Room Control" with the Sliders icon on the home screen; `Room_Control_Storage` exists | |
-| 2 | Open the button | Pages "Controls" and "Scenes"; volume, selfview, System and SpeakerTrack show the real state | |
+| 1 | Install and enable the macro | Button "Room settings" with the Sliders icon on the home screen; `Room_Control_Storage` exists | |
+| 2 | Open the button | Pages "Controls" and "Scenes"; volume, selfview, Device and Follow speaker show the real state | |
 | 3 | Drag the volume slider | Volume follows, the number next to it changes, the slider doesn't jump back; 1.5 s after letting go it shows the volume of the device | |
 | 4 | Change the volume with the remote / touch panel | Slider and number follow within a second | |
 | 5 | Selfview Off / Small / Fullscreen | Selfview changes accordingly; the buttons follow when selfview is toggled elsewhere | |
-| 6 | System Halfwake, wake the device, then Standby, wake again | Device goes to halfwake / standby; "Awake" is selected after waking | |
-| 7 | SpeakerTrack toggle | SpeakerTrack switches; follows when changed elsewhere | |
+| 6 | Device: Ready, wake the device, then Standby, wake again | Device goes to halfwake / standby; "On" is selected after waking | |
+| 7 | Follow speaker toggle | SpeakerTrack switches; follows when changed elsewhere | |
 | 8 | Scene "Lecture" (camera preset 1 exists) | Camera moves to preset 1, volume 60, selfview off; the scene is highlighted | |
 | 9 | Change the volume after the scene (more than 2 s later) | Highlight disappears | |
 | 10 | Scene "Discussion" | Volume 50, selfview small, SpeakerTrack on; highlighted | |
@@ -183,7 +186,7 @@ A PIN written as a number (`scenesPin: 4711`) is read as text. A PIN that isn't 
 | 12 | Standby `awake` scene while the device is in standby | Device wakes first, then the other steps | |
 | 13 | `scenesPin: '4711'`, tap a scene, enter a wrong PIN, then the right PIN | A wrong PIN asks again; the right PIN applies the scene | |
 | 14 | Close the PIN prompt | Scene not applied, not highlighted | |
-| 15 | Device language German / change it live | Texts in German ("Raumsteuerung", "Steuerung", "Szenen"); panel changes without restart | |
+| 15 | Device language German / change it live | Texts in German ("Raumeinstellungen", "Steuerung", "Szenen"); panel changes without restart | |
 | 16 | Restart the macros | No second button; widgets show the real state; no log warnings | |
 | 17 | `rows: { volume: false }`, save the macro | Volume row gone, the others stay | |
 | 18 | `scenes: []`, save the macro | Page "Scenes" gone | |

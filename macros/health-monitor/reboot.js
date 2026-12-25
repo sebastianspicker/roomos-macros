@@ -86,8 +86,9 @@ export async function startReboot({ issues, caps, storage, log }) {
     const grown = uptime - stored.uptime;
     //A clock that was set back, or one that went on much faster than the uptime, has been changed (NTP): then only the uptime counts
     const clockJumped = elapsed < 0 || elapsed - grown > CLOCK_JUMP_S;
-    //What the uptime would be now if the device had not restarted; the clock may be off, so it only adds a margin
-    if (uptime < stored.uptime || (!clockJumped && elapsed - grown > UPTIME_TOLERANCE_S)) {
+    //A device that restarted has a smaller uptime, unless the stored one was very short. Only then the clock is asked: what the uptime
+    //would be now without a restart. A clock that was corrected by some minutes would look like a restart otherwise
+    if (uptime < stored.uptime || (stored.uptime <= CLOCK_JUMP_S && !clockJumped && elapsed - grown > UPTIME_TOLERANCE_S)) {
       boots++;
       log.info(`The device restarted (uptime ${formatUptime(uptime)}, ${boots} restart(s) seen)`);
       if (await isPlannedRestart(new Date())) {

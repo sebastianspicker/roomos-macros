@@ -7,6 +7,7 @@ import { PANEL_ID, PAGE_PRESETS, PAGE_CONTROL, W, COMPOSITE, SPEED_KEY, ALERT_SE
 import * as commands from './commands.js';
 import { readCameras, signature } from './cameras.js';
 import { createMotion } from './motion.js';
+import { PANEL_ORDER } from '../shared/panelOrder.js';
 
 const PAD = ['up', 'down', 'left', 'right'];
 
@@ -142,7 +143,7 @@ export function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, 
       }
       pages.push(kit.page({ id: PAGE_CONTROL, name: t('pageControl'), rows }));
     }
-    return kit.panel({ id: PANEL_ID, name: t('panelName'), location: config.location, icon: config.icon, pages });
+    return kit.panel({ id: PANEL_ID, name: t('panelName'), location: config.location, icon: config.icon, order: PANEL_ORDER.CAMERA, pages });
   }
 
   //*****[Sync]***************************/
@@ -253,8 +254,17 @@ export function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, 
   }
 
   //*****[Cameras and presets]************/
+  let stoppedOnce = false;
   let camerasBusy = false;
   let camerasAgain = false;
+
+  //Once, as soon as the cameras could be read for the first time
+  function stopMoving() {
+    if (!stoppedOnce && !camerasReadFailed) {
+      stoppedOnce = true;
+      motion.stopAll(cameras);
+    }
+  }
 
   //A camera connected or disconnected: the selector, the connectors and the panel follow
   async function refreshCameras() {
@@ -270,6 +280,7 @@ export function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, 
         camerasReadFailed = next === undefined;
         if (next !== undefined && signature(next) !== signature(cameras)) {
           cameras = next;
+          stopMoving();
           await rebuild();
         }
       } while (camerasAgain);
@@ -531,6 +542,7 @@ export function createUi({ kit, widgets, storage, i18n, log, snapshot, refresh, 
   }
 
   async function start() {
+    stopMoving();
     await refreshPresets({ rebuildOnChange: false });
     await rebuild();
   }

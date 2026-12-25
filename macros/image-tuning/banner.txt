@@ -1,5 +1,5 @@
 /********************************************************
-Image_Tuning 1-0-4
+Image_Tuning 1-1-0
 
 A panel for the image settings of the cameras: spinners for saturation, exposure, brightness, white balance and gamma
 with Auto toggles where the camera has an automatic mode, backlight compensation, black and white, looks of the
@@ -7,6 +7,13 @@ administrator and of the users, a reset to the values of the first start and an 
 Every setting is found on the device (xapi.doc); one or more cameras. English and German texts.
 
 Changelog
+1-1-0  The file holds no comments any more outside this header and the settings (smaller); The log says how to repair
+       a damaged storage macro; A device that does not answer the language read no longer stops the start; the storage
+       is also created when the list of macros failed at the start; a panel is saved again when its hash could not be
+       stored; A camera that is connected after the start gets on the panel; switching pages never saves the panel; A
+       setting whose lookup is slow at the start is looked up once more; The page "My settings" with numbered
+       memories; a fixed place among the buttons; A camera that is connected during the start is found; a new camera
+       is added once
 1-0-4  A value whose write and read-back both failed shows as unknown and can be set again
 1-0-3  A failed first panel save is tried again after a minute; after a baseline read error Reset reads it again (or says it failed)
 1-0-2  When xapi.doc does not answer, the panel of an earlier start is kept and the cameras are looked up again

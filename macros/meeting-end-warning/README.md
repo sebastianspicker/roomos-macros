@@ -6,7 +6,7 @@ An original macro (MIT License, Copyright (c) 2026 Sebastian J. Spicker, see the
 
 What you can rely on:
 
-- **A call is never ended without a tap.** Only the option "End call" of the prompt `prjMEW_fb_end` runs `Call Disconnect`. "Continue", a dismissed prompt and a prompt that timed out do nothing.
+- **A call is never ended without a tap.** Only the option "End call" of the prompt `prjMEW_fb_end` runs `Call Disconnect`. "Keep call", a dismissed prompt and a prompt that timed out do nothing.
 - Meeting titles and organizers never appear in the log. The log lines carry times only, at debug level.
 - The conditions are read when a warning is due, not remembered from earlier.
 
@@ -32,8 +32,8 @@ The configuration is at the top of the macro. Edited values take effect when you
 | `when` | `'callOrPresence'` | `'call'`: only in a call. `'callOrPresence'`: in a call, while presenting or when people are in the room. `'always'`: whenever there is a booking |
 | `alertSeconds` | `20` | How long the alert stays, 5 to 60 |
 | `sound` | `true` | Play a short sound with the alert (`Audio Sound Play`) |
-| `mentionNextBooking` | `true` | Adds "The room is booked again from HH:MM." when the next booking starts within 15 minutes of the end |
-| `endPrompt` | `false` | At the end time, if a call is still running and the next booking starts within 15 minutes: a prompt "End call" / "Continue" |
+| `mentionNextBooking` | `true` | Adds "The room is booked again from HH:MM." when the next booking starts within 15 minutes of the end. A booking that overlaps counts from the end of the current one |
+| `endPrompt` | `false` | At the end time, if a call is still running and the next booking starts within 15 minutes: a prompt "Keep call" / "End call" |
 | `language` | `'auto'` | `'auto'` follows the device language (German gives German, anything else English). `'en'` or `'de'` forces one |
 | `texts` | `{ en: {}, de: {} }` | Overrides of single texts: `alertTitle`, `alertText`, `alertTextOne`, `alertNext`, `promptTitle`, `promptText`, `optionEnd`, `optionContinue`. `{minutes}` and `{time}` are replaced |
 
@@ -63,11 +63,11 @@ If `PeoplePresence` is not available, `callOrPresence` counts only a call or a p
 
 ### Alert
 
-The macro shows `UserInterface Message Alert Display` with the title "Meeting ends soon" ("Besprechung endet bald") and the text "This meeting ends in N minutes (at HH:MM)." ("Diese Besprechung endet in N Minuten (um HH:MM Uhr)."). When `mentionNextBooking` is on and the next booking starts within 15 minutes after the end, it adds "The room is booked again from HH:MM.". HH:MM is the device local time, in 24-hour format in both languages. A failing sound or alert gives a warning in the log; the other warnings still work.
+The macro shows `UserInterface Message Alert Display` with the title "Meeting ends soon" ("Meeting endet bald") and the text "This meeting ends in N minutes (at HH:MM)." ("Dieses Meeting endet in N Minuten (um HH:MM Uhr)."). When `mentionNextBooking` is on and the next booking starts within 15 minutes after the end, it adds "The room is booked again from HH:MM.". HH:MM is the device local time, in 24-hour format in both languages. A failing sound or alert gives a warning in the log; the other warnings still work.
 
 ### endPrompt
 
-At the end time of the booking, a prompt appears if the next booking starts within 15 minutes of that end and a call is running. It has the FeedbackId `prjMEW_fb_end` (matched exactly), stays for 30 seconds and offers "End call" and "Continue". Only "End call" ends all calls (`Call Disconnect`). The macro ignores an answer that arrives without a prompt or long after it.
+At the end time of the booking, a prompt appears if the next booking starts within 15 minutes of that end and a call is running. It has the FeedbackId `prjMEW_fb_end` (matched exactly), stays for 30 seconds and offers "Keep call" and "End call". Only "End call" ends all calls (`Call Disconnect`). The macro ignores an answer that arrives without a prompt or long after it.
 
 ## ASSUMPTIONS, to verify on a device
 
@@ -78,7 +78,7 @@ Everything below is a guess from documentation, not seen on a Room 55. The tests
 - `Audio Sound Play` takes `Sound: 'Alert'`, the name of a sound. If that sound does not exist, the sound fails with a warning and the alert is still shown.
 - `Status SystemUnit State NumberOfActiveCalls` counts the calls. `Status Conference Presentation LocalInstance` is empty when nothing is shared.
 - `Status RoomAnalytics PeoplePresence` is `Yes` or `No`, and is only filled when presence detection is on.
-- `Event UserInterface Message Prompt Response` has `{ FeedbackId, OptionId }`, where `OptionId` is the number of the option (`1` = End call).
+- `Event UserInterface Message Prompt Response` has `{ FeedbackId, OptionId }`, where `OptionId` is the number of the option (`2` = End call).
 - `Call Disconnect` without arguments ends all calls.
 - The `Date` of the macro follows the device time zone (Collection_Probe, section Time, answers this). The HH:MM of the alert is its local time.
 - `Time TimeFormat` is not read. The time is always in 24-hour format.
@@ -103,8 +103,8 @@ Everything below is a guess from documentation, not seen on a Room 55. The tests
 | 14 | Device language German, `language: 'auto'` | German title and text, "um 14:00 Uhr" | |
 | 15 | `sound: false` | No sound | |
 | 16 | `alertSeconds: 5` | The alert disappears after 5 seconds | |
-| 17 | `endPrompt: true`, in a call at the end time, a booking starts within 15 minutes | Prompt "End call" / "Continue" | |
-| 18 | Tap "Continue", dismiss the prompt, or wait 30 seconds | The call goes on | |
+| 17 | `endPrompt: true`, in a call at the end time, a booking starts within 15 minutes | Prompt "Keep call" / "End call" | |
+| 18 | Tap "Keep call", dismiss the prompt, or wait 30 seconds | The call goes on | |
 | 19 | Tap "End call" | The call is disconnected | |
 | 20 | `endPrompt: true`, no next booking | No prompt | |
 | 21 | No calendar connected | One info line, no warning | |

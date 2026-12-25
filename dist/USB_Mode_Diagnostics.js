@@ -1,5 +1,5 @@
 /********************************************************
-USB_Mode_Diagnostics 1-1-2
+USB_Mode_Diagnostics 1-2-0
 
 Read-only checks for the device test of USB Mode (Room 55 with an INOGENI 4KX-PLUS, see docs/usb-mode-device-test.md).
 
@@ -14,6 +14,8 @@ Never logged: the content of macros (only the size and the top-level keys of the
 numbers and SIP or Webex addresses.
 
 Changelog
+1-2-0  The file holds no comments any more outside this header and the settings (smaller); The resolution is read from
+       the input source; Video Monitors must be Single for a PASS
 1-1-2  The list of UI extensions also logs Visibility
 1-1-1  The list of UI extensions logs only PanelId, Name, Location and Type;
        a configuration block that lacks a setting no longer stops the macro (the default is used)
@@ -45,7 +47,6 @@ SOFTWARE.
 ********************************************************/
 import xapi from 'xapi';
 
-//Configuration that is edited on the device
 //[USB_Mode_Diagnostics Configuration Start]************************/
 const config = {
   // How long the events are logged, in minutes (counted from the Events line). Then all listeners are removed and "Events end" is logged.
@@ -55,23 +56,14 @@ const config = {
 };
 //[USB_Mode_Diagnostics Configuration End]************************/
 
-//DO NOT EDIT below this LINE. You do so at your own risk :)
 
-//Tree-shaking would inline unchanged values of the object above, so a value edited on the device would have no effect.
-//Rollup must see config passed to a call that may change it. The object stays extensible (not sealed), so the macro can add
-//a default for a key that an older block lacks
 Object.assign(config, {});
 
-//Building blocks of the read-only diagnostic macros (Collection_Probe, USB_Mode_Diagnostics): a line prefix logger, scrub and redact for
-//everything that is logged, one-line or chunked output, reads that never hang, questions with stable ids, and bounded event logging.
-//The module reads nothing from the device itself and sends no command: the macros pass in what to read.
 
 const TIMEOUT_MS = 5000;
-//A logged line stays below this many characters, a longer value is split into parts of CHUNK_SIZE characters
 const LINE_LIMIT = 1000;
 const CHUNK_SIZE = 900;
 
-//Removes what must never be logged from a text: IP and MAC addresses and SIP/Webex style addresses
 function scrub(text) {
   return String(text)
     .replace(/\b\d{1,3}(\.\d{1,3}){3}\b/g, '<ip>')
@@ -83,10 +75,8 @@ function scrub(text) {
 
 const errorText = e => scrub((e && e.message !== undefined && e.message !== '') ? e.message : String(e));
 
-//Keys whose values identify the device or a person (Cameras Camera n SerialNumber / MacAddress, an IP address, a URI)
 const SECRET_KEY = /serial|address$|^ip(v[46])?$|uri$|email/i;
 
-//The value with the values of those keys replaced; texts are not scrubbed here, a version like 11.28.1.5 would look like an IP
 function redact(value) {
   if (Array.isArray(value)) {
     return value.map(redact);
@@ -109,7 +99,6 @@ function serialise(value) {
   }
 }
 
-//One line, or several lines of at most about 1000 characters: <head> (part i/n): ... (without the line prefix)
 function lines(head, value) {
   const text = serialise(value);
   const line = `${head}: ${text}`;
@@ -124,7 +113,6 @@ function lines(head, value) {
   return result;
 }
 
-//Resolves { value }, { error } or { timeout }, so one missing path or a hanging call never stops the run
 function attempt(fn, ms = TIMEOUT_MS) {
   return new Promise(resolve => {
     const timer = setTimeout(() => resolve({ timeout: true }), ms);
@@ -144,21 +132,15 @@ function attempt(fn, ms = TIMEOUT_MS) {
 const failed = result => result.timeout === true || result.error !== undefined;
 const show = result => (result.timeout ? '<timeout>' : result.error !== undefined ? `<unavailable: ${result.error}>` : result.value);
 
-//The answer of Command UserInterface Extensions List as PanelId, Name, Location, Type and Visibility of each panel: never the XML of a panel
 function panelSummary(result) {
   const panels = [].concat((result && result.Extensions && result.Extensions.Panel) || []);
   return panels.map(panel => ({ PanelId: panel.PanelId, Name: panel.Name, Location: panel.Location, Type: panel.Type, Visibility: panel.Visibility }));
 }
 
-//A whole number of at least 0, else the fallback (a wrong value in a configuration block must not break the run)
 const countOr = (value, fallback) => (Number.isInteger(value) && value >= 0 ? value : fallback);
-//Minutes (0 or more, may be fractional, at most MAX_MINUTES: a timer above 2^31-1 ms fires at once) -> milliseconds, else the fallback minutes
 const MAX_MINUTES = 1440;
 const minutesToMs = (minutes, fallback) => Math.min(typeof minutes === 'number' && Number.isFinite(minutes) && minutes >= 0 ? minutes : fallback, MAX_MINUTES) * 60000;
 
-//prefix: the text in the brackets in front of every line ([probe], [diag]).
-//ask(label, fn, ms) logs "Q<nn> <label>: <value>" and remembers whether the question was answered; fn(q) may set q.answered = false
-//to report a partial answer as unavailable. read(label, fn, ms) logs "<label>: <value>" and resolves the { value } | { error } | { timeout } result.
 function createProbe({ prefix }) {
   const questions = [];
   const say = text => console.log(`[${prefix}] ${text}`);
@@ -185,7 +167,6 @@ function createProbe({ prefix }) {
     return result;
   }
 
-  //One line per question, after all of them were asked
   function summary() {
     for (const q of questions) {
       say(`Summary ${q.id} ${q.answered ? 'answered' : 'unavailable'} ${q.label}`);
@@ -195,15 +176,12 @@ function createProbe({ prefix }) {
   return { say, out, ask, read, summary, questions };
 }
 
-//Bounded event logging. maxPerKind: at most this many lines per kind, then one line says the rest is suppressed.
-//word: the word in front of the time in the line ("Event", "Status"). endAfter() switches all listeners off after a time window.
 function createEvents(probe, { maxPerKind, word = 'Event' }) {
   const max = countOr(maxPerKind, 20);
   const counts = {};
   const offs = [];
   let listening = true;
 
-  //entry: { kind, format, word? }; subscribe(handler) registers the listener and returns the function that removes it
   function watch(entry, subscribe) {
     counts[entry.kind] = 0;
     const label = entry.word || word;
@@ -229,26 +207,22 @@ function createEvents(probe, { maxPerKind, word = 'Event' }) {
     track(subscribe(handler));
   }
 
-  //Remembers another function that removes a listener, so stop() removes it as well
   function track(off) {
     if (typeof off === 'function') {
       offs.push(off);
     }
   }
 
-  //The off switch: the listeners log nothing from now on and are removed
   function stop() {
     listening = false;
     for (const off of offs.splice(0)) {
       try {
         off();
       } catch {
-        //Already off
       }
     }
   }
 
-  //After the window: stop(), then beforeEnd() (optional, may be async), then the line "Events end"
   function endAfter(minutes, beforeEnd) {
     const end = async () => {
       stop();
@@ -265,20 +239,15 @@ function createEvents(probe, { maxPerKind, word = 'Event' }) {
   return { watch, track, stop, endAfter, isListening: () => listening };
 }
 
-//The probe of this macro: every line starts with [diag]
 
 const probe = createProbe({ prefix: 'diag' });
 
-//[diag] <label>: <value>
 const log = (label, value) => probe.out(label, value);
 
-//Reads that can hang get this long, the one that reads a whole macro more
 const READ_MS = 5000;
 const CONTENT_MS = 15000;
 
-//The reads of the diagnostics: configuration, status, macros, storage and panels. Each has a timeout and logs what it got
 
-//Configuration that USB mode or Cisco's native "Call from laptop" relies on
 const CONFIG_PATHS = [
   'Video Monitors',
   'Video Output Connector 1 MonitorRole',
@@ -317,7 +286,6 @@ const STATUS_PATHS = [
 
 const STORAGE_MACROS = ['USB_Mode_Storage', 'Memory_Storage'];
 
-//Logs "<rootName> <path>: <value>" for every path and resolves { path: { value } | { error } | { timeout } }
 async function readAll(rootName, get, paths) {
   const result = {};
   for (const path of paths) {
@@ -329,7 +297,6 @@ async function readAll(rootName, get, paths) {
 const readConfig = () => readAll('Config', path => xapi.config.get(path), CONFIG_PATHS);
 const readStatus = () => readAll('Status', path => xapi.status.get(path), STATUS_PATHS);
 
-//The macros with their Active state ({ ok, entries: [{ Name, Active }] }); only the names are logged
 async function listMacros() {
   const result = await attempt(() => xapi.command('Macros Macro Get'), READ_MS);
   if (failed(result)) {
@@ -341,10 +308,8 @@ async function listMacros() {
   return { ok: true, entries };
 }
 
-//The state of the macro runtime, logged as the device returns it
 const readRuntime = () => probe.read('Macros Runtime Status', () => xapi.command('Macros Runtime Status'), READ_MS);
 
-//Only the size and the top-level keys are logged, never the stored values. Resolves { [name]: { present, keys } }
 async function describeStorage(macros) {
   const names = macros.entries.map(macro => macro.Name);
   const result = {};
@@ -365,7 +330,6 @@ async function describeStorage(macros) {
       try {
         keys = Object.keys(JSON.parse(content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1)));
       } catch {
-        //Logged as not parseable
       }
       description = { characters: content.length, endsWithSemicolon: /;\s*$/.test(content), keys };
       result[name] = { present: true, keys };
@@ -380,14 +344,19 @@ async function describeStorage(macros) {
 
 const readPanels = () => probe.read('UserInterface Extensions List', async () => panelSummary(await xapi.command('UserInterface Extensions List')), READ_MS);
 
-//SignalState and resolution of one video input connector ({ state, resolution } as texts, undefined when not readable)
+async function readResolution(connector) {
+  const source = await attempt(() => xapi.status.get(`Video Input Connector ${connector} SourceId`), READ_MS);
+  const id = failed(source) || !/^\d+$/.test(String(source.value)) ? connector : source.value;
+  return attempt(() => xapi.status.get(`Video Input Source ${id} Resolution`), READ_MS);
+}
+
 async function readSignal(source) {
   if (source === undefined || !/^\d+$/.test(String(source))) {
     return {};
   }
   const [state, resolution] = await Promise.all([
     attempt(() => xapi.status.get(`Video Input Connector ${source} SignalState`), READ_MS),
-    attempt(() => xapi.status.get(`Video Input Connector ${source} Resolution`), READ_MS)
+    readResolution(source)
   ]);
   const size = resolution.value;
   const text = size && typeof size === 'object' && size.Width !== undefined && size.Height !== undefined
@@ -396,21 +365,17 @@ async function readSignal(source) {
   return { state: failed(state) ? undefined : state.value, resolution: text };
 }
 
-//PASS/WARN lines for the settings the planned room depends on, and the line that counts them
 
-//The value of a read for a text, or why there is none
 const text = result => (failed(result) ? show(result) : result.value);
 
-//config, status: { path: result }; signal: { state, resolution } of the DefaultSource; macros: the list of listMacros();
-//storage: the answer of describeStorage()
 function check({ config, status, signal, macros, storage }) {
   const checks = [];
   const add = (ok, line) => checks.push(`${ok ? 'PASS' : 'WARN'} ${line}`);
   const value = (results, path) => (failed(results[path]) ? undefined : results[path].value);
 
   add(value(status, 'SystemUnit ProductPlatform') === 'Room 55', `ProductPlatform is "${text(status['SystemUnit ProductPlatform'])}" (planned: Room 55)`);
-  add(value(config, 'Video Monitors') !== undefined && value(config, 'Video Monitors') !== 'Auto',
-    `Video Monitors is "${text(config['Video Monitors'])}" (USB mode needs Single, not Auto)`);
+  add(value(config, 'Video Monitors') === 'Single',
+    `Video Monitors is "${text(config['Video Monitors'])}" (the planned room needs Single; USB mode sets Dual only while it is on)`);
   add(value(config, 'UserInterface Features HideAll') === 'False', `HideAll is "${text(config['UserInterface Features HideAll'])}" (False outside USB mode)`);
   add(!failed(config['Audio Output HDMI 2 Mode']),
     'Audio Output HDMI 2 Mode exists (USB mode turns it off; otherwise set the Inogeni audio to the analog input only)');
@@ -433,9 +398,7 @@ function check({ config, status, signal, macros, storage }) {
   log('Summary', `${passed} PASS, ${checks.length - passed} WARN`);
 }
 
-//Events and status changes of the test: bounded by config.maxEventsPerKind and config.eventMinutes
 
-//type: 'event' or 'status'; word: the word in front of the time in the line
 const WATCHES = [
   { kind: 'PresentationPreviewStarted', type: 'event', path: 'PresentationPreviewStarted', word: 'Event' },
   { kind: 'PresentationPreviewStopped', type: 'event', path: 'PresentationPreviewStopped', word: 'Event' },
@@ -460,7 +423,6 @@ function watchEvents() {
   events.endAfter(config.eventMinutes);
 }
 
-//Entry point: read-only checks for the device test of USB Mode (configuration, status, macros, storage keys, panels, then events)
 
 async function run() {
   log('Start', new Date().toISOString());

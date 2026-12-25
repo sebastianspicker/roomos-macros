@@ -6,12 +6,13 @@ import { listen, guarded } from '../shared/listen.js';
 import { toSlider, fromSlider, throttle, isOn, onOff } from '../shared/widgets.js';
 import { config } from './config.js';
 import {
-  PANEL_ID, PAGES, W, URL_FEEDBACK_ID, RECENT_FEEDBACK_ID, KEY_ULTRASOUND, KEY_FOREGROUND, ALERT_SECONDS, SLIDER_THROTTLE_MS,
+  PANEL_ID, PAGES, W, URL_FEEDBACK_ID, RECENT_FEEDBACK_ID, HIDE_FEEDBACK_ID, HIDE_SECONDS, CLEAR_ECHO_MS, KEY_ULTRASOUND, KEY_FOREGROUND, ALERT_SECONDS, SLIDER_THROTTLE_MS,
   SLIDER_RESYNC_MS, DRAG_VERDICT_MS, PROMPT_SECONDS, FG_MIN, FG_MAX, FG_SCALE_MIN, FG_DEFAULT, FG_PRESETS, ULTRASOUND_FALLBACK,
   INSTALL_RETRY_MS, TAB_SWITCH_MS
 } from './constants.js';
 import { runCommand, speakerTrackDiagnostics, setForeground, clearWebData, displayWebView, showAlert } from './device.js';
 import { resolveWebInput, readHistory, rememberUrl, clearHistory, shorten, isHttpUrl, logUrl, hostAllowed } from './web.js';
+import { PANEL_ORDER } from '../shared/panelOrder.js';
 
 const PRESET_KEYS = Object.keys(FG_PRESETS);
 const FG_FIELDS = [['scale', W.fgScale], ['x', W.fgX], ['y', W.fgY], ['opacity', W.fgOpacity]];
@@ -40,6 +41,8 @@ export function createUi({ kit, widgets, gate, storage, i18n, log, settings, sup
   let fg = clampFg(FG_DEFAULT);
   let fgApplied = { ...fg };
   let presetShown;
+  //Runs while the question before "Hide all" is open
+  let hideTimer;
   //Sends that run / slider changes that wait for the PIN / a stored drag that waits for the last send
   let fgInFlight = 0;
   let fgWaiting = 0;
@@ -99,7 +102,7 @@ export function createUi({ kit, widgets, gate, storage, i18n, log, settings, sup
         pages.push(kit.page({ id, name: t(name), rows }));
       }
     }
-    return kit.panel({ id: PANEL_ID, name: t('panelName'), location: config.location, icon: config.icon, pages });
+    return kit.panel({ id: PANEL_ID, name: t('panelName'), location: config.location, icon: config.icon, order: PANEL_ORDER.SETTINGS, pages });
   }
 
   //*****[Sync]***************************/
@@ -274,21 +277,70 @@ export function createUi({ kit, widgets, gate, storage, i18n, log, settings, sup
     return writeSetting('ultrasound', target);
   }
 
-  async function setHideAll(on) {
-    //The warning comes first: once the UI is hidden it may not be seen any more
-    if (on) {
-      await showAlert(t('hideAllTitle'), t('hideAllText'), ALERT_SECONDS);
+  //*****[Hide all]***********************/
+  //Hiding the user interface takes the way back with it, so it is asked for and the question says how to undo it. The first
+  //option cancels. The toggle shows "on" while the question is open and goes back when it is not confirmed
+  async function askHideAll() {
+    const shown = await runCommand('Prompt Display', () => xapi.Command.UserInterface.Message.Prompt.Display({
+      Title: t('hideAllTitle'),
+      Text: t(config.restoreUiOnStandby ? 'hideAllStandbyText' : 'hideAllText'),
+      FeedbackId: HIDE_FEEDBACK_ID,
+      Duration: HIDE_SECONDS,
+      'Option.1': t('hideAllCancel'),
+      'Option.2': t('hideAllConfirm')
+    }));
+    if (shown) {
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(dropHideAll, HIDE_SECONDS * 1000);
     }
+    return shown;
+  }
+
+  //The question is over without a yes
+  function dropHideAll() {
+    if (hideTimer === undefined) {
+      return undefined;
+    }
+    clearTimeout(hideTimer);
+    hideTimer = undefined;
+    return resyncKey('hideAll');
+  }
+
+  async function onHideAllAnswer(optionId) {
+    if (hideTimer === undefined) {
+      return;
+    }
+    if (String(optionId) !== '2') {
+      await dropHideAll();
+      return;
+    }
+    clearTimeout(hideTimer);
+    hideTimer = undefined;
+    if (!await writeHideAll(true)) {
+      await resyncKey('hideAll');
+    }
+  }
+
+  function setHideAll(on) {
+    if (on) {
+      return askHideAll();
+    }
+    clearTimeout(hideTimer);
+    hideTimer = undefined;
+    return writeHideAll(false);
+  }
+
+  async function writeHideAll(on) {
     if (!await writeSetting('hideAll', on ? 'True' : 'False')) {
       //Nothing changed, so a call that ends later still restores what it switched off
       return false;
     }
     if (hideAll) {
       //The user decided now, so a call that ends later does not switch it again
-      await hideAll.userChanged();
+      await hideAll.userChanged(on);
     }
     if (on) {
-      log.warn({ 'Message': 'Hide all UI was switched on', 'Associated_Function': 'setHideAll()' });
+      log.warn({ 'Message': 'Hide all UI was switched on', 'Associated_Function': 'writeHideAll()' });
     }
     return true;
   }
@@ -574,7 +626,19 @@ export function createUi({ kit, widgets, gate, storage, i18n, log, settings, sup
     }
   }
 
+  //The answer may come right after the Cleared event of its prompt, so it is given a moment
+  function onPromptCleared(event) {
+    if (event && event.FeedbackId === HIDE_FEEDBACK_ID && hideTimer !== undefined) {
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(dropHideAll, CLEAR_ECHO_MS);
+    }
+  }
+
   async function onPromptResponse(event) {
+    if (event && event.FeedbackId === HIDE_FEEDBACK_ID) {
+      await onHideAllAnswer(event.OptionId);
+      return;
+    }
     if (!event || event.FeedbackId !== RECENT_FEEDBACK_ID) {
       return;
     }
@@ -602,6 +666,9 @@ export function createUi({ kit, widgets, gate, storage, i18n, log, settings, sup
   function lock(reason) {
     gate.lock();
     closeQuestions();
+    if (reason === 'standby') {
+      dropHideAll();
+    }
     log.debug({ 'Message': `The panel is locked (${reason})`, 'Associated_Function': 'lock()' });
   }
 
@@ -671,6 +738,7 @@ export function createUi({ kit, widgets, gate, storage, i18n, log, settings, sup
     listen(xapi.Event, ['UserInterface', 'Message', 'TextInput', 'Response'], guarded(log, 'TextInput Response', onTextInputResponse), log);
     listen(xapi.Event, ['UserInterface', 'Message', 'TextInput', 'Clear'], guarded(log, 'TextInput Clear', onTextInputClear), log);
     listen(xapi.Event, ['UserInterface', 'Message', 'Prompt', 'Response'], guarded(log, 'Prompt Response', onPromptResponse), log);
+    listen(xapi.Event, ['UserInterface', 'Message', 'Prompt', 'Cleared'], guarded(log, 'Prompt Cleared', onPromptCleared), log);
     listen(xapi.Event, ['UserInterface', 'Extensions', 'Event', 'PageOpened'], guarded(log, 'PageOpened', (event) => {
       if (event && OWN_PAGES.includes(event.PageId)) {
         //Another page of the panel opened: the user is switching pages, the panel stays unlocked

@@ -41,3 +41,7 @@ export const WATCHDOG_MS = 10000;
 export const GUARD_DEFAULTS = { enabled: false, onlyInCall: true, levelThreshold: 30, holdSeconds: 2, cooldownSeconds: 30, connectors: 'auto', offerUnmute: true };
 export const LOCATIONS = ['HomeScreen', 'HomeScreenAndCallControls'];
 export const COLOR_REGEX = /^#[0-9A-Fa-f]{6}$/;
+//The pauses before the next tries to mute after a restart in privacy (the first try has none)
+export const REMUTE_PAUSES_MS = [2000, 5000];
+//The pauses before the next tries to undo what is left of a privacy mode that has ended
+export const UNDO_PAUSES_MS = [10000, 60000, 300000];

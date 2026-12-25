@@ -4,7 +4,7 @@ import { PIN_TEXTS } from '../shared/pin.js';
 export const texts = {
   en: {
     ...PIN_TEXTS.en,
-    panelName: 'Settings Pro',
+    panelName: 'AV settings',
     pageGeneral: 'General',
     pageAudio: 'Audio',
     pageImmersive: 'Immersive Share',
@@ -29,10 +29,10 @@ export const texts = {
     buttonOpen: 'Open...',
     buttonRecent: 'Recent',
     buttonClear: 'Clear web data',
-    presetCenter: 'Center',
+    presetCenter: 'Centre',
     presetBottomLeft: 'Bottom left',
     presetBottomRight: 'Bottom right',
-    alertTitle: 'Settings Pro',
+    alertTitle: 'AV settings',
     commandFailedText: 'The command failed: {what}',
     urlTitle: 'Open a web page',
     urlText: 'Enter a web address or a search term.',
@@ -52,12 +52,15 @@ export const texts = {
     debuggingTitle: 'Remote debugging is on',
     debuggingText: 'Remote debugging gives access to everything in the web engine. It switches itself off after {minutes} minutes.',
     debuggingFailedText: 'Remote debugging could not be switched on.',
-    hideAllTitle: 'The user interface will be hidden',
-    hideAllText: 'Hide all UI will be switched on. To undo: web interface (UserInterface > Features > HideAll) or xConfiguration UserInterface Features HideAll: False'
+    hideAllTitle: 'Hide the whole user interface?',
+    hideAllCancel: 'Cancel',
+    hideAllConfirm: 'Hide all',
+    hideAllText: 'The panel is gone after this. To undo: web interface (UserInterface > Features > HideAll) or xConfiguration UserInterface Features HideAll: False',
+    hideAllStandbyText: 'The panel is gone after this, until the device goes into standby. To undo it earlier, use the web interface (UserInterface > Features > HideAll).'
   },
   de: {
     ...PIN_TEXTS.de,
-    panelName: 'Einstellungen Pro',
+    panelName: 'Technik-Einstellungen',
     pageGeneral: 'Allgemein',
     pageAudio: 'Audio',
     pageImmersive: 'Immersive Share',
@@ -85,7 +88,7 @@ export const texts = {
     presetCenter: 'Mitte',
     presetBottomLeft: 'Unten links',
     presetBottomRight: 'Unten rechts',
-    alertTitle: 'Einstellungen Pro',
+    alertTitle: 'Technik-Einstellungen',
     commandFailedText: 'Der Befehl ist fehlgeschlagen: {what}',
     urlTitle: 'Webseite öffnen',
     urlText: 'Webadresse oder Suchbegriff eingeben.',
@@ -105,7 +108,10 @@ export const texts = {
     debuggingTitle: 'Remote-Debugging ist an',
     debuggingText: 'Remote-Debugging gibt Zugriff auf alles in der Web-Engine. Es schaltet sich nach {minutes} Minuten selbst aus.',
     debuggingFailedText: 'Remote-Debugging konnte nicht eingeschaltet werden.',
-    hideAllTitle: 'Die Oberfläche wird ausgeblendet',
-    hideAllText: 'Die Oberfläche wird ausgeblendet. Rückgängig: Weboberfläche (UserInterface > Features > HideAll) oder xConfiguration UserInterface Features HideAll: False'
+    hideAllTitle: 'Gesamte Oberfläche ausblenden?',
+    hideAllCancel: 'Abbrechen',
+    hideAllConfirm: 'Alles ausblenden',
+    hideAllText: 'Danach ist das Panel weg. Rückgängig: Weboberfläche (UserInterface > Features > HideAll) oder xConfiguration UserInterface Features HideAll: False',
+    hideAllStandbyText: 'Danach ist das Panel weg, bis das Gerät in Standby geht. Früher zurück geht es in der Weboberfläche (UserInterface > Features > HideAll).'
   }
 };

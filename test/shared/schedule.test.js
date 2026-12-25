@@ -122,9 +122,9 @@ test('a job that wakes up within the grace period still runs', async () => {
   const { clock, scheduler } = await setup();
   const times = [];
   scheduler.atTime({ name: 'night', time: '03:00', fn: () => { times.push(stamp(new Date())); } });
-  await clock.set('2026-10-22T02:02:00');
+  await clock.set('2026-10-22T03:02:00');
   await clock.advance(HOUR);
-  assert.deepEqual(times, ['2026-10-22 3:2']);
+  assert.deepEqual(times, ['2026-10-22 3:4']);
   assert.deepEqual(capture.calls.filter(c => c.level === 'info'), []);
 });
 
@@ -308,4 +308,30 @@ test('a clock that goes back far before the run plans the target again from now'
   assert.deepEqual(times, []);
   await clock.advance(24 * HOUR);
   assert.deepEqual(times, ['2026-10-20 9:0']);
+});
+
+test('a clock that is corrected after a boot does not skip the job of that hour', async () => {
+  const { clock, scheduler } = await setup();
+  await clock.set(local(21, 6, 20).getTime());
+  let runs = 0;
+  scheduler.atTime({ name: 'job', time: '07:00', fn: () => { runs++; } });
+  //the device started with a clock that was 38 minutes behind
+  await clock.advance(MINUTE);
+  await clock.set(clock.now + 38 * MINUTE);
+  await clock.advance(10 * MINUTE);
+  assert.equal(runs, 1);
+});
+
+test('a run in a wrong future does not block the later ones', async () => {
+  const { clock, scheduler } = await setup();
+  const DAY = 24 * HOUR;
+  //400 days ahead
+  await clock.set(local(421, 6, 50).getTime());
+  let runs = 0;
+  scheduler.atTime({ name: 'job', time: '07:00', fn: () => { runs++; } });
+  await clock.advance(HOUR);
+  assert.equal(runs, 1);
+  await clock.set(local(21, 7, 50).getTime());
+  await clock.advance(2 * DAY);
+  assert.equal(runs, 3);
 });

@@ -1,20 +1,26 @@
 //Panels, alerts and prompts shown on the device
 import xapi from 'xapi';
 import { config, texts } from './config.js';
-import { PANEL_ENABLE, PANEL_DISABLE, PIN_FEEDBACK_ID } from './constants.js';
+import { PANEL_ENABLE, PANEL_DISABLE, PIN_FEEDBACK_ID, WELCOME_FEEDBACK_ID } from './constants.js';
 import { state } from './state.js';
 import { t, detectLanguage } from './i18n.js';
 import { attempt, escapeXml, isPlainObject, queueTransition } from './xapiUtils.js';
+import { PANEL_ORDER } from '../shared/panelOrder.js';
 
 //*****[UI]**********************************************************/
-export function panelXml(name, color) {
+//Only one of the two buttons is visible, so they share the first place of the home screen
+const panelFields = (name, color) => ({ Order: String(PANEL_ORDER.USB_MODE), Location: 'HomeScreen', Icon: 'Laptop', Color: color, Name: name });
+
+export function panelXml(fields) {
   return `<Extensions>
+          <Version>1.11</Version>
           <Panel>
+            <Order>${fields.Order}</Order>
             <Origin>local</Origin>
-            <Type>Home</Type>
-            <Icon>Input</Icon>
-            <Color>${color}</Color>
-            <Name>${escapeXml(name)}</Name>
+            <Location>${fields.Location}</Location>
+            <Icon>${fields.Icon}</Icon>
+            <Color>${fields.Color}</Color>
+            <Name>${escapeXml(fields.Name)}</Name>
             <ActivityType>Custom</ActivityType>
           </Panel>
         </Extensions>`;
@@ -51,15 +57,21 @@ export async function listOtherPanels() {
     .map(panel => String(panel.PanelId));
 }
 
-//Checked on every start, so the button names follow the configured language; unchanged panels are not saved again
+//ASSUMPTION, to verify on a device: UserInterface Extensions List gives Order, Location, Icon, Color and Name of a panel. A field that
+//is not in the list counts as unchanged
+const sameField = (listed, wanted) => listed === undefined || String(listed).toLowerCase() === wanted.toLowerCase();
+
+//Checked on every start, so a new language, name, icon, colour or place reaches a room that has the buttons already; unchanged panels
+//are not saved again. White on both colours has a contrast of at least 5:1
 export async function savePanels() {
   const panels = await listPanels();
-  for (const [panelId, key, color] of [[PANEL_ENABLE, 'panelEnable', '#335A9A'], [PANEL_DISABLE, 'panelDisable', '#FFA300']]) {
+  for (const [panelId, key, color] of [[PANEL_ENABLE, 'panelEnable', '#335A9A'], [PANEL_DISABLE, 'panelDisable', '#B45309']]) {
+    const fields = panelFields(t(key), color);
     const existing = panels && panels.find(panel => panel.PanelId === panelId);
-    if (existing && existing.Name === t(key)) {
+    if (existing && Object.keys(fields).every(field => sameField(existing[field], fields[field]))) {
       continue;
     }
-    await attempt('savePanels()', 'Saving panel', () => xapi.Command.UserInterface.Extensions.Panel.Save({ PanelId: panelId }, panelXml(t(key), color)));
+    await attempt('savePanels()', 'Saving panel', () => xapi.Command.UserInterface.Extensions.Panel.Save({ PanelId: panelId }, panelXml(fields)));
   }
 }
 
@@ -143,16 +155,28 @@ export function showMonitorsAutoAlert() {
   return showAlert('monitorsAutoTitle', 'monitorsAutoText', 30);
 }
 
+let welcomeUntil = 0;
+
 export function showWelcomePrompt() {
   if (state.firstTimeSetup || !config.welcomePrompt.enabled) {
     return;
   }
+  welcomeUntil = Date.now() + config.welcomePrompt.duration * 1000;
   attempt('showWelcomePrompt()', 'Prompt', () => xapi.Command.UserInterface.Message.Prompt.Display({
     Title: t('welcomeTitle'),
     Text: t('welcomeText'),
     Duration: config.welcomePrompt.duration,
+    FeedbackId: WELCOME_FEEDBACK_ID,
     'Option.1': t('welcomeDismiss')
   }));
+}
+
+//USB mode ended while its welcome prompt may still be on the screen
+export function clearWelcomePrompt() {
+  if (Date.now() < welcomeUntil) {
+    welcomeUntil = 0;
+    attempt('clearWelcomePrompt()', 'Prompt Clear', () => xapi.Command.UserInterface.Message.Prompt.Clear({ FeedbackId: WELCOME_FEEDBACK_ID }));
+  }
 }
 
 export function showPinPrompt(title) {

@@ -110,14 +110,20 @@ async function resolveSetting(key, id, single, caps, log, override) {
 
 //Resolves { cameras: [{ id, settings }], connected } of the cameras to tune: config.cameras, or every connected camera. A camera without
 //any setting is left out; connected is false when no camera to tune is connected (the start waits for one)
-export async function resolveCameras({ caps, log }) {
+//known: ids that were looked at already (a later look): they are left out, and nothing is said about cameras that are not connected.
+//ids: the cameras that were looked at now
+export async function resolveCameras({ caps, log, known = [] }) {
   const connected = await discoverCameras(log);
   let ids;
+  if (connected === undefined && known.length > 0) {
+    //A later look that cannot read the cameras found nothing
+    return { cameras: [], ids: [], connected: false };
+  }
   if (connected === undefined) {
     ids = config.cameras.length > 0 ? config.cameras : ['1'];
   } else if (config.cameras.length > 0) {
     ids = config.cameras.filter((id) => {
-      if (!connected.includes(id)) {
+      if (!connected.includes(id) && known.length === 0) {
         log.warn({ 'Message': `cameras: camera ${id} is not connected, it is skipped`, 'Associated_Function': 'resolveCameras()' });
       }
       return connected.includes(id);
@@ -127,7 +133,8 @@ export async function resolveCameras({ caps, log }) {
   }
   const cameras = [];
   const warned = [];
-  for (const id of ids) {
+  const wanted = ids.filter((id) => !known.includes(id));
+  for (const id of wanted) {
     const settings = [];
     for (const key of config.settings) {
       const setting = await resolveSetting(key, id, ids.length === 1, caps, log, overrideFor(key, id, ids, warned, log));
@@ -141,5 +148,5 @@ export async function resolveCameras({ caps, log }) {
       log.info({ 'Message': `Camera ${id} has no image setting that this macro can change, it is left out` });
     }
   }
-  return { cameras, connected: ids.length > 0 };
+  return { cameras, ids: wanted, connected: ids.length > 0 };
 }

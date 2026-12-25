@@ -1,5 +1,5 @@
 /********************************************************
-Soft_Mute 1-1-5
+Soft_Mute 1-2-0
 
 Mutes and unmutes the microphones of a Cisco device outside calls with a button on the home screen
 (Audio Microphones ToggleMute). The button shows the live state in its name and colour. Optional: keep the
@@ -7,6 +7,15 @@ microphones muted after a call, mute on wake from standby, and a privacy mode (m
 Do Not Disturb). English and German texts.
 
 Changelog
+1-2-0  The file holds no comments any more outside this header and the settings (smaller); Privacy stays on when the
+       device unmutes at the end of a call, and stays off when the microphones cannot be muted; The log says how to
+       repair a damaged storage macro; A device that does not answer the language read no longer stops the start; the
+       storage is also created when the list of macros failed at the start; a panel is saved again when its hash could
+       not be stored; New option privacy.endOnStandby; Do Not Disturb of the privacy mode starts anew after a restart;
+       The buttons say "Mic is on" and "Mic is off"; the hint of Mute_Guard offers "Stay muted" first; privacy has an
+       icon of its own; a fixed place among the buttons; After a restart in privacy the microphones are muted in every
+       case, with three tries; endOnStandby waits for Standby and is on by
+       default; The privacy button shows off as soon as the microphones are live
 1-1-5  Privacy mode renews Do Not Disturb every 23 hours, so it does not run out while privacy is on;
        Mute_Guard reads the microphone connectors again after 60 s when the read failed
 1-1-4  Privacy mode mutes the video and sets Do Not Disturb when their status cannot be read, and muteVideo and doNotDisturb default to true when missing;

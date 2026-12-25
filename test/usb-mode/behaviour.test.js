@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   boot, cleanup, until, quiesce, settle, click, hasCommand, usbState, usbStore, storageWith, room55StoredDefaults,
-  timers, assertNoUnexpectedLogs, storedBoot, usbConfig, replaceIn, bootEnabled,
+  timers, assertNoUnexpectedLogs, storedBoot, usbConfig, replaceIn, bootEnabled, alertTitles,
   ENABLE, DISABLE, ALERT, ALERT_CLEAR, PANEL_UPDATE, PANEL_SAVE, PRESENTING
 } from './harness.js';
 import { parseStoreContent } from '../../scripts/simulator/xapiMock.js';
@@ -10,7 +10,7 @@ import { parseStoreContent } from '../../scripts/simulator/xapiMock.js';
 after(cleanup);
 
 const T = { timeout: 30000 };
-const MISSING_SOURCE = 'No HDMI Input Detected';
+const MISSING_SOURCE = 'No HDMI signal';
 
 const missingSourceAlerts = (mock) => mock.commandsOf(ALERT).filter((c) => c.args?.Title === MISSING_SOURCE);
 
@@ -437,14 +437,14 @@ test('a runtime language switch saves the panels in the new language', T, async 
   mock.config.set('UserInterface Language', 'German');
   mock.emit('UserInterface Language');
   await until(
-    () => mock.commandsOf(PANEL_SAVE).some((c) => c.body?.includes('USB-Modus aktivieren')),
+    () => mock.commandsOf(PANEL_SAVE).some((c) => c.body?.includes('Meeting am Laptop')),
     { message: 'German panel save body' }
   );
 });
 
 test('a failed first time setup clears the alert and leaves the macro not ready', T, async () => {
   const mock = await boot({
-    edit: replaceIn("const version = '2-6-2';", "globalThis.__xapi.failCommand('macros macro save');\nconst version = '2-6-2';")
+    edit: replaceIn("const version = '", "globalThis.__xapi.failCommand('macros macro save');\nconst version = '")
   });
   await until(() => hasCommand(mock, ALERT_CLEAR), { message: 'setup alert cleared' });
   await quiesce(mock);
@@ -483,4 +483,38 @@ test('a hanging transition is given up and the next one runs', T, async () => {
   click(mock, ENABLE);
   await until(() => usbState(mock) === true, { message: 'Enable runs after the hanging transition' });
   hold.release();
+});
+
+//*****[A call is running]*****/
+for (const [label, path] of [['active', 'SystemUnit State NumberOfActiveCalls'], ['in progress', 'SystemUnit State NumberOfInProgressCalls']]) {
+  test(`Enable during a call that is ${label} changes nothing and says why`, T, async () => {
+    const mock = await boot({ ...storedBoot(false), status: { [path]: '1' } });
+    await settle(mock);
+    const mark = mock.commands.length;
+    const sets = mock.configLog.length;
+    click(mock, ENABLE);
+    await quiesce(mock);
+    assert.deepEqual(alertTitles(mock, mark), ['A call is running']);
+    assert.equal(mock.configLog.length, sets, 'no configuration change');
+    for (const key of ['audio microphones unmute', 'presentation start']) {
+      assert.ok(!mock.commands.slice(mark).some((c) => c.key === key), `no ${key}`);
+    }
+    //a macro that asked during the check got "on" as the answer, so the state is published again
+    const states = mock.commands.slice(mark).filter((c) => c.key === 'message send').map((c) => JSON.parse(c.args.Text)).filter((m) => m.topic === 'usb-mode/state');
+    assert.deepEqual(states.map((m) => m.data), [{ active: false }]);
+    mock.setStatus(path, '0');
+    click(mock, ENABLE);
+    await until(() => usbState(mock) === true, { message: 'USB mode on after the call' });
+    await quiesce(mock);
+  });
+}
+
+test('the welcome prompt is taken down when USB mode ends while it is on the screen', T, async () => {
+  const mock = await bootEnabled();
+  const prompt = mock.commandsOf('userinterface message prompt display').at(-1).args;
+  assert.equal(prompt.FeedbackId, 'prjUSB_feedback_welcome');
+  click(mock, DISABLE);
+  await until(() => usbState(mock) === false, { message: 'USB mode off' });
+  await quiesce(mock);
+  assert.deepEqual(mock.commandsOf('userinterface message prompt clear').map((c) => c.args), [{ FeedbackId: 'prjUSB_feedback_welcome' }]);
 });

@@ -60,6 +60,6 @@ export const MACROS = ENTRIES.map(macro => ({
 }));
 
 //Size budgets, shared by scripts/size.js (npm run size) and the size test of test/collection/contract.test.js
-export const BUNDLE_BUDGET_KB = 150;
-//The whole of dist/. The assumed macro storage of a device is 2 MB; this leaves about 48 KB of it for the storage macros
-export const COLLECTION_BUDGET_KB = 2000;
+export const BUNDLE_BUDGET_KB = 135;
+//The whole of dist/. The assumed macro storage of a device is 2 MB; this leaves about 300 KB of it for the storage macros and others
+export const COLLECTION_BUDGET_KB = 1740;

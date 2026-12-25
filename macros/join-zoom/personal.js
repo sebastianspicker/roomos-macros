@@ -3,17 +3,20 @@ import { isPlainObject } from '../shared/xapi.js';
 import { config } from './config.js';
 import { FB, PERSONAL_KEY } from './constants.js';
 
-//A personal input that nobody answers is taken down after this long (seconds)
+//A personal input or question that nobody answers is taken down after this long (seconds)
 const PERSONAL_INPUT_SECONDS = 120;
 const emptyRoom = () => ({ meetingId: '', passcode: '', hostKey: '' });
 
-export function createPersonal({ storage, prompts, rules, dialer, gate, i18n, log, onChange }) {
+export function createPersonal({ storage, prompts, rules, dialer, gate, i18n, log, onChange, onAsk }) {
   const t = i18n.t;
   let room = emptyRoom();
   //A room that could not be read is never overwritten
   let loaded = false;
   //The fields whose input was opened after the PIN: an answer for another field is not stored
   const armed = new Set();
+  //The question before the room is deleted was shown after the PIN, at most PERSONAL_INPUT_SECONDS ago
+  let clearing = false;
+  let clearTimer;
 
   const fields = {
     meetingId: { fb: FB.personalMeetingId, title: 'personalIdTitle', text: 'personalIdText', placeholder: 'meetingIdPlaceholder', error: 'meetingIdError', valid: rules.meetingId, type: () => 'Numeric' },
@@ -66,6 +69,8 @@ export function createPersonal({ storage, prompts, rules, dialer, gate, i18n, lo
   const allowed = () => (gate ? gate.request({ fresh: true }) : Promise.resolve(true));
 
   function ask(name, error = false) {
+    //The idle timer of the form takes every input down, so it starts again with this one
+    onAsk();
     const field = fields[name];
     const vars = { submit: t('save'), ...config.meetingIdDigits };
     return prompts.input({
@@ -83,6 +88,8 @@ export function createPersonal({ storage, prompts, rules, dialer, gate, i18n, lo
   //The form was reset (standby, last call ended): an answer that comes later is not stored
   function disarm() {
     armed.clear();
+    clearing = false;
+    clearTimeout(clearTimer);
   }
 
   //One of the three "Store ..." buttons
@@ -98,8 +105,29 @@ export function createPersonal({ storage, prompts, rules, dialer, gate, i18n, lo
     if (!await allowed()) {
       return;
     }
-    //Nothing is kept: the stored entry is replaced by null, which reads as "no personal room"
-    await save(null);
+    onAsk();
+    clearing = await prompts.choice({
+      id: FB.personalClear, title: t('personalClearTitle'), text: t('personalClearText'), options: [t('dismiss'), t('optionDelete')],
+      duration: PERSONAL_INPUT_SECONDS
+    });
+    //The PIN was entered for this question only: an answer that comes later is somebody else's
+    clearTimeout(clearTimer);
+    clearTimer = setTimeout(() => { clearing = false; }, PERSONAL_INPUT_SECONDS * 1000);
+  }
+
+  //The answer of that question. Resolves true when the FeedbackId is the one of it
+  async function onChoice(feedbackId, optionId) {
+    if (feedbackId !== FB.personalClear) {
+      return false;
+    }
+    prompts.answered(feedbackId);
+    const asked = clearing;
+    clearing = false;
+    if (asked && String(optionId) === '2') {
+      //Nothing is kept: the stored entry is replaced by null, which reads as "no personal room"
+      await save(null);
+    }
+    return true;
   }
 
   //Starts the personal room as host
@@ -164,5 +192,8 @@ export function createPersonal({ storage, prompts, rules, dialer, gate, i18n, lo
     };
   }
 
-  return { load, store, clear, disarm, startRoom, onInput, onClear, info, isSet: () => room.meetingId !== '' };
+  //What the saved panel shows until the values are set: the panel stays on the device, so it never holds the meeting ID
+  const emptyInfo = () => ({ id: t('personalIdNotSet'), passcode: t('notSet'), hostKey: t('notSet') });
+
+  return { load, store, clear, disarm, startRoom, onInput, onClear, onChoice, info, emptyInfo, isSet: () => room.meetingId !== '' };
 }

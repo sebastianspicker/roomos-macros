@@ -59,7 +59,7 @@ test('the PIN is never logged: not the right one, not the wrong ones, not after 
 
 test('dist carries the credit', () => {
   const code = fs.readFileSync(path.join(ROOT, 'dist', 'Settings_Pro.js'), 'utf8');
-  assert.ok(code.includes('Settings Pro'));
+  assert.ok(code.includes("Based on the 'Settings Pro' sample"));
   assert.ok(code.includes('Copyright (c) 2018 Cisco Systems'));
   assert.ok(code.includes('Rewrite: Sebastian J. Spicker'));
 });

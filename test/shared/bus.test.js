@@ -23,7 +23,7 @@ const envelope = (from, topic, data) => JSON.stringify({ v: 1, from, topic, data
 const sent = (mock) => mock.recordsOf('message send').map(r => JSON.parse(r.args.Text));
 
 test('the topics are exported', () => {
-  assert.deepEqual(TOPICS, { USB_MODE: 'usb-mode/state', PRIVACY: 'privacy/state', ROOM_RESET: 'room-reset/done', ROOM_RESET_REQUEST: 'room-reset/request', SCHEDULER_REBOOT: 'scheduler/reboot', ROOM_OCCUPIED: 'room/occupied' });
+  assert.deepEqual(TOPICS, { USB_MODE: 'usb-mode/state', PRIVACY: 'privacy/state', ROOM_RESET: 'room-reset/done', ROOM_RESET_REQUEST: 'room-reset/request', SCHEDULER_REBOOT: 'scheduler/reboot', ROOM_OCCUPIED: 'room/occupied', TRACKING_SET: 'camera/tracking-set' });
 });
 
 test('a message from another macro is delivered with its sender, own messages are ignored', async () => {

@@ -123,6 +123,7 @@ The shared delivery handles an answer that cannot be delivered like a Help_Butto
 - At start the log says once what is wrong with the setup, for example `HttpClient Mode is "Off", so no HTTP request is sent. Fix: xConfiguration HttpClient Mode: On`.
 - An answer that fails (no connection, timeout, HTTP 429 or 5xx) stays in the outbox in `Call_Feedback_Storage`. It is tried again after 5 minutes, then after 15, then every 60 minutes, also after a restart of the macro. **Queued answers are kept until they are delivered or until they expire after 24 hours** (one warning with the count).
 - An answer the server refuses for good (other 4xx) is dropped, and the outbox logs an error.
+- Each target has its own queue and its own pauses, so one that is down does not hold up the others.
 - The outbox keeps at most 20 answers. When it is full, the oldest are dropped.
 - During an outage the log shows one warning at the first failure, one per hour, and one line when delivery works again.
 

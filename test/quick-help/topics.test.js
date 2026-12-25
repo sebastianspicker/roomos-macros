@@ -13,7 +13,7 @@ test('the default configuration installs the Laptop / HDMI page; the contact top
   assert.deepEqual(pagesOf(run.mock), ['Laptop / HDMI']);
   assert.deepEqual(pageIds(run.mock), ['prjQH_page_laptop']);
   assert.equal(run.mock.panelXml.size, 1);
-  assert.match(xmlOf(run.mock), /<Location>HomeScreen<\/Location><Icon>Help<\/Icon><Name>Room guide<\/Name>/);
+  assert.match(xmlOf(run.mock), /<Location>HomeScreen<\/Location><Icon>Info<\/Icon><Name>Instructions<\/Name>/);
   assert.equal(logsOf(run.mock, 'warn').length, 0);
   assertContract(run.mock, { prefix: PREFIX });
 });
@@ -21,14 +21,14 @@ test('the default configuration installs the Laptop / HDMI page; the contact top
 test('built-in topics appear only for installed macros, in a fixed order, one page each', async () => {
   const run = await boot({ ...withMacros('usbmode', 'zoom', 'sip', 'report', 'reset'), macros: { ...withMacros('usbmode', 'zoom', 'sip', 'report', 'reset').macros, Other: '/* */' } });
   assert.deepEqual(pagesOf(run.mock), [
-    'USB mode / laptop as camera', 'Join a Zoom meeting', 'Join a video conference', 'Report a problem', 'After the meeting', 'Laptop / HDMI'
+    'Meeting on my laptop', 'Join a Zoom meeting', 'Join a SIP meeting', 'Report a problem', 'After the meeting', 'Laptop / HDMI'
   ]);
   assert.deepEqual(pageIds(run.mock).slice(0, 2), ['prjQH_page_usbmode', 'prjQH_page_zoom']);
-  assert.ok(textsOf(run.mock).includes('Tap \'Enable USB Mode\' on the home screen.'));
+  assert.ok(textsOf(run.mock).includes('When you are done, tap \'End laptop mode\'.'));
   assertContract(run.mock, { prefix: PREFIX });
 
   const few = await boot(withMacros('usbmode', 'zoom'));
-  assert.deepEqual(pagesOf(few.mock), ['USB mode / laptop as camera', 'Join a Zoom meeting', 'Laptop / HDMI']);
+  assert.deepEqual(pagesOf(few.mock), ['Meeting on my laptop', 'Join a Zoom meeting', 'Laptop / HDMI']);
 });
 
 test('the macro list is read without content', async () => {
@@ -54,7 +54,7 @@ test('no topic left: no panel is saved', async () => {
 });
 
 test('no topic left: a panel from an earlier start is removed', async () => {
-  const run = await boot({ overrides: { hideTopics: ['laptop'] }, panels: [{ PanelId: PANEL, Name: 'Room guide' }] });
+  const run = await boot({ overrides: { hideTopics: ['laptop'] }, panels: [{ PanelId: PANEL, Name: 'Instructions' }] });
   assert.equal(run.mock.commandsOf('userinterface extensions panel save').length, 0);
   assert.deepEqual(run.mock.commandsOf('userinterface extensions panel remove').map((c) => c.args), [{ PanelId: PANEL }]);
   assert.equal(run.mock.panels.has(PANEL), false);
@@ -84,7 +84,7 @@ test('German texts when the device speaks German; the text of the other language
   assert.ok(textsOf(run.mock).includes('Ansprechpartner: Front desk'));
   assert.ok(textsOf(run.mock).includes('Erreichbar: Mo-Fr 8-17 Uhr'));
   assert.ok(textsOf(run.mock).includes('English line'));
-  assert.match(xmlOf(run.mock), /<Name>Raumhilfe<\/Name>/);
+  assert.match(xmlOf(run.mock), /<Name>Anleitung<\/Name>/);
 });
 
 test('texts can be overridden', async () => {
@@ -147,4 +147,10 @@ test('the location can be changed', async () => {
   const run = await boot({ overrides: { location: 'ControlPanel' } });
   assert.match(xmlOf(run.mock), /<Location>ControlPanel<\/Location>/);
   assert.equal(PANEL, 'prjQH_panel');
+});
+
+test('an own topic that replaces a built-in one is not cut when the topics do not fit', async () => {
+  const own = [{ ...topic('zoom'), title: { en: 'Our Zoom', de: 'Unser Zoom' } }, ...Array.from({ length: 7 }, (_v, i) => topic(`t${i}`))];
+  const run = await boot({ overrides: { topics: own }, ...withMacros('usbmode', 'zoom') });
+  assert.deepEqual(pageIds(run.mock).sort(), own.map((t) => `prjQH_page_${t.id}`).sort());
 });

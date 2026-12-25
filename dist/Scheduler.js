@@ -1,5 +1,5 @@
 /********************************************************
-Scheduler 1-0-3
+Scheduler 1-1-0
 
 Timed housekeeping for a Cisco RoomOS device, with three jobs that all do nothing until they are configured: a nightly
 reboot inside a time window (only when the room is idle and the device has been up for some hours), standby at fixed
@@ -9,6 +9,11 @@ neither USB mode nor privacy mode is active. A reboot is written to the storage 
 cannot repeat.
 
 Changelog
+1-1-0  The file holds no comments any more outside this header and the settings (smaller); The log says how to repair
+       a damaged storage macro; the storage is also created when the list of macros failed at the start; A job is not
+       lost when the clock is corrected after a boot; A waiting profile leaves a path alone that a later one set;
+       profiles wait for USB mode also with noUsbMode false; an unknown presence is named; A later profile that was
+       skipped holds nothing back; USB mode is asked again before a profile changes one of its settings
 1-0-3  The unused option language and the stored lastProfile are gone (an old block with language gets an unknown-key warning)
 1-0-2  A query for a retained state (USB mode, privacy mode) that comes within a second of the last answer is answered once that second is over
        instead of being dropped, so a macro that starts after another one still learns the state;
@@ -49,7 +54,6 @@ Script Dependencies:
 ********************************************************/
 import xapi from 'xapi';
 
-//Configuration that is edited on the device
 //[Scheduler Configuration Start]************************/
 const config = {
   // The nightly reboot. Off by default. The device restarts once per window, only when the room is idle (see idle below) and
@@ -91,16 +95,10 @@ const config = {
 };
 //[Scheduler Configuration End]************************/
 
-//DO NOT EDIT below this LINE. You do so at your own risk :)
 
-//Tree-shaking would inline unchanged values of the object above, so a value edited on the device would have no effect.
-//Rollup must see config passed to a call that may change it. The object stays extensible (not sealed), so the macro can add
-//a default for a key that an older block lacks
 Object.assign(config, {});
 
-//Generic helpers around the xAPI, shared by the bundled macros: sleep, key paths, safe config access and the transition queue
 
-//*****[Helpers]************************/
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -113,7 +111,6 @@ function hasOwn(obj, key) {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-//The deadline is a chain of short timers rather than one long one, so it also holds when timers fire early
 const TIMEOUT_TICK_MS = 500;
 
 function withTimeout(promise, ms, label) {
@@ -140,12 +137,10 @@ function withTimeout(promise, ms, label) {
   });
 }
 
-//'Video Output Connector 2 MonitorRole' -> xapi.Config.Video.Output.Connector[2].MonitorRole
 function configNode(path) {
   return path.split(' ').reduce((node, part) => node[part], xapi.Config);
 }
 
-//Runs one xAPI call; a failure is logged and resolves undefined so the calling sequence carries on
 async function attempt(context, description, task) {
   try {
     return await task();
@@ -155,24 +150,20 @@ async function attempt(context, description, task) {
   }
 }
 
-//A macro's data in its own storage macro ("var memory = {...}", one entry per macro), and a one-time legacy migration
 
 const STORAGE_MAX_LENGTH = 512 * 1024;
 const STORAGE_TIMEOUT_MS = 15000;
 const STORAGE_WRITE_ATTEMPTS = 3;
 const PARSE_ATTEMPTS = 50;
 const KEY_REGEX = /^[A-Za-z0-9_.$-]{1,128}$/;
-//Object property names that would reach the prototype of the storage object; never used as a macro name
 const RESERVED_NAMES = ['__proto__', 'constructor', 'prototype'];
 
-//code 'NOT_FOUND': the key is not stored; 'STORAGE_ERROR': the storage macro could not be read, parsed or written
 function storageError(message, code = 'STORAGE_ERROR') {
   const error = new Error(message);
   error.code = code;
   return error;
 }
 
-//"var memory = {...}" with or without ";" (Join Zoom writes it); the object ends at one of the last '}' (skips a trailing comment)
 function parseStore(content, name) {
   if (content.length > STORAGE_MAX_LENGTH) {
     throw storageError(`${name} is larger than ${STORAGE_MAX_LENGTH} characters`);
@@ -187,19 +178,16 @@ function parseStore(content, name) {
       }
       break;
     } catch {
-      //Not valid JSON up to this '}', the previous one is tried
     }
     end = content.lastIndexOf('}', end - 1);
   }
   throw storageError(`${name} parse error: no JSON object found`);
 }
 
-//The macro in the answer of a Macros Macro Get; RoomOS may resolve with an empty list for a missing macro
 function hasMacro(answer, name) {
   return Boolean(answer) && [].concat(answer.Macro || []).some(macro => macro && macro.Name === name);
 }
 
-//A key of read and write: a short string of safe characters that is not a reserved name; null when it is fine
 function keyProblem(key) {
   if (typeof key !== 'string' || !KEY_REGEX.test(key) || RESERVED_NAMES.includes(key)) {
     return storageError(`Invalid storage key ${JSON.stringify(String(key)).slice(0, 140)}`, 'STORAGE_ERROR');
@@ -207,8 +195,6 @@ function keyProblem(key) {
   return null;
 }
 
-//storageMacro is created from template when missing; localScript: the key of this macro's entry; legacyStorageMacro: only
-//read, for the migration; logValues: false logs only the key and the length of a written value
 function createStorage({ storageMacro, template, localScript, legacyStorageMacro, logValues = true }) {
   if (RESERVED_NAMES.includes(localScript)) {
     throw new Error(`"${localScript}" cannot be used as a storage key`);
@@ -218,17 +204,17 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     return withTimeout(xapi.Command.Macros.Macro.Get(args), STORAGE_TIMEOUT_MS, `Macros Macro Get ${name}`);
   }
 
-  //Missing only when a listing lacks it and a Get by name fails or lacks it too (a failed listing does not count)
+  let listFailed = false;
+
   async function storageMissing(name = storageMacro) {
     const macros = await getStorageMacro(undefined, name).catch(() => undefined);
+    listFailed = !macros;
     if (!macros || hasMacro(macros, name)) {
       return false;
     }
     return getStorageMacro({ Name: name }, name).then(answer => !hasMacro(answer, name), () => true);
   }
 
-  //Creates the storage macro only when it is missing twice, so existing data is never overwritten; it is read with Macros
-  //Macro Get, so no runtime restart is needed. Then the legacy entry is copied once
   async function memoryInit() {
     await ensureStorage();
     if (legacyStorageMacro) {
@@ -249,7 +235,6 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     await sleep(500);
   }
 
-  //A write replaces the whole storage macro: one read or write at a time, so overlapping writes keep each other's keys
   let memQueue = Promise.resolve();
 
   function memEnqueue(task) {
@@ -270,10 +255,34 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     } catch (e) {
       throw storageError(`${name} could not be read: ${e && e.message}`);
     }
-    return parseStore(content, name);
+    try {
+      return parseStore(content, name);
+    } catch (e) {
+      reportBroken(name, e);
+      throw e;
+    }
   }
 
-  //The entry of this macro, undefined when there is none
+  let brokenReported = false;
+  function reportBroken(name, e) {
+    if (name === storageMacro && !brokenReported) {
+      brokenReported = true;
+      console.error({ 'Error': e, 'Message': `${name} is damaged, so this macro can neither read nor store anything (a PIN stays locked). To repair it, delete ${name} in the Macro Editor and restart the macros; what it stored is lost`, 'Associated_Function': 'memLoadStore()' });
+    }
+  }
+
+  async function loadOwnStore() {
+    if (listFailed) {
+      listFailed = false;
+      await ensureStorage();
+      if (legacyStorageMacro) {
+        await migrateLegacyStorage((task) => task());
+      }
+      listFailed = false;
+    }
+    return memLoadStore();
+  }
+
   function localEntry(store) {
     return hasOwn(store, localScript) ? store[localScript] : undefined;
   }
@@ -284,7 +293,7 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
       return Promise.reject(invalid);
     }
     return memEnqueue(async () => {
-      const store = await memLoadStore();
+      const store = await loadOwnStore();
       const local = localEntry(store);
       if (local !== undefined && !isPlainObject(local)) {
         throw storageError(`The entry of "${localScript}" in '${storageMacro}' is not an object`);
@@ -296,17 +305,15 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     });
   }
 
-  //Read, change(local), save, verify(written) the read-back entry; retried, as a parallel save of another macro can drop it
   async function saveEntry(description, change, verify) {
     let lastError;
     for (let tries = 0; tries < STORAGE_WRITE_ATTEMPTS; tries++) {
       try {
-        const store = await memLoadStore();
+        const store = await loadOwnStore();
         const local = isPlainObject(localEntry(store)) ? localEntry(store) : {};
         change(local);
         store[localScript] = local;
         const content = `var memory = ${JSON.stringify(store, null, 4)}`;
-        //Longer content could be saved but never read again, so nothing is saved and trying again does not help
         if (content.length > STORAGE_MAX_LENGTH) {
           throw Object.assign(storageError(`Writing ${description} to '${storageMacro}' failed: the content (${content.length} characters) exceeds ${STORAGE_MAX_LENGTH}`, 'STORAGE_ERROR'), { final: true });
         }
@@ -331,7 +338,6 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     if (invalid) {
       return Promise.reject(invalid);
     }
-    //The value is copied now: a change by the caller while the write waits or runs must not fail the verification
     const expected = JSON.stringify(value);
     if (expected === undefined) {
       return Promise.reject(storageError(`The value of "${key}" cannot be stored: it has no JSON form`, 'STORAGE_ERROR'));
@@ -347,8 +353,7 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     });
   }
 
-  //Once: without an own entry the legacy entry is copied (an own entry wins, the legacy storage is only read; unreadable: skipped)
-  async function migrateLegacyStorage() {
+  async function migrateLegacyStorage(enqueue = memEnqueue) {
     try {
       const own = await memLoadStore().catch(() => undefined);
       if (!own || localEntry(own) !== undefined) {
@@ -368,8 +373,8 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
         return;
       }
       const expected = JSON.stringify(legacy);
-      await memEnqueue(() => saveEntry('the migrated entry', (local) => {
-        //defineProperty, so a key like "__proto__" becomes a plain property and never reaches the prototype
+      listFailed = false;
+      await enqueue(() => saveEntry('the migrated entry', (local) => {
         for (const name of Object.keys(legacy)) {
           Object.defineProperty(local, name, { value: legacy[name], enumerable: true, writable: true, configurable: true });
         }
@@ -388,10 +393,8 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
   };
 }
 
-//Logger of a macro: every line is an object with the macro name first
 const LEVELS = ['debug', 'info', 'warn', 'error'];
 
-//console[level] is looked up on every call, so a replaced console is honoured
 function createLogger(macro) {
   const logger = {};
   for (const level of LEVELS) {
@@ -403,15 +406,10 @@ function createLogger(macro) {
   return logger;
 }
 
-//Messages between macros on the same device: a small JSON envelope sent with Message Send and received as a Message Send event
 
 const COMMAND_TIMEOUT_MS$1 = 15000;
-//The real limit of Message Send is unverified: 255 is a conservative value until it is checked on a device.
-//A longer Text is not sent at all rather than cut or rejected by the device
 const MAX_TEXT_LENGTH = 255;
-//Received texts above this are ignored before JSON.parse
 const MAX_RECEIVED_LENGTH = 4096;
-//A retained topic answers a query at most once in this time; a query inside it is answered once when it is over
 const QUERY_ANSWER_INTERVAL_MS = 1000;
 const ENVELOPE_VERSION = 1;
 const QUERY_TOPIC = '$query';
@@ -421,7 +419,6 @@ const TOPICS = {
   PRIVACY: 'privacy/state',
   SCHEDULER_REBOOT: 'scheduler/reboot'};
 
-//True when a parsed value has an own key named __proto__ at any depth
 function hasProtoKey(value) {
   const stack = [value];
   while (stack.length > 0) {
@@ -439,9 +436,6 @@ function hasProtoKey(value) {
   return false;
 }
 
-//from: the name of this macro, used to ignore its own messages.
-//The sender name in an envelope ("from") is advisory: any macro can send any name. Handlers must validate the data
-//and never use "from" for a trust decision
 function createBus({ from, log = createLogger(from) }) {
   const handlers = new Map(); //topic -> [{ fn }], one entry per subscribe() call
   const retained = new Map(); //topic -> getData
@@ -473,7 +467,6 @@ function createBus({ from, log = createLogger(from) }) {
     if (!handlers.has(topic)) {
       handlers.set(topic, []);
     }
-    //An entry of its own: the same function subscribed twice stays subscribed once when one of them is removed
     const entry = { fn };
     handlers.get(topic).push(entry);
     return () => {
@@ -537,7 +530,6 @@ function createBus({ from, log = createLogger(from) }) {
 
   function onMessage(event) {
     const text = event && event.Text;
-    //Other macros use Message Send for their own strings
     if (typeof text !== 'string' || text[0] !== '{' || text.length > MAX_RECEIVED_LENGTH) {
       return;
     }
@@ -563,9 +555,6 @@ function createBus({ from, log = createLogger(from) }) {
     deliver(envelope.topic, envelope.data, envelope.from);
   }
 
-  //The answer is a broadcast, so a macro that subscribed after the last answer would miss it: a query inside the interval
-  //is answered once when the interval is over (several such queries share that answer). The wait is never longer than the
-  //interval, also when the clock was set back
   function answerQuery(topic) {
     if (lateAnswers.has(topic)) {
       return;
@@ -583,7 +572,6 @@ function createBus({ from, log = createLogger(from) }) {
     lateAnswers.set(topic, setTimeout(answer, wait));
   }
 
-  //Listens for messages and publishes the retained topics once
   function start() {
     if (started) {
       return;
@@ -603,19 +591,15 @@ function createBus({ from, log = createLogger(from) }) {
   return { start, publish, subscribe, retain, query };
 }
 
-//Helpers that many macros repeat (not in xapi.js, which USB Mode bundles whole)
 
-//Whether an error says that a path does not exist (pattern: how broad)
 function isMissing(e, pattern = /no match|not found|unknown/i) {
   return pattern.test(String(e && e.message !== undefined ? e.message : e));
 }
 
-//What the device supports, asked through xapi.doc() or, where that is missing, by trying the call
 
 const PROBE_TIMEOUT_MS = 5000;
+const MAX_SECOND_TRIES = 5;
 
-//ASSUMPTION, to verify on a device: xapi.doc(path) resolves with the documentation of the node as an object whose
-//ValueSpace has type 'Literal' (Value: [...]) or 'Integer' (Min, Max as strings), and rejects when the path does not exist
 function doc(path) {
   if (typeof xapi.doc !== 'function') {
     return Promise.reject(new Error('xapi.doc is not available'));
@@ -623,12 +607,27 @@ function doc(path) {
   return withTimeout(Promise.resolve().then(() => xapi.doc(path)), PROBE_TIMEOUT_MS, `doc ${path}`);
 }
 
-//The definitive results are cached per instance, so each path is asked once; a timeout or another error is not cached
 function createCapabilities() {
   const cache = new Map();
+  let secondTries = MAX_SECOND_TRIES;
 
-  //load resolves { value, definitive }; only a definitive result is kept (also while it is still being loaded).
-  //detailed() resolves the whole result, cached() only its value
+  async function docTwice(path) {
+    try {
+      return await doc(path);
+    } catch (e) {
+      if (typeof xapi.doc !== 'function' || isMissing(e) || secondTries <= 0) {
+        throw e;
+      }
+      secondTries--;
+      try {
+        return await doc(path);
+      } catch (again) {
+        secondTries = isMissing(again) ? secondTries : 0;
+        throw again;
+      }
+    }
+  }
+
   function detailed(key, load) {
     if (!cache.has(key)) {
       const promise = load().then((result) => {
@@ -643,22 +642,18 @@ function createCapabilities() {
   }
   const cached = (key, load) => detailed(key, load).then((result) => result.value);
 
-  //doc first; when that fails or does not exist, the path counts if a get resolves.
-  //false is definitive only when doc and get both say the path is missing
   async function probe(docPath, get) {
     let docMissing;
     try {
       await doc(docPath);
       return { value: true, definitive: true };
     } catch (e) {
-      //No doc for the path (or no doc function): try to read it
       docMissing = typeof xapi.doc !== 'function' || isMissing(e);
     }
     try {
       await withTimeout(Promise.resolve().then(get), PROBE_TIMEOUT_MS, `get ${docPath}`);
       return { value: true, definitive: true };
     } catch (e) {
-      //Without xapi.doc a missing path and an empty list answer alike ("No match on address expression"): false, but it is not kept
       return { value: false, definitive: isMissing(e) && docMissing && typeof xapi.doc === 'function' };
     }
   }
@@ -674,7 +669,6 @@ function createCapabilities() {
     return statusProbe(path).then((result) => result.value);
   }
 
-  //Without xapi.doc a command cannot be probed (calling it would run it), so fallback is the answer
   function hasCommand(path, options) {
     return commandProbe(path, options).then((result) => result.value);
   }
@@ -685,7 +679,7 @@ function createCapabilities() {
         return { value: fallback, definitive: true };
       }
       try {
-        await doc(`Command ${path}`);
+        await docTwice(`Command ${path}`);
         return { value: true, definitive: true };
       } catch (e) {
         return { value: false, definitive: isMissing(e) };
@@ -693,21 +687,18 @@ function createCapabilities() {
     });
   }
 
-  //{ type: 'Literal', values: [...] }, { type: 'Integer', min, max } or undefined
   function valueSpace(path) {
     return cached(`valuespace ${path}`, async () => {
       try {
-        const space = (await doc(`Configuration ${path}`)).ValueSpace;
+        const space = (await docTwice(`Configuration ${path}`)).ValueSpace;
         if (space.type === 'Literal') {
           return { value: { type: 'Literal', values: [].concat(space.Value).map(String) }, definitive: true };
         }
         if (space.type === 'Integer' && isFinite(Number(space.Min)) && isFinite(Number(space.Max))) {
           return { value: { type: 'Integer', min: Number(space.Min), max: Number(space.Max) }, definitive: true };
         }
-        //An unexpected shape stays the same
         return { value: undefined, definitive: true };
       } catch (e) {
-        //No doc, or a timeout
         return { value: undefined, definitive: typeof xapi.doc !== 'function' || isMissing(e) };
       }
     });
@@ -725,23 +716,19 @@ function createCapabilities() {
     });
   }
 
-  //probe*: the same questions, resolving { value, definitive }; definitive false means the answer is not known (a timeout ...),
-  //so a caller can keep an earlier answer instead of treating it as missing
   return {
     hasConfig, hasStatus, hasCommand, valueSpace, productPlatform,
     probeConfig: configProbe, probeStatus: statusProbe, probeCommand: commandProbe
   };
 }
 
-//Jobs at a time of day (atTime, device local time) or at an interval (every), in chained timers that survive clock changes
 
 const TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 const WEEKDAYS = [1, 2, 3, 4, 5];
-//A clock that went back by more than this is noticed after a sleep
 const CLOCK_BACK_MS = 60000;
+const DAY_MS = 86400000;
 
-//'07:30' -> { hours: 7, minutes: 30 }, null for anything else
 function parseTime(text) {
   if (typeof text !== 'string' || !TIME_REGEX.test(text)) {
     return null;
@@ -750,7 +737,6 @@ function parseTime(text) {
   return { hours, minutes };
 }
 
-//'daily' (default), 'weekdays' or an array of 0-6 (0 = Sunday) -> sorted day numbers, null when invalid
 function normalizeDays(days = 'daily') {
   if (days === 'daily') {
     return ALL_DAYS;
@@ -764,8 +750,6 @@ function normalizeDays(days = 'daily') {
   return null;
 }
 
-//The first time after fromDate that is HH:MM on one of the days, as a Date (local time; the Date takes care of DST).
-//time is 'HH:MM' or { hours, minutes }; null for a string, days or hours that are not valid, an Error for an invalid object
 function nextOccurrence(fromDate, time, days = 'daily') {
   if (typeof time !== 'string') {
     if (!time || typeof time !== 'object' || !Number.isInteger(time.hours) || time.hours < 0 || time.hours > 23
@@ -790,7 +774,6 @@ function nextOccurrence(fromDate, time, days = 'daily') {
 function createScheduler({ log = createLogger('Scheduler'), maxSleepMs = 3600000, graceMs = 300000 } = {}) {
   const cancels = new Set();
 
-  //Runs fn, its error is logged; resolves when it is done
   async function runJob(name, fn) {
     try {
       await fn();
@@ -808,11 +791,12 @@ function createScheduler({ log = createLogger('Scheduler'), maxSleepMs = 3600000
     return wrapped;
   }
 
-  //A job waits, runs and then waits again, so two runs of a job never overlap
   function atTime({ name, time, days = 'daily', fn }) {
     let lastRun = -Infinity;   // the target time that was handled last; a target never runs twice
-    //The first occurrence after from that has not run yet
     const plan = (from) => {
+      if (lastRun - from.getTime() > DAY_MS) {
+        lastRun = -Infinity;
+      }
       let next = nextOccurrence(from, time, days);
       while (next && next.getTime() <= lastRun) {
         next = nextOccurrence(next, time, days);
@@ -836,19 +820,17 @@ function createScheduler({ log = createLogger('Scheduler'), maxSleepMs = 3600000
 
     const arm = () => {
       const remaining = target.getTime() - Date.now();
-      const sleep = Math.max(1, Math.min(remaining, maxSleepMs));
+      const sleep = Math.max(1, Math.min(remaining, maxSleepMs, graceMs / 2));
       expected = Math.max(0, remaining - sleep);
       timer = setTimeout(check, sleep);
     };
 
-    //Re-checks the clock after every sleep, so a changed clock is picked up
     const check = async () => {
       if (cancelled) {
         return;
       }
       const late = Date.now() - target.getTime();
       if (late < 0) {
-        //The time to the target grew more than the sleep allows: the clock went back, so the target is planned again
         if (-late > expected + CLOCK_BACK_MS) {
           log.info({ 'Message': `Job "${name}": the clock went back, the next run is planned again` });
           target = plan(new Date());
@@ -875,7 +857,6 @@ function createScheduler({ log = createLogger('Scheduler'), maxSleepMs = 3600000
     });
   }
 
-  //The next run starts ms after the previous one has finished
   function every({ name, ms, fn }) {
     if (!(Number.isFinite(ms) && ms > 0) || typeof fn !== 'function') {
       log.error({ 'Message': `Job "${name}" is not scheduled: invalid interval "${ms}" or function`, 'Associated_Function': 'every()' });
@@ -886,7 +867,6 @@ function createScheduler({ log = createLogger('Scheduler'), maxSleepMs = 3600000
 
     let left = ms;   // what is still to wait before the next run
 
-    //Sleeps in chunks of maxSleepMs, so a long interval never reaches setTimeout above its limit
     const arm = () => {
       const sleep = Math.min(left, maxSleepMs);
       timer = setTimeout(async () => {
@@ -922,30 +902,22 @@ function createScheduler({ log = createLogger('Scheduler'), maxSleepMs = 3600000
   return { atTime, every, stop };
 }
 
-//The name a macro runs under on the device
 
-//RoomOS 11.28+ runs macros as ES modules (QuickJS) without CommonJS globals,
-//so the macro name comes from import.meta.url, falling back to the shipped macro name.
-//The name is the key in the macro's storage, so only plain names are accepted.
-//url is only passed by tests; Rollup bundles this module into the macro, so import.meta.url is the macro's own file
 function detectMacroName(fallback, url) {
-  try {
-    const source = url !== undefined ? url : (typeof import.meta !== 'undefined' ? import.meta.url : undefined);
-    if (source) {
-      const name = decodeURIComponent(String(source).split(/[?#]/)[0].split('/').pop()).replace(/\.m?js$/i, '');
-      if (/^[A-Za-z0-9_.-]{1,64}$/.test(name) && !RESERVED_NAMES.includes(name)) {
-        return name;
-      }
-    }
-  } catch {
-    //Malformed URL, the shipped name is used
-  }
-  return fallback;
+  const name = rawMacroName(url);
+  return name !== undefined && /^[A-Za-z0-9_.-]{1,64}$/.test(name) && !RESERVED_NAMES.includes(name) ? name : fallback;
 }
 
-//Constants shared by the Scheduler modules
+function rawMacroName(url) {
+  try {
+    const source = url !== undefined ? url : (typeof import.meta !== 'undefined' ? import.meta.url : undefined);
+    return source ? decodeURIComponent(String(source).split(/[?#]/)[0].split('/').pop()).replace(/\.m?js$/i, '') || undefined : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
-//The name is the key in Scheduler_Storage, so detectMacroName only accepts plain names (else the shipped name is used)
+
 const macroName = detectMacroName('Scheduler');
 
 const STORAGE_MACRO = 'Scheduler_Storage';
@@ -957,7 +929,6 @@ const LAST_REBOOT_KEY = 'lastReboot';
 const LAST_RUN_KEY = 'lastRun';
 
 const COMMAND_TIMEOUT_MS = 15000;
-//Standby and profiles that wait for an idle room look again this often
 const RETRY_MS = 300000;
 const STANDBY_GIVE_UP_MINUTES = 60;
 const MAX_RETRY_MINUTES = 120;
@@ -966,7 +937,6 @@ const MAX_DELAY_MINUTES = 1440;
 const MAX_NAME_LENGTH = 60;
 const MAX_ENTRIES = 20;
 
-//Configuration that is never changed by a profile (the first words of the path): it could lock an admin out or break the macros
 const DENYLIST = [
   'Macros', 'Network', 'NetworkServices', 'Security', 'Provisioning', 'HttpClient', 'SystemUnit', 'UserManagement', 'Peripherals Pairing',
   'SIP', 'H323', 'Webex', 'Time'
@@ -974,7 +944,6 @@ const DENYLIST = [
 
 const configWarn = (log, context = 'checkConfig()') => (message) => log.warn({ 'Message': message, 'Associated_Function': context });
 
-//Checks the values of config[name] against its table { key: { fallback, rule } }; unknown keys are warned about and left alone
 function checkGroup(config, name, table, { warn, macro }) {
   if (!isPlainObject(config[name])) {
     warn(`${name} must be an object, the defaults are used`);
@@ -997,13 +966,10 @@ function checkGroup(config, name, table, { warn, macro }) {
   }
 }
 
-//A wrong value in the configuration falls back to the default with a warning instead of breaking the macro.
-//A standby entry or a profile that is not valid is left out with a warning
 
 const flag = [(value) => typeof value === 'boolean', 'true or false'];
 const whole = (min, max) => (value) => Number.isInteger(value) && value >= min && value <= max;
 const time = [(value) => parseTime(value) !== null, "a time like '02:00'"];
-//schedule.js accepts 'daily', 'weekdays' and a list of 0-6; nextOccurrence answers null for anything else
 const days = [(value) => nextOccurrence(new Date(), '00:00', value) !== null, "'daily', 'weekdays' or a list of day numbers (0 = Sunday to 6)"];
 
 const REBOOT = {
@@ -1023,10 +989,8 @@ const IDLE = {
   noPrivacy: { fallback: true, rule: flag }
 };
 
-//Configuration paths are words (and index numbers) separated by one space
 const PATH_REGEX = /^[A-Za-z][A-Za-z0-9]*(?: [A-Za-z0-9]+)*$/;
 
-//True when the path starts with one of the words of the denylist (not case sensitive)
 function isDenied(path) {
   const words = String(path).trim().split(/\s+/).map((word) => word.toLowerCase());
   return DENYLIST.some((entry) => entry.split(' ').every((word, index) => words[index] === word.toLowerCase()));
@@ -1035,7 +999,6 @@ function isDenied(path) {
 function checkConfig(log) {
   const warn = configWarn(log);
 
-  //The part of an entry (standby or profile) that is the same: at and days. Returns false (with the warning) when one is not valid
   function checkWhen(where, entry) {
     if (!time[0](entry.at)) {
       warn(`${where}.at must be ${time[1]}, the entry is ignored`);
@@ -1055,7 +1018,6 @@ function checkConfig(log) {
       if (!isPlainObject(entry)) {
         warn(`${where} must be an object like { at: '19:00', days: 'weekdays' }, it is ignored`);
       } else if (checkWhen(where, entry)) {
-        //The last run of a standby entry is kept under its time, so a time may be used once
         if (list.some((other) => other.at === entry.at)) {
           warn(`${where}.at '${entry.at}' is used by an earlier standby entry, the entry is ignored (use days for several days)`);
           return;
@@ -1071,7 +1033,6 @@ function checkConfig(log) {
     config.standby = list;
   }
 
-  //The values of a profile are text, numbers or true/false
   const settable = (value) => ['string', 'number', 'boolean'].includes(typeof value);
 
   function checkProfiles() {
@@ -1087,7 +1048,6 @@ function checkConfig(log) {
         return;
       }
       const name = entry.name.trim();
-      //The last run of a profile is kept under its name, so a name may be used once
       if (list.some((other) => other.name === name)) {
         warn(`${where}.name "${name}" is used by an earlier profile, the entry is ignored`);
         return;
@@ -1113,7 +1073,6 @@ function checkConfig(log) {
         warn(`profile "${name}": "${bad}" is not a configuration path with a text, number or true/false value, the entry is ignored`);
         return;
       }
-      //The device takes text: true and false are written as 'True' and 'False'
       const set = {};
       for (const path of paths) {
         const value = entry.set[path];
@@ -1142,7 +1101,6 @@ function checkConfig(log) {
       warn(`${key} is not an option of Scheduler, it is ignored`);
     }
   }
-  //A reboot with a window that is not valid is switched off, never moved to a default window
   const wasEnabled = isPlainObject(config.reboot) && config.reboot.enabled === true;
   const badWindow = wasEnabled ? ['from', 'to', 'days'].filter((key) => config.reboot[key] !== undefined && !REBOOT[key].rule[0](config.reboot[key])) : [];
   checkGroup(config, 'reboot', REBOOT, { warn, macro: 'Scheduler' });
@@ -1171,25 +1129,21 @@ function checkConfig(log) {
   checkProfiles();
 }
 
-//What the other macros report on the bus: USB mode (usb-mode/state) and privacy mode (privacy/state).
-//No answer to the first query counts as "not active"; later messages update the state.
-//watchUsb() and watchPrivacy() say which of the two the calling macro cares about; they are read when used
 
 function createPeers({ bus, log, watchUsb, watchPrivacy }) {
   const active = {};
+  const owned = new Set();
   const clearListeners = [];
-  //code: the key of the alert text of the button
   const reasons = {
     [TOPICS.USB_MODE]: { code: 'usb', text: 'USB mode is active' },
     [TOPICS.PRIVACY]: { code: 'privacy', text: 'privacy mode is active' }
   };
 
-  //Data from the bus is untrusted: only { active: boolean } counts
   function accept(topic, data) {
     if (isPlainObject(data) && typeof data.active === 'boolean') {
+      owned.add(topic);
       const was = active[topic] === true;
       active[topic] = data.active;
-      //The last thing that blocked is over
       if (was && !data.active && blocked() === undefined) {
         for (const fn of clearListeners) {
           fn();
@@ -1211,7 +1165,6 @@ function createPeers({ bus, log, watchUsb, watchPrivacy }) {
     return topics;
   }
 
-  //The answer to a query reaches the subscription as well, so the resolved value of query() is not needed
   async function start() {
     const topics = watched();
     for (const topic of topics) {
@@ -1221,32 +1174,42 @@ function createPeers({ bus, log, watchUsb, watchPrivacy }) {
     await Promise.all(topics.map((topic) => bus.query(topic)));
   }
 
-  //{ code, text }: why the macro must not act now, or undefined
+  async function refresh() {
+    await Promise.all(watched().filter((topic) => owned.has(topic)).map((topic) => bus.query(topic)));
+  }
+
   function blocked() {
     const topic = watched().find((name) => active[name] === true);
     return topic === undefined ? undefined : reasons[topic];
   }
 
-  //fn() runs when a watched topic went from active to not active and nothing else is active
   const onClear = (fn) => { clearListeners.push(fn); };
 
   const usbModeActive = () => active[TOPICS.USB_MODE] === true;
 
-  return { start, blocked, onClear, usbModeActive };
+  return { start, refresh, blocked, onClear, usbModeActive };
 }
 
-//Whether the room is idle: every enabled condition of config.idle holds. Every condition is read from the device right now
-//(USB mode and privacy come from the bus, see shared/peers.js). Resolves undefined for an idle room, else the reason as text
+
+
+function createStep(log) {
+  return async (what, task, fallback) => {
+    try {
+      return await task();
+    } catch (e) {
+      log.error({ 'Error': e, 'Message': `${what} failed to start, the rest keeps working`, 'Associated_Function': 'step()' });
+      return fallback;
+    }
+  };
+}
+
 
 const ACTIVE_CALLS = 'SystemUnit State NumberOfActiveCalls';
-//ASSUMPTION, to verify on a device: Status SystemUnit State NumberOfInProgressCalls counts calls that are dialling or ringing
 const IN_PROGRESS_CALLS = 'SystemUnit State NumberOfInProgressCalls';
 const PRESENTATION = 'Conference Presentation LocalInstance';
 const PRESENCE = 'RoomAnalytics PeoplePresence';
 const NO_MATCH_REGEX = /no match on address expression/i;
 
-//ASSUMPTION, to verify on a device: Status Conference Presentation LocalInstance is an empty list when nothing is shared.
-//Only an empty list counts as nothing shared; anything else (a filled list, an object, a text, undefined, null) counts as a presentation
 const isIdlePresentation = (value) => Array.isArray(value) && value.length === 0;
 
 function createIdle({ peers, caps, log }) {
@@ -1265,7 +1228,6 @@ function createIdle({ peers, caps, log }) {
     if (active === undefined) {
       return 'the number of calls cannot be read';
     }
-    //Only a definitive "missing" means the device has no such status; an unsure probe or a failing read is not idle
     const probe = await caps.probeStatus(IN_PROGRESS_CALLS);
     if (!probe.value && !probe.definitive) {
       return 'the number of calls cannot be read';
@@ -1280,8 +1242,6 @@ function createIdle({ peers, caps, log }) {
     return active + progressing > 0 ? 'a call is running' : undefined;
   }
 
-  //ASSUMPTION, to verify on a device: without a local presentation the status may be missing ("No match on address expression");
-  //that counts as no presentation, any other failure as unknown
   async function presentationReason() {
     let value;
     try {
@@ -1296,7 +1256,6 @@ function createIdle({ peers, caps, log }) {
     return isIdlePresentation(value) ? undefined : 'a presentation is running';
   }
 
-  //ASSUMPTION, to verify on a device: Status RoomAnalytics PeoplePresence is 'Yes' when somebody is in the room, and exists only with presence detection on
   async function peopleReason() {
     const probe = await caps.probeStatus(PRESENCE);
     if (!probe.value) {
@@ -1313,14 +1272,17 @@ function createIdle({ peers, caps, log }) {
     if (value === undefined) {
       return 'the presence cannot be read';
     }
-    //Only 'No' is idle: 'Yes', 'Unknown' and anything else counts as people
-    return value === 'No' ? undefined : 'people are in the room';
+    if (value === 'No') {
+      return undefined;
+    }
+    return value === 'Yes' ? 'people are in the room' : 'the presence is unknown (is presence detection on?)';
   }
 
-  //The reason the room is not idle, or undefined. USB mode and privacy are looked at before and after the device is read,
-  //because a message may arrive meanwhile
   async function check() {
     const peerReason = () => (peers.blocked() || {}).text;
+    if (peers.blocked() === undefined) {
+      await peers.refresh();
+    }
     let reason = peerReason();
     if (reason === undefined && config.idle.noCall) {
       reason = await callsReason();
@@ -1337,7 +1299,6 @@ function createIdle({ peers, caps, log }) {
   return { check };
 }
 
-//For diagnostics: the time and the result of the last run of each job, kept in Scheduler_Storage (nothing reads it back except this macro at start)
 
 function createRecorder({ storage, log }) {
   let runs = {};
@@ -1355,7 +1316,6 @@ function createRecorder({ storage, log }) {
     }
   }
 
-  //job: 'reboot', 'standby 19:00', 'profile Evening'; result: a short text without values
   async function record(job, result) {
     runs[job] = { at: new Date().toISOString(), result };
     try {
@@ -1368,16 +1328,12 @@ function createRecorder({ storage, log }) {
   return { load, record };
 }
 
-//A daily time window ('02:00' to '04:00', may cross midnight) in device local time
 
-//'YYYY-MM-DD' of the local date
 function dateKey(date) {
   const two = (n) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 }
 
-//The window that contains now, or undefined: { start, end, date } (Dates; date is the local date the window started on).
-//from, to: 'HH:MM' (different); days: as in schedule.js, the days the window may start on (invalid days: no window); afterMs: the window counts that long past its end
 function windowAt(now, from, to, { days = 'daily', afterMs = 0 } = {}) {
   const begin = parseTime(from);
   const finish = parseTime(to);
@@ -1389,7 +1345,6 @@ function windowAt(now, from, to, { days = 'daily', afterMs = 0 } = {}) {
   if (!allowed) {
     return undefined;
   }
-  //A window that crosses midnight and started yesterday still contains the early hours of today
   for (const offset of [0, -1]) {
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, begin.hours, begin.minutes);
     const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset + (crossing ? 1 : 0), finish.hours, finish.minutes);
@@ -1400,27 +1355,17 @@ function windowAt(now, from, to, { days = 'daily', afterMs = 0 } = {}) {
   return undefined;
 }
 
-//The nightly reboot. Device-changing, so every step is a check:
-//inside the window of a listed day -> not rebooted in this window yet (storage) -> uptime -> idle room -> date written to the storage
-//(and read back) -> window checked again -> bus message -> idle room again -> window again -> SystemUnit Boot.
-//The storage is written before the Boot: if that fails the device is not rebooted, and a restart of the macros after the reboot
-//finds the date and does nothing
 
 const UPTIME = 'SystemUnit Uptime';
-//The message of withTimeout()
 const TIMEOUT_REGEX = /timed out after/;
 
-//publish: bus.publish; record(job, result): the recorder of lastRun
 function createReboot({ idle, storage, publish, scheduler, record, log }) {
-  //The window (date) that is being tried and why the last try did not reboot; undefined outside a window
   let pending;
-  //The date of the window that has been handled (rebooted)
   let doneDate;
   let busy = false;
 
   const windowNow = () => windowAt(new Date(), config.reboot.from, config.reboot.to, { days: config.reboot.days });
 
-  //ASSUMPTION, to verify on a device: Status SystemUnit Uptime is the number of seconds since the device started
   async function uptimeReason() {
     if (config.reboot.minUptimeHours === 0) {
       return undefined;
@@ -1437,7 +1382,6 @@ function createReboot({ idle, storage, publish, scheduler, record, log }) {
     return seconds < config.reboot.minUptimeHours * 3600 ? `the uptime is below ${config.reboot.minUptimeHours} h` : undefined;
   }
 
-  //The date of the last reboot: a text, '' for none, undefined when the storage cannot be read
   async function lastRebootDate() {
     try {
       const stored = await storage.read(LAST_REBOOT_KEY);
@@ -1491,7 +1435,6 @@ function createReboot({ idle, storage, publish, scheduler, record, log }) {
       return;
     }
 
-    //The date goes to the storage first, and is read back by the storage. Without it the device is not rebooted
     const at = new Date().toISOString();
     try {
       await storage.write(LAST_REBOOT_KEY, { date: win.date, at });
@@ -1502,7 +1445,6 @@ function createReboot({ idle, storage, publish, scheduler, record, log }) {
     }
     doneDate = win.date;
 
-    //The storage and the bus take time and the clock may have been changed: the window has to hold now, and again right before the Boot
     const stillInside = () => {
       const now = windowNow();
       return now !== undefined && now.date === win.date;
@@ -1514,9 +1456,6 @@ function createReboot({ idle, storage, publish, scheduler, record, log }) {
     }
     await publish(TOPICS.SCHEDULER_REBOOT, { at });
 
-    //The last steps before the Boot: the room is idle (a call, people, USB mode ... may have come while the date was stored and the
-    //bus message went out), then the window holds. The stored date is taken back so a later look in this window can try again;
-    //if that fails, there is no reboot in this window
     const late = await idle.check();
     if (late !== undefined) {
       try {
@@ -1536,11 +1475,9 @@ function createReboot({ idle, storage, publish, scheduler, record, log }) {
     pending = undefined;
     log.info(`Rebooting the device (window ${config.reboot.from} to ${config.reboot.to})`);
     try {
-      //ASSUMPTION, to verify on a device: SystemUnit Boot takes Action: Restart
       await withTimeout(xapi.Command.SystemUnit.Boot({ Action: 'Restart' }), COMMAND_TIMEOUT_MS, 'SystemUnit Boot');
     } catch (e) {
       if (!TIMEOUT_REGEX.test(String(e && e.message))) {
-        //The device refused the Boot: it is not restarting, so the date is taken back and a later look in this window tries again
         log.error({ 'Error': e, 'Message': 'SystemUnit Boot was refused, the device is not rebooted', 'Associated_Function': 'step()' });
         try {
           await storage.write(LAST_REBOOT_KEY, last === '' ? null : { date: last });
@@ -1551,12 +1488,10 @@ function createReboot({ idle, storage, publish, scheduler, record, log }) {
         pending = { date: win.date, reason: 'SystemUnit Boot was refused' };
         return;
       }
-      //The device may go down before it answers
       log.warn({ 'Error': e, 'Message': 'SystemUnit Boot did not answer (the device may be restarting)', 'Associated_Function': 'step()' });
     }
   }
 
-  //Ticks never overlap and never throw
   async function tick() {
     if (busy) {
       return;
@@ -1571,7 +1506,6 @@ function createReboot({ idle, storage, publish, scheduler, record, log }) {
     }
   }
 
-  //Looks at the start and the end of the window and every retryMinutes in between, so a busy room is tried again
   function start() {
     scheduler.atTime({ name: 'reboot window start', time: config.reboot.from, days: config.reboot.days, fn: tick });
     scheduler.atTime({ name: 'reboot window end', time: config.reboot.to, days: 'daily', fn: tick });
@@ -1582,8 +1516,6 @@ function createReboot({ idle, storage, publish, scheduler, record, log }) {
   return { start };
 }
 
-//A job that is not allowed to run yet (the room is busy) is tried again at an interval, a limited number of times.
-//All timers are those of the shared scheduler
 function createRetrier({ scheduler, intervalMs, log }) {
   let cancel;
 
@@ -1594,8 +1526,6 @@ function createRetrier({ scheduler, intervalMs, log }) {
     }
   }
 
-  //attempt() resolves undefined when the job is done (or has nothing to do), else the reason it did not run (text);
-  //giveUp(reason) is called when the last try failed. A new run() of the same retrier ends the one that waits
   async function run({ name, tries, attempt, giveUp }) {
     stop();
     const safe = async () => {
@@ -1635,14 +1565,12 @@ function createRetrier({ scheduler, intervalMs, log }) {
   return { run, stop };
 }
 
-//Standby at fixed times, only when the room is idle. A busy room is looked at again every RETRY_MS for STANDBY_GIVE_UP_MINUTES
 
 function createStandby({ idle, scheduler, record, log }) {
   async function activate(entry) {
     const job = `standby ${entry.at}`;
-    //ASSUMPTION, to verify on a device: Status Standby State is 'Standby' in standby (and 'Halfwake' or 'Off' otherwise)
     const state = await withTimeout(xapi.status.get('Standby State'), COMMAND_TIMEOUT_MS, 'Status Standby State').catch(() => undefined);
-    if (state === 'Standby') {
+    if (state === 'Standby' || state === 'EnteringStandby') {
       log.info(`Standby at ${entry.at}: the device is in standby already`);
       await record(job, 'already in standby');
       return undefined;
@@ -1651,7 +1579,6 @@ function createStandby({ idle, scheduler, record, log }) {
     if (reason !== undefined) {
       return reason;
     }
-    //ASSUMPTION, to verify on a device: Standby Activate takes no arguments and puts the device in standby
     await withTimeout(xapi.Command.Standby.Activate(), COMMAND_TIMEOUT_MS, 'Standby Activate');
     log.info(`Standby at ${entry.at}: the device was put in standby`);
     await record(job, 'standby');
@@ -1682,11 +1609,7 @@ function createStandby({ idle, scheduler, record, log }) {
   return { start };
 }
 
-//Timed configuration profiles. At the start every profile is checked against the device (the paths exist, the values are in
-//their value space); a profile that is not valid is left out. A profile writes only the values that differ and never touches
-//a path of the denylist
 
-//True when the value space is known and the value is not in it
 function outsideSpace(space, value) {
   if (space === undefined) {
     return false;
@@ -1698,12 +1621,9 @@ function outsideSpace(space, value) {
   return typeof value === 'boolean' || String(value).trim() === '' || !Number.isInteger(number) || number < space.min || number > space.max;
 }
 
-//The settings USB mode changes for its session: a profile that sets one of them waits while USB mode is active, also with
-//onlyWhenIdle: false
 const USB_MODE_PATH = /^(UserInterface Features HideAll|Video Monitors|Video Output Connector|Audio Output (Line|HDMI))\b/i;
 
 function createProfiles({ idle, peers, scheduler, record, caps = createCapabilities(), log }) {
-  //The settings of a profile that the device does not reject, or undefined (with the warning) when the profile is not valid
   async function checkDevice(profile) {
     for (const path of Object.keys(profile.set)) {
       const probe = await caps.probeConfig(path);
@@ -1727,12 +1647,21 @@ function createProfiles({ idle, peers, scheduler, record, caps = createCapabilit
     }
   }
 
-  //Writes the values that differ; resolves the number of values changed. A value that cannot be written is logged by its path
-  async function apply(profile) {
+  const owner = new Map();
+  let sequence = 0;
+  let applying = Promise.resolve();
+  const pathKey = (path) => path.trim().replace(/\s+/g, ' ').toLowerCase();
+
+  async function apply(profile, turn) {
     let changed = 0;
     let failed = 0;
+    let replaced = 0;
     for (const path of Object.keys(profile.set)) {
-      //Checked again right before the write
+      if ((owner.get(pathKey(path)) || 0) > turn) {
+        replaced++;
+        continue;
+      }
+      owner.set(pathKey(path), turn);
       if (isDenied(path)) {
         log.error({ 'Message': `Configuration ${path} is refused, a profile may not change it`, 'Associated_Function': 'apply()' });
         failed++;
@@ -1751,21 +1680,28 @@ function createProfiles({ idle, peers, scheduler, record, caps = createCapabilit
         log.warn({ 'Error': e, 'Message': `Configuration ${path} could not be set`, 'Associated_Function': 'apply()' });
       }
     }
-    return { changed, failed };
+    return { changed, failed, replaced };
   }
 
-  async function run(profile) {
+  async function run(profile, turn) {
     if (profile.onlyWhenIdle) {
       const reason = await idle.check();
       if (reason !== undefined) {
         return reason;
       }
-    } else if (peers && peers.usbModeActive() && Object.keys(profile.set).some((path) => USB_MODE_PATH.test(path))) {
-      return 'USB mode is active and the profile changes a setting of USB mode';
     }
-    const { changed, failed } = await apply(profile);
-    log.info(`Profile "${profile.name}" applied: ${changed} value(s) changed${failed > 0 ? `, ${failed} failed` : ''}`);
-    await record(`profile ${profile.name}`, failed > 0 ? `${changed} changed, ${failed} failed` : `${changed} changed`);
+    if (peers && Object.keys(profile.set).some((path) => USB_MODE_PATH.test(path))) {
+      await peers.refresh();
+      if (peers.usbModeActive()) {
+        return 'USB mode is active and the profile changes a setting of USB mode';
+      }
+    }
+    const applied = applying.then(() => apply(profile, turn));
+    applying = applied.catch(() => {});
+    const { changed, failed, replaced } = await applied;
+    const notes = `${failed > 0 ? `, ${failed} failed` : ''}${replaced > 0 ? `, ${replaced} left to a later profile` : ''}`;
+    log.info(`Profile "${profile.name}" applied: ${changed} value(s) changed${notes}`);
+    await record(`profile ${profile.name}`, `${changed} changed${notes}`);
     return undefined;
   }
 
@@ -1780,15 +1716,18 @@ function createProfiles({ idle, peers, scheduler, record, caps = createCapabilit
         name: job,
         time: profile.at,
         days: profile.days,
-        fn: () => retrier.run({
-          name: job,
-          tries: Math.floor(profile.maxDelayMinutes * 60000 / RETRY_MS),
-          attempt: () => run(profile),
-          giveUp: (reason) => {
-            log.info(`Profile "${profile.name}" skipped: ${reason}`);
-            return record(job, `skipped: ${reason}`);
-          }
-        })
+        fn: () => {
+          const turn = ++sequence;
+          return retrier.run({
+            name: job,
+            tries: Math.floor(profile.maxDelayMinutes * 60000 / RETRY_MS),
+            attempt: () => run(profile, turn),
+            giveUp: (reason) => {
+              log.info(`Profile "${profile.name}" skipped: ${reason}`);
+              return record(job, `skipped: ${reason}`);
+            }
+          });
+        }
       });
     }
   }
@@ -1796,18 +1735,10 @@ function createProfiles({ idle, peers, scheduler, record, caps = createCapabilit
   return { start };
 }
 
-//Entry point: timed housekeeping of the device: a nightly reboot window, standby at fixed times and timed configuration profiles
 
 const log = createLogger(macroName);
 
-//One part that fails to start must not stop the others
-async function step(what, task) {
-  try {
-    await task();
-  } catch (e) {
-    log.error({ 'Error': e, 'Message': `${what} failed to start, the rest keeps working`, 'Associated_Function': 'step()' });
-  }
-}
+const step = createStep(log);
 
 async function init() {
   checkConfig(log);
@@ -1824,16 +1755,15 @@ async function init() {
   const bus = createBus({ from: macroName, log });
   bus.start();
   const peers = createPeers({ bus, log, watchUsb: () => config.idle.noUsbMode, watchPrivacy: () => config.idle.noPrivacy });
+  const usbPeers = config.idle.noUsbMode ? peers : createPeers({ bus, log, watchUsb: () => true, watchPrivacy: () => false });
   const caps = createCapabilities();
   const idle = createIdle({ peers, caps, log });
-  //The first query is answered (or not) before the first job can ask whether the room is idle
-  await step('The state of USB mode and privacy', () => peers.start());
-  //Timers: all of them are those of this scheduler
+  await step('The state of USB mode and privacy', () => Promise.all([peers.start(), usbPeers === peers ? undefined : usbPeers.start()]));
   const scheduler = createScheduler({ log });
   const recorder = createRecorder({ storage, log });
   await step('The record of the last runs', () => recorder.load());
   await step('The standby times', () => createStandby({ idle, scheduler, record: recorder.record, log }).start());
-  await step('The profiles', () => createProfiles({ idle, peers, scheduler, record: recorder.record, caps, log }).start());
+  await step('The profiles', () => createProfiles({ idle, peers: usbPeers, scheduler, record: recorder.record, caps, log }).start());
   if (config.reboot.enabled) {
     await step('The reboot', () => createReboot({ idle, storage, publish: bus.publish, scheduler, record: recorder.record, log }).start());
   }

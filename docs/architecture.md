@@ -43,7 +43,7 @@ flowchart LR
   editor -->|save + activate| runtime
   runtime <-->|"Macros Macro Get/Save"| storage
   runtime <-->|"UI extensions, events"| panel
-  classDef focus fill:#fde68a,stroke:#b45309,color:#1f2937
+  classDef focus fill:#F7B500,stroke:#000000,color:#000000
   class dist focus
 ```
 
@@ -83,7 +83,7 @@ flowchart LR
   store -->|"Macros Macro Get/Save"| storage
   logic -->|publish| bus
   bus -.->|"Message Send<br/>JSON envelope"| other
-  classDef focus fill:#fde68a,stroke:#b45309,color:#1f2937
+  classDef focus fill:#F7B500,stroke:#000000,color:#000000
   class logic focus
 ```
 
@@ -95,8 +95,8 @@ macro's own modules: `widgets.js` subscribes to the touch panel events and calls
 macro.
 
 Macros on the same device do not share memory. They talk through `bus.js`: a JSON envelope `{ v: 1, from, topic, data }`
-sent with `Message Send` and received by every macro as a `Message Send` event. Retained topics (USB mode and privacy
-state) answer a `$query`, so a macro that starts later still learns the current state. The topics and who uses them are
+sent with `Message Send` and received by every macro as a `Message Send` event. Retained topics (USB mode, privacy
+and whether the room is occupied) answer a `$query`, so a macro that starts later still learns the current state. The topics and who uses them are
 listed in [CONTRIBUTING.md](../CONTRIBUTING.md#the-message-bus).
 
 Where in the code:
@@ -224,7 +224,7 @@ flowchart LR
   lint["eslint"]
   tests["node --test<br/>(about 3000 tests)"]
   hook["pre-commit hook"]
-  ci["GitHub CI<br/>(Dependabot, manual)"]
+  ci["GitHub CI<br/>(pull requests, manual)"]
   src --> build
   build -->|"commit with sources"| dist
   dist --> check
@@ -236,9 +236,9 @@ flowchart LR
 
 `npm run check` is `lint` plus `npm test`, and `npm test` first runs `build:check`, which fails when `dist/` is stale,
 missing a file or has an extra one. The tests then boot the files in `dist/` on the simulator: `test/<slug>/` per macro,
-and `test/collection/` boots every macro on every device profile (Room 55, Desk Pro, Codec Pro, Board Pro) and checks
-the contract, the texts, the banners and the size budgets. The pre-commit hook (`npm run hooks`) runs `npm run check`
-and refuses files that may hold secrets. The general CI workflow runs only for Dependabot pull requests and manual
+and `test/collection/` boots every macro but USB_Mode_Version_2, which has its own contract tests, on every device profile
+(Room 55, Desk Pro, Codec Pro, Board Pro) and checks the contract, the texts, the buttons, the banners and the size budgets. The pre-commit hook (`npm run hooks`) runs `npm run check`
+and refuses files that may hold secrets. The general CI workflow runs for pull requests and by manual
 dispatch; nothing in CI deploys to a device.
 
 Where in the code:

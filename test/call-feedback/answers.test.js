@@ -263,3 +263,12 @@ test('a question that another macro replaced is closed by the Cleared event, and
   await advance(run, 60000);
   assert.equal(delivered(run.mock).length, 0);
 });
+
+test('the question names what is sent besides the rating', async () => {
+  for (const [language, words] of [['English', ['room', 'time', 'length']], ['German', ['Raum', 'Uhrzeit', 'Dauer']]]) {
+    const run = await boot({ config: { 'UserInterface Language': language } });
+    await call(run, 6);
+    for (const word of words) assert.ok(JSON.stringify(prompts(run.mock)[0]).includes(word), word);
+    cleanupAll();
+  }
+});

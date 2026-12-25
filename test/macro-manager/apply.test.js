@@ -43,11 +43,11 @@ test('Apply changes asks, then runs the exact Activate and Deactivate calls and 
   await pressApply(run);
   assert.equal(prompts(run.mock).length, 1);
   const prompt = prompts(run.mock)[0].args;
-  assert.equal(prompt['Option.1'], 'Apply');
-  assert.equal(prompt['Option.2'], 'Cancel');
+  assert.equal(prompt['Option.1'], 'Cancel');
+  assert.equal(prompt['Option.2'], 'Apply');
   assert.match(prompt.Text, /3 change\(s\).*ALL macros restart/);
   assert.deepEqual(switches(run.mock), [], 'nothing before the answer');
-  await answer(run, '1');
+  await answer(run, '2');
   assert.deepEqual(switches(run.mock), ['deactivate Fake_A', 'activate USB_Mode_Version_2', 'deactivate Fake_C']);
   assert.equal(restarts(run.mock).length, 1);
   const order = run.mock.commands.map((c) => c.key);
@@ -73,12 +73,12 @@ test('Cancel changes nothing and sends no command', async () => {
   await stage(run, [0, 'off']);
   await pressApply(run);
   const before = run.mock.commands.length;
-  await answer(run, '2');
+  await answer(run, '1');
   assert.equal(run.mock.commands.length, before);
   assert.deepEqual(switches(run.mock), []);
   assert.equal(restarts(run.mock).length, 0);
   //the answer is used up: a second Apply answer does nothing
-  await answer(run, '1');
+  await answer(run, '2');
   assert.deepEqual(switches(run.mock), []);
 });
 
@@ -86,8 +86,8 @@ test('an answer to a question that was never asked, or to another one, does noth
   const run = await boot();
   await openReady(run);
   await stage(run, [0, 'off']);
-  await answer(run, '1');
-  run.mock.emit('UserInterface Message Prompt Response', { FeedbackId: 'prjSP_confirm', OptionId: '1' });
+  await answer(run, '2');
+  run.mock.emit('UserInterface Message Prompt Response', { FeedbackId: 'prjSP_confirm', OptionId: '2' });
   await advance(run, 100);
   assert.deepEqual(switches(run.mock), []);
   assert.equal(restarts(run.mock).length, 0);
@@ -100,7 +100,7 @@ test('a question that ran out is not answered later: the macro says so and chang
   await stage(run, [0, 'off']);
   await pressApply(run);
   await advance(run, 121 * 1000);
-  await answer(run, '1');
+  await answer(run, '2');
   assert.deepEqual(switches(run.mock), []);
   assert.equal(alerts(run.mock).length, 1);
   assert.equal(alerts(run.mock)[0].args.Text, 'The question expired.');
@@ -113,7 +113,7 @@ test('Apply checks the list again: a removed macro and one that is in the wished
   await pressApply(run);
   run.mock.macros.delete('Fake_A');
   inactive(run, 'Fake_B');
-  await answer(run, '1');
+  await answer(run, '2');
   assert.deepEqual(switches(run.mock), ['deactivate Fake_C']);
   assert.equal(restarts(run.mock).length, 1);
   assert.match(unescapedLogs(run.mock), /"Fake_A" is skipped/);
@@ -126,7 +126,7 @@ test('when nothing is left to change after the check there is no restart', async
   await stage(run, [0, 'off']);
   await pressApply(run);
   inactive(run, 'Fake_A');
-  await answer(run, '1');
+  await answer(run, '2');
   assert.deepEqual(switches(run.mock), []);
   assert.equal(restarts(run.mock).length, 0);
   assert.equal(alerts(run.mock)[0].args.Text, 'There is nothing to change.');
@@ -141,7 +141,7 @@ test('when every call fails there is an error alert and no restart', async () =>
   run.mock.failCommand('macros macro activate', new Error('refused'));
   await stage(run, [0, 'off'], [1, 'on']);
   await pressApply(run);
-  await answer(run, '1');
+  await answer(run, '2');
   assert.equal(run.mock.commandsOf('macros macro deactivate').length, 1);
   assert.equal(run.mock.commandsOf('macros macro activate').length, 1);
   assert.equal(restarts(run.mock).length, 0);
@@ -157,7 +157,7 @@ test('when one call fails and one works the runtime is restarted once', async ()
   run.mock.failCommand('macros macro deactivate', new Error('refused'), { match: (args) => args?.Name === 'Fake_A' });
   await stage(run, [0, 'off'], [2, 'off']);
   await pressApply(run);
-  await answer(run, '1');
+  await answer(run, '2');
   assert.equal(run.mock.commandsOf('macros macro deactivate').length, 2);
   assert.equal(restarts(run.mock).length, 1);
   assert.match(unescapedLogs(run.mock), /Deactivate "Fake_A": failed/);
@@ -170,7 +170,7 @@ test('a restart that fails after the changes shows an alert', async () => {
   run.mock.failCommand('macros runtime restart', new Error('refused'));
   await stage(run, [0, 'off']);
   await pressApply(run);
-  await answer(run, '1');
+  await answer(run, '2');
   assert.deepEqual(switches(run.mock), ['deactivate Fake_A']);
   assert.match(alerts(run.mock)[0].args.Text, /could not be restarted/);
 });
@@ -208,7 +208,7 @@ test('the PIN is asked again for the answer when the unlock window is over', asy
   await pressApply(run);
   const asked = pinPrompts(run.mock).length;
   await advance(run, 90 * 1000);
-  await answer(run, '1');
+  await answer(run, '2');
   assert.equal(pinPrompts(run.mock).length, asked + 1);
   assert.deepEqual(switches(run.mock), []);
   await enterPin(run);
@@ -223,7 +223,7 @@ test('a wrong PIN for the answer changes nothing', async () => {
   await stage(run, [0, 'off']);
   await pressApply(run);
   await advance(run, 90 * 1000);
-  await answer(run, '1');
+  await answer(run, '2');
   await enterPin(run, '0000');
   await cancelPin(run);
   assert.deepEqual(switches(run.mock), []);
@@ -280,7 +280,7 @@ test('the panel on the screen keeps its rows: the toggle of a macro that is gone
   await press(run, macroId(1), 'changed', 'off');
   assert.equal(run.mock.widgets.get(W.pending), '1 change pending');
   await pressApply(run);
-  await answer(run, '1');
+  await answer(run, '2');
   assert.deepEqual(switches(run.mock), ['deactivate Fake_B']);
   //closed and opened again: index 0 is Fake_B now
   run.mock.emit(CLOSED, { PageId: 'prjMM_page_overview' });
@@ -301,7 +301,53 @@ test('German prompt and alert texts', async () => {
   await pressApply(run);
   const prompt = prompts(run.mock)[0].args;
   assert.equal(prompt.Title, 'Änderungen anwenden?');
-  assert.equal(prompt['Option.1'], 'Anwenden');
-  assert.equal(prompt['Option.2'], 'Abbrechen');
+  assert.equal(prompt['Option.1'], 'Abbrechen');
+  assert.equal(prompt['Option.2'], 'Anwenden');
   assert.match(prompt.Text, /1 Änderung\(en\).*ALLE Makros/);
+});
+
+test('a change that fails is named, the others restart the runtime', async () => {
+  const run = await boot({ extraCommands: { 'macros macro deactivate': (args, _body, { mock }) => {
+    if (args.Name === 'Fake_B') return Promise.reject(new Error('no'));
+    (mock.macroActive ??= new Map()).set(args.Name, 'False');
+    return {};
+  } } });
+  await openReady(run);
+  await stage(run, [0, 'off'], [1, 'off']);
+  await pressApply(run);
+  await answer(run, '2');
+  await advance(run, 1000);
+  assert.match(alerts(run.mock).at(-1).args.Text, /^Not changed: Fake_B\./);
+  assert.equal(restarts(run.mock).length, 1);
+});
+
+test('a runtime that does not restart: the panel shows the new state of the macros', async () => {
+  const run = await boot({ extraCommands: { 'macros runtime restart': () => Promise.reject(new Error('no')) } });
+  await openReady(run);
+  await stage(run, [0, 'off']);
+  await pressApply(run);
+  await answer(run, '2');
+  await advance(run, 1000);
+  assert.match(alerts(run.mock).at(-1).args.Text, /could not be restarted/);
+  assert.equal(run.mock.widgets.get(macroId(0)), 'off');
+});
+
+test('a restart that fails after the panel was locked does not fill the locked panel again', async () => {
+  let fail;
+  const run = await boot({ extraCommands: { 'macros runtime restart': () => new Promise((_resolve, reject) => { fail = reject; }) } });
+  await openReady(run);
+  await stage(run, [0, 'off']);
+  await pressApply(run);
+  await answer(run, '2');
+  assert.equal(typeof fail, 'function', 'the restart is under way');
+  run.mock.setStatus('Standby State', 'Standby');
+  await advance(run, 100);
+  const reads = () => run.mock.commandsOf('macros macro get').length;
+  const before = reads();
+  const shownThen = run.mock.widgets.get(macroId(1));
+  fail(new Error('busy'));
+  await advance(run, 5000);
+  assert.match(alerts(run.mock).at(-1).args.Text, /could not be restarted/);
+  assert.equal(reads(), before, 'the list is not read again');
+  assert.equal(run.mock.widgets.get(macroId(1)), shownThen);
 });

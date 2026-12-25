@@ -86,7 +86,7 @@ test('all: after a macro restart in USB mode the other panels are hidden again a
 test('savePanels: panels that exist with the right name are not saved again', T, async () => {
   const mock = await boot({
     ...storedBoot(false),
-    panels: [{ PanelId: ENABLE, Name: 'Enable USB Mode' }, { PanelId: DISABLE, Name: 'Disable USB Mode' }]
+    panels: [{ PanelId: ENABLE, Name: 'Meeting on my laptop' }, { PanelId: DISABLE, Name: 'End laptop mode' }]
   });
   await settle(mock);
   assert.equal(mock.commandsOf(PANEL_SAVE).length, 0);
@@ -94,13 +94,13 @@ test('savePanels: panels that exist with the right name are not saved again', T,
 });
 
 test('savePanels: only a panel with a different name or a missing panel is saved', T, async () => {
-  const mock = await boot({ ...storedBoot(false), panels: [{ PanelId: ENABLE, Name: 'Enable USB Mode' }, { PanelId: DISABLE, Name: 'Old name' }] });
+  const mock = await boot({ ...storedBoot(false), panels: [{ PanelId: ENABLE, Name: 'Meeting on my laptop' }, { PanelId: DISABLE, Name: 'Old name' }] });
   await settle(mock);
   assert.equal(saves(mock, ENABLE).length, 0);
   assert.equal(saves(mock, DISABLE).length, 1);
-  assert.equal(mock.panels.get(DISABLE).Name, 'Disable USB Mode');
+  assert.equal(mock.panels.get(DISABLE).Name, 'End laptop mode');
 
-  const missing = await boot({ ...storedBoot(false), panels: [{ PanelId: ENABLE, Name: 'Enable USB Mode' }] });
+  const missing = await boot({ ...storedBoot(false), panels: [{ PanelId: ENABLE, Name: 'Meeting on my laptop' }] });
   await settle(missing);
   assert.equal(saves(missing, ENABLE).length, 0);
   assert.equal(saves(missing, DISABLE).length, 1);
@@ -113,9 +113,9 @@ test('savePanels: a saved panel keeps the visibility set by Panel Update', T, as
   assert.equal(mock.panelVisibility(DISABLE), 'Hidden');
   mock.config.set('UserInterface Language', 'German');
   mock.emit('UserInterface Language');
-  await until(() => mock.panels.get(ENABLE)?.Name === 'USB-Modus aktivieren', { message: 'German names saved' });
+  await until(() => mock.panels.get(ENABLE)?.Name === 'Meeting am Laptop', { message: 'German names saved' });
   await quiesce(mock);
-  assert.equal(mock.panels.get(DISABLE).Name, 'USB-Modus beenden');
+  assert.equal(mock.panels.get(DISABLE).Name, 'Laptop-Modus beenden');
   assert.equal(mock.panelVisibility(ENABLE), 'Auto');
   assert.equal(mock.panelVisibility(DISABLE), 'Hidden');
 });
@@ -127,7 +127,7 @@ test('a language change in USB mode renames the panels and leaves the USB UI as 
   const configMark = mock.configLog.length;
   mock.setConfig('UserInterface Language', 'German');
   mock.emit('UserInterface Language');
-  await until(() => mock.panels.get(DISABLE)?.Name === 'USB-Modus beenden', { message: 'German names saved' });
+  await until(() => mock.panels.get(DISABLE)?.Name === 'Laptop-Modus beenden', { message: 'German names saved' });
   await quiesce(mock);
   assert.deepEqual(mock.configLog.slice(configMark), [], 'no configuration change, HideAll is not touched');
   assert.equal(mock.panelVisibility(ENABLE), 'Hidden');
@@ -144,17 +144,17 @@ test('a language change before the macro is ready is applied when it becomes rea
   await quiesce(mock);
   assert.equal(mock.commandsOf(PANEL_SAVE).length, 0, 'nothing saved while not ready');
   hold.release();
-  await until(() => mock.panels.get(ENABLE)?.Name === 'USB-Modus aktivieren' && mock.panels.get(DISABLE)?.Name === 'USB-Modus beenden', { message: 'German names saved' });
+  await until(() => mock.panels.get(ENABLE)?.Name === 'Meeting am Laptop' && mock.panels.get(DISABLE)?.Name === 'Laptop-Modus beenden', { message: 'German names saved' });
   await quiesce(mock);
 
   const bodies = mock.commandsOf(PANEL_SAVE).map((c) => c.body);
-  assert.ok(bodies[0].includes('Enable USB Mode'), 'saved in the detected language first');
-  assert.ok(bodies.at(-1).includes('USB-Modus beenden'), 'then in the new language');
+  assert.ok(bodies[0].includes('Meeting on my laptop'), 'saved in the detected language first');
+  assert.ok(bodies.at(-1).includes('Laptop-Modus beenden'), 'then in the new language');
   assert.equal(mock.panelVisibility(ENABLE), 'Auto');
   assert.equal(mock.panelVisibility(DISABLE), 'Hidden');
 
   await enable(mock);
-  assert.ok(mock.commandsOf(PROMPT).some((c) => c.args?.Title === 'USB-Passthrough-Modus'), 'texts are German');
+  assert.ok(mock.commandsOf(PROMPT).some((c) => c.args?.Title === 'Ihr Laptop ist verbunden'), 'texts are German');
 });
 
 test('a language change before ready is not lost when the macro runs the first time setup', T, async () => {
@@ -164,7 +164,7 @@ test('a language change before ready is not lost when the macro runs the first t
   mock.config.set('UserInterface Language', 'German');
   mock.emit('UserInterface Language');
   hold.release();
-  await until(() => mock.panels.get(ENABLE)?.Name === 'USB-Modus aktivieren', { message: 'German names saved' });
+  await until(() => mock.panels.get(ENABLE)?.Name === 'Meeting am Laptop', { message: 'German names saved' });
 });
 
 // ---- hideCustomPanels.inDefaultMode ----
@@ -188,7 +188,7 @@ test('inDefaultMode: the panel is hidden while USB mode is off and shown while i
 test('panel names are XML escaped and compared unescaped', T, async () => {
   const mock = await boot({
     ...storedBoot(false),
-    edit: replaceIn("panelEnable: 'Enable USB Mode',", "panelEnable: 'Enable & <Go> </Name>',")
+    edit: replaceIn("panelEnable: 'Meeting on my laptop',", "panelEnable: 'Enable & <Go> </Name>',")
   });
   await settle(mock);
   assert.equal(saves(mock, ENABLE).length, 1);
@@ -201,4 +201,24 @@ test('panel names are XML escaped and compared unescaped', T, async () => {
   await quiesce(mock);
   assert.equal(saves(mock, ENABLE).length, 1);
   assert.ok(mock.commandsOf(PANEL_UPDATE).length > 0);
+});
+
+test('savePanels: a button with an old colour, icon, place or order is saved again; the same button is not', T, async () => {
+  const now = {
+    [ENABLE]: { Name: 'Meeting on my laptop', Icon: 'Laptop', Color: '#335A9A', Location: 'HomeScreen', Order: '1' },
+    [DISABLE]: { Name: 'End laptop mode', Icon: 'Laptop', Color: '#B45309', Location: 'HomeScreen', Order: '1' }
+  };
+  const start = async (change) => {
+    const mock = await boot({ ...storedBoot(false), panels: [ENABLE, DISABLE].map((PanelId) => ({ PanelId, Visibility: 'Auto', ...now[PanelId], ...change[PanelId] })) });
+    await settle(mock);
+    return mock;
+  };
+  const same = await start({});
+  assert.equal(same.commandsOf(PANEL_SAVE).length, 0);
+  for (const change of [{ Color: '#FFA300' }, { Icon: 'Input' }, { Location: 'ControlPanel' }, { Order: '5' }]) {
+    const mock = await start({ [DISABLE]: change });
+    assert.equal(saves(mock, ENABLE).length, 0, JSON.stringify(change));
+    assert.equal(saves(mock, DISABLE).length, 1, JSON.stringify(change));
+    assert.match(saves(mock, DISABLE)[0].body, /<Order>1<\/Order>[\s\S]*<Location>HomeScreen<\/Location>[\s\S]*<Icon>Laptop<\/Icon>[\s\S]*<Color>#B45309<\/Color>/);
+  }
 });

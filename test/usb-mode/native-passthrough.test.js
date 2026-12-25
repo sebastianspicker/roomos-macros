@@ -186,3 +186,20 @@ test('a path that cannot be watched (native passthrough) never stops init()', T,
   click(mock, 'prjUSB_widget_disabled');
   await until(() => usbState(mock) === true, { message: 'the macro is ready, Enable works' });
 });
+
+test('native passthrough turned on while USB mode is recovered after a restart: the room gets its user interface back', T, async () => {
+  let hold;
+  const mock = await boot({
+    ...storedBoot(true), config: usbConfig, status: PRESENTING,
+    prepare: (m) => { hold = m.hold('userinterface extensions panel save'); }
+  });
+  await until(() => hold.arrivals > 0, { message: 'the recovery saves the panels' });
+  mock.setConfig(PATH, 'True');
+  mock.emit(PATH, 'True');
+  await quiesce(mock);
+  hold.release();
+  await quiesce(mock);
+  assert.equal(mock.getConfig('UserInterface Features HideAll'), 'False');
+  assert.equal(usbState(mock), false);
+  await assertIdle(mock);
+});

@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { applyRoomSettings, configKeys } from '../../../scripts/deploy/configMerge.js';
-import { withTmp, fakeDevice, runCli, macroText, PASSWORD_MARKER } from './fake-device.js';
+import { main } from '../../../scripts/deploy.js';
+import { withTmp, fakeDevice, runCli, capture, macroText, PASSWORD_MARKER } from './fake-device.js';
 
 const SECRET = 'SECRET-PIN-7391';
 const write = (dir, name, value) => writeFile(path.join(dir, name), typeof value === 'string' ? value : JSON.stringify(value));
@@ -206,4 +207,43 @@ test('summary: partial and blocked rooms are told apart, an exception before the
     assert.match(result.stdout, /Gone .*failed\n/);
     assert.match(result.stdout, /Summary of the rooms:/);
   });
+});
+
+test('room settings: a value for a parent key that lacks keys is blocked at once, a complete one is not', async () => {
+  const text = macroText('Alpha');
+  const lacks = applyRoomSettings('Alpha', text, { reboot: { enabled: true } });
+  assert.match(lacks.blocked, /the new value of reboot lacks reboot\.days/);
+  const complete = applyRoomSettings('Alpha', text, { reboot: { enabled: true, days: 'weekdays' } });
+  assert.equal(complete.blocked, undefined);
+  assert.match(complete.content, /"enabled": true/);
+});
+
+test('--print-fingerprint goes on after a room that is down, names it and exits 1', async () => {
+  await withTmp(async tmp => {
+    const file = path.join(tmp, 'rooms.json');
+    await writeFile(file, JSON.stringify([{ name: 'Room A', host: 'a' }, { name: 'Room B', host: 'b' }]));
+    const io = capture();
+    const code = await main(['--hosts', file, '--print-fingerprint'], {
+      env: {}, stdout: io.stdout, stderr: io.stderr,
+      readCertificate: async ({ host }) => {
+        if (host === 'a') throw new Error('connection refused');
+        return { fingerprint: 'AB', commonName: 'room-b' };
+      }
+    });
+    assert.equal(code, 1);
+    assert.match(io.err(), /Room A \(a\): connection refused/);
+    assert.match(io.out(), /Room B \(b\):\n {2}SHA-256 fingerprint: AB/);
+  });
+});
+
+test('room settings: an entry of a free map may go, a key of the default may not', async () => {
+  const dist = macroText('Alpha', { config: `const config = {\n  labels: {},\n  texts: { en: {}, de: {} },\n  reboot: { enabled: false, days: 'daily' }\n};` });
+  const set = (settings, content = dist) => applyRoomSettings('Alpha', content, settings, dist);
+  const first = set({ labels: { 1: 'Podium', 2: 'Audience' }, 'texts.en': { a: 'x' } });
+  assert.equal(first.blocked, undefined);
+  const second = set({ labels: { 1: 'Podium' }, texts: { en: {}, de: {} } }, first.content);
+  assert.equal(second.blocked, undefined);
+  assert.ok(!second.content.includes('Audience'));
+  assert.match(set({ texts: { en: {} } }, first.content).blocked, /lacks texts\.de/);
+  assert.match(set({ reboot: { enabled: true } }, first.content).blocked, /lacks reboot\.days/);
 });

@@ -166,7 +166,7 @@ test('the user hangs up before connecting (LocalDisconnect): no alert; another c
     //"Connecting" and, with another cause, the failure alert (the second dial adds its own "Connecting")
     assert.equal(alerts(run.mock).length, expected, cause);
   }
-  assert.equal(alerts(run.mock).at(-1).Text, 'The call could not be set up.');
+  assert.equal(alerts(run.mock).at(-1).Text, 'The call could not be set up. Check the meeting number and try again.');
 });
 
 test('a call that ends before it connected logs its Cause_Type and Cause_Value, not the number, the PIN or the CauseString', async () => {
@@ -206,7 +206,7 @@ test('a dial that the device refuses shows an alert', async () => {
   await tap(run);
   await answer(run, 'number', '9791');
   await answer(run, 'pin', '');
-  assert.deepEqual(alerts(run.mock).map((a) => a.Text), ['The call could not be set up.']);
+  assert.deepEqual(alerts(run.mock).map((a) => a.Text), ['The call could not be set up. Check the meeting number and try again.']);
   //the flow is over: the next tap starts a new one
   await tap(run);
   assert.match(lastInput(run.mock).FeedbackId, /^prjSIP_fb_number_/);
@@ -340,11 +340,11 @@ test('the flow is reset when the last call ends', async () => {
 
 test('the texts are German on a German device and with language "de"; texts overrides win', async () => {
   const run = await boot({ overrides: providers(DFN, PEXIP), config: { 'UserInterface Language': 'German' } });
-  assert.ok(run.mock.panelXml.get(PANEL).includes('<Name>Videokonferenz</Name>'));
+  assert.ok(run.mock.panelXml.get(PANEL).includes('<Name>Anderes Meeting (SIP)</Name>'));
   await tap(run);
   assert.deepEqual([prompts(run.mock)[0].args['Option.3']], ['Abbrechen']);
   await choose(run, 1);
-  assert.equal(lastInput(run.mock).Title, 'DFNconf: Konferenznummer');
+  assert.equal(lastInput(run.mock).Title, 'DFNconf: Meeting-Nummer');
   await answer(run, 'number', 'x');
   assert.match(lastInput(run.mock).Text, /nicht gültig/);
   await answer(run, 'number', '9791');
@@ -357,10 +357,10 @@ test('the texts are German on a German device and with language "de"; texts over
 
 test('the button follows a language change while the macro runs', async () => {
   const run = await boot();
-  assert.ok(run.mock.panelXml.get(PANEL).includes('<Name>Video conference</Name>'));
+  assert.ok(run.mock.panelXml.get(PANEL).includes('<Name>Other meeting (SIP)</Name>'));
   run.mock.setConfig('UserInterface Language', 'German');
   await advance(run, 1000);
-  assert.ok(run.mock.panelXml.get(PANEL).includes('<Name>Videokonferenz</Name>'));
+  assert.ok(run.mock.panelXml.get(PANEL).includes('<Name>Anderes Meeting (SIP)</Name>'));
 });
 
 test('a call that ends while the first Status Call read is pending keeps its failure alert, no "Connecting"', async () => {
@@ -371,7 +371,7 @@ test('a call that ends while the first Status Call read is pending keeps its fai
   await answer(run, 'pin', '');
   run.mock.emit('CallDisconnect', { CallId: '1', CauseType: 'RemoteDisconnect' });
   await advance(run, 20000);
-  assert.deepEqual(alerts(run.mock).map((a) => a.Text), ['The call could not be set up.']);
+  assert.deepEqual(alerts(run.mock).map((a) => a.Text), ['The call could not be set up. Check the meeting number and try again.']);
 });
 
 //A dial whose answer has no CallId

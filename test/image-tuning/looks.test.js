@@ -61,16 +61,16 @@ test('user looks: save keeps the values of the camera, apply writes them back, a
   const run = await boot({ config: { [P.brightnessMode]: 'Manual', [P.brightness]: 12 } });
   await click(run, userSave(1));
   assert.deepEqual(entryOf(run.mock)['looks.u1'], { Brightness: 12, Whitebalance: 'Auto', Gamma: 'Auto', Backlight: 'Off' });
-  assert.equal(shown(run.mock, W.status), 'Look 1 saved');
+  assert.equal(shown(run.mock, W.status), 'Memory 1 saved');
   await spin(run, W.brightness);
   await toggle(run, W.gammaAuto, false);
   await toggle(run, W.backlight, true);
   const from = run.mock.configLog.length;
   await click(run, userApply(1));
   assert.deepEqual(writes(run.mock, from), [[P.brightness, 12], [P.gammaMode, 'Auto'], [P.backlight, 'Off']]);
-  assert.equal(shown(run.mock, W.status), 'Look 1 applied');
+  assert.equal(shown(run.mock, W.status), 'Memory 1 applied');
   await click(run, userApply(2));
-  assert.equal(shown(run.mock, W.status), 'Look 2 is empty');
+  assert.equal(shown(run.mock, W.status), 'Memory 2 is empty');
   // a saved look survives a restart
   const second = await restart(run);
   await spin(second, W.brightness, 'decrement');
@@ -97,7 +97,7 @@ test('user looks: a look that cannot be stored says so', async () => {
   const run = await boot();
   run.mock.failCommand('macros macro save', new Error('full'));
   await click(run, userSave(3));
-  assert.equal(shown(run.mock, W.status), 'Look 3 could not be saved');
+  assert.equal(shown(run.mock, W.status), 'Memory 3 could not be saved');
 });
 
 test('user looks: a camera switch while the values are read still saves the camera of the tap', async () => {
@@ -120,7 +120,7 @@ test('a look without any setting of the selected camera says so instead of appli
   await click(run, adminLook(1));
   assert.equal(shown(run.mock, W.status), 'Not available for this camera');
   await click(run, userApply(2));
-  assert.equal(shown(run.mock, W.status), 'Look 2 is empty');
+  assert.equal(shown(run.mock, W.status), 'Memory 2 is empty');
   await click(run, userApply(1));
   assert.equal(shown(run.mock, W.status), 'Not available for this camera');
   assert.deepEqual(writes(run.mock), []);

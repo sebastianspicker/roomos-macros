@@ -32,7 +32,7 @@ export const texts = {
     storageResolvedText: 'The macros use less than {warn} % of the storage again.',
     storageAtLeast: 'at least ',
     heartbeatTitle: 'Health summary',
-    heartbeatText: '{count} open issue(s): {issues}. Uptime {uptime}, software {software}.',
+    heartbeatText: 'Open issues: {count} ({issues}). Uptime {uptime}, software {software}.',
     heartbeatTextOk: 'No open issues. Uptime {uptime}, software {software}.'
   },
   de: {
@@ -66,7 +66,7 @@ export const texts = {
     storageResolvedText: 'Die Makros belegen wieder weniger als {warn} % des Speichers.',
     storageAtLeast: 'mindestens ',
     heartbeatTitle: 'Zustandsübersicht',
-    heartbeatText: '{count} offene Probleme: {issues}. Laufzeit {uptime}, Software {software}.',
+    heartbeatText: 'Offene Probleme: {count} ({issues}). Laufzeit {uptime}, Software {software}.',
     heartbeatTextOk: 'Keine offenen Probleme. Laufzeit {uptime}, Software {software}.'
   }
 };

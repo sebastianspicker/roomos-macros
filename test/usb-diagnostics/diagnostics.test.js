@@ -36,9 +36,10 @@ const ROOM = {
   },
   status: {
     'Video Input Connector 2 SignalState': 'OK',
-    'Video Input Connector 2 Resolution Width': '1920',
-    'Video Input Connector 2 Resolution Height': '1080',
-    'Video Input Connector 2 Resolution RefreshRate': '60'
+    'Video Input Connector 2 SourceId': '5',
+    'Video Input Source 5 Resolution Width': '1920',
+    'Video Input Source 5 Resolution Height': '1080',
+    'Video Input Source 5 Resolution RefreshRate': '60'
   }
 };
 
@@ -275,4 +276,9 @@ test('diagnostics: the logged panel line contains Visibility', T, async () => {
   await clock.advance(60000);
   const text = mock.logs.map((l) => l.args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')).join('\n');
   assert.ok(text.includes('"Visibility":"Hidden"'), text);
+});
+
+test('a room on Dual gets a WARN, because the planned room needs Single', T, async () => {
+  const { mock } = await boot({ config: { ...ROOM.config, 'Video Monitors': 'Dual' }, status: ROOM.status });
+  assert.ok(has(mock, '[diag] Check: WARN Video Monitors is "Dual"'));
 });

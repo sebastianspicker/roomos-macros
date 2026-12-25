@@ -3,12 +3,13 @@ import xapi from 'xapi';
 import { installPanel, removePanel, listPanelIds } from '../shared/panel.js';
 import { PANEL_ID } from './constants.js';
 import { listen, guarded } from '../shared/listen.js';
+import { PANEL_ORDER } from '../shared/panelOrder.js';
 
 export function createButton({ delivery, flow, widgets, kit, storage, i18n, log }) {
   function save() {
     return installPanel({
       id: PANEL_ID,
-      xml: kit.panel({ id: PANEL_ID, name: i18n.t('panelName'), location: 'HomeScreen', icon: 'Help' }),
+      xml: kit.panel({ id: PANEL_ID, name: i18n.t('panelName'), location: 'HomeScreen', icon: 'Helpdesk', order: PANEL_ORDER.HELP }),
       storage,
       log
     });

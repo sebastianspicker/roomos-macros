@@ -57,7 +57,9 @@ export function createMotion({ targets, getSpeed, tracking, onManual, log }) {
     ramps.delete(axis);
     clearTimeout(entry.timer);
     entry.released = true;
-    tracking.touch();
+    if (ramps.size === 0) {
+      tracking.touch();
+    }
     return Promise.all(entry.cameras.map((id) => stopCamera(axis, id))).then(() => undefined);
   }
 
@@ -85,6 +87,7 @@ export function createMotion({ targets, getSpeed, tracking, onManual, log }) {
     //The button may never report its release
     armSafety(spec.axis, entry);
     onManual();
+    tracking.hold();
     await tracking.beforeMove();
     if (entry.released) {
       await Promise.all(dropped);
@@ -125,5 +128,20 @@ export function createMotion({ targets, getSpeed, tracking, onManual, log }) {
     await Promise.all(cameras.map((id) => commands.resetPosition(id)));
   }
 
-  return { start, rearm, stop, center };
+  //A restart of the macros while a button was held left the camera moving, because its release went to nobody. A stop that fails is
+  //sent once more
+  async function stopAll(cameras) {
+    await Promise.all(cameras.flatMap(({ id, canMove, canZoom }) => [...(canMove ? ['pan', 'tilt'] : []), ...(canZoom ? ['zoom'] : [])]
+      .filter((axis) => !ramps.has(axis))
+      .map(async (axis) => {
+        if (!await commands.ramp(id, { [PARAMS[axis]]: 'Stop' })) {
+          await sleep(STOP_RETRY_MS);
+          if (!ramps.has(axis)) {
+            await commands.ramp(id, { [PARAMS[axis]]: 'Stop' });
+          }
+        }
+      })));
+  }
+
+  return { start, rearm, stop, stopAll, center };
 }

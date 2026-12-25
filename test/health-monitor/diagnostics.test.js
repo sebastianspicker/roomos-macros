@@ -215,3 +215,17 @@ test('at 50 open issues a more severe one evicts the oldest of the least severe,
   assert.equal(keys.filter((key) => key.startsWith('diagnostics:Test')).length, 19, 'the warnings that are still reported stay; a device was dropped');
   assert.ok(titles(run.mock).includes('Diagnostics Critical: boom'));
 });
+
+test('a lookup that fails at the start does not switch the checks off', async () => {
+  const run = await boot({ prepare: (mock) => {
+    const doc = mock.doc;
+    mock.doc = (path) => (/Diagnostics Message|ConnectedDevice/.test(path) ? Promise.reject(new Error('timed out')) : doc(path));
+    for (const path of [DIAGNOSTICS, PERIPHERALS]) mock.failStatus(path, new Error('timed out'), { times: 1 });
+  } });
+  set(run, DIAGNOSTICS, [warning('late')]);
+  set(run, PERIPHERALS, [touch(1)]);
+  await advance(run, 5000);
+  set(run, PERIPHERALS, [touch(1, 'Disconnected')]);
+  await advance(run, HOUR);
+  assert.deepEqual(titles(run.mock).map((title) => title.split(':')[0]).sort(), ['Diagnostics Warning', 'TouchPanel not connected']);
+});

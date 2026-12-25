@@ -1,5 +1,5 @@
 /********************************************************
-Collection_Probe 1-2-4
+Collection_Probe 1-3-0
 
 Answers the xAPI shapes that the macros of this collection only assume (docs/collection-probe.md): it reads configuration, status and
 documentation, asks a few read-only commands and listens to events, and logs everything in a form you can copy from the Macro Editor log.
@@ -19,6 +19,8 @@ The event window does log room occupancy (presence, people count), ambient noise
 numbers, no phone numbers or names), so whoever runs it can tell when people are in the room.
 
 Changelog
+1-3-0  The file holds no comments any more outside this header and the settings (smaller); Messages of other macros no
+       longer disturb the length test; the preset event has its documented name
 1-2-4  The list of UI extensions also logs Visibility; with active, Message Send also checks a JSON envelope and umlauts arrive unchanged (Q105, Q106)
 1-2-3  Section G also asks the documentation of the Audio_Tuning paths (Q142) and the shape of Audio Equalizer List (Q143)
 1-2-2  Section G also asks the documentation of <setting> DefaultLevel and DefaultMode of the image settings (Image_Tuning)

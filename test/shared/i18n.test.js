@@ -100,3 +100,20 @@ test('a failing language listener does not stop the others', async () => {
   }
   assert.deepEqual(seen, ['de']);
 });
+
+test('a language read that never answers ends in English after 15 seconds', async () => {
+  const { mock, clock } = await boot({ config: { 'UserInterface Language': 'German' } });
+  mock.hangConfigGet('UserInterface Language');
+  const warn = console.warn;
+  console.warn = () => { };
+  try {
+    let language;
+    createI18n({ texts }).init().then((lang) => { language = lang; });
+    await clock.advance(14000);
+    assert.equal(language, undefined, 'still waiting');
+    await clock.advance(1500);
+    assert.equal(language, 'en');
+  } finally {
+    console.warn = warn;
+  }
+});

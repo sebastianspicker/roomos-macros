@@ -1,6 +1,6 @@
 // Helpers of the Settings_Pro tests: boots dist/Settings_Pro.js with a PIN, the documentation of the settings that the panel
 // needs (the device profiles do not document them: test-local docs) and the commands that the mock does not know
-import { bootReady, restartReady, cleanupAll, widget, textInput } from '../support/macro-harness.js';
+import { bootReady, restartReady, cleanupAll, widget, textInput, promptResponse } from '../support/macro-harness.js';
 import { configVariant } from '../support/variant.js';
 import { pinActions } from '../support/pin.js';
 import { alerts, inputs, xmlOf as panelXml, setValues } from '../support/ui.js';
@@ -49,7 +49,7 @@ export const SETTING_DOCS = {
   'Command Cameras Background ForegroundParameters Set': {},
   'Command WebEngine DeleteStorage': {}
 };
-export const USBC_DOCS = { 'Configuration Audio Input USBC 1 Level': integer(0, 70) };
+export const USBC_DOCS = { 'Configuration Audio Input USBC 1 Level': integer(-24, 0) };
 export const SETTING_CONFIG = {
   'Audio Ultrasound MaxVolume': '60',
   'UserInterface Features HideAll': 'False',
@@ -58,7 +58,7 @@ export const SETTING_CONFIG = {
   'RoomCleanup AutoRun ContentType WebData': 'Daily',
   'WebEngine RemoteDebugging': 'Off'
 };
-export const USBC_CONFIG = { 'Audio Input USBC 1 Level': '35' };
+export const USBC_CONFIG = { 'Audio Input USBC 1 Level': '-12' };
 // Without the settings the device has none of their values either (undefined removes a value of the profile, e.g. the HideAll of the Room 55)
 const NO_SETTING_CONFIG = Object.fromEntries(Object.keys(SETTING_CONFIG).map((path) => [path, undefined]));
 
@@ -119,3 +119,13 @@ export const pinPrompts = (mock) => inputs(mock, { feedbackId: 'prjSP_pin' });
 export const configSets = (mock, path) => mock.configLog.filter((c) => c.path.toLowerCase() === path.toLowerCase());
 
 export const { press, enterPin, pressWithPin, cancelPin } = pinActions('prjSP_pin', PIN);
+
+// The question before "Hide all": '2' hides, '1' cancels
+export async function answerHide(run, option = '2') {
+  promptResponse(run.mock, 'prjSP_hide', option);
+  await advance(run, 100);
+}
+export async function hideAll(run) {
+  await pressWithPin(run, W.hideAll, 'changed', 'on');
+  await answerHide(run);
+}

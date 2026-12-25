@@ -1,5 +1,5 @@
 /********************************************************
-Call_Guard 1-0-5
+Call_Guard 1-1-0
 
 Call policy for a Cisco RoomOS device: outgoing calls are allowed only to destinations on a list (domains, numbers, number
 prefixes). Any other outgoing call is hung up at once and the room sees an alert in German or English. Emergency numbers are
@@ -7,6 +7,16 @@ never blocked. Optionally incoming calls from other remotes are rejected too. Wi
 an administrator allow every call for a limited time. With an empty list the macro does nothing.
 
 Changelog
+1-1-0  The file holds no comments any more outside this header and the settings (smaller); Numbers without quotes in
+       alwaysAllow are accepted, and a list without a usable entry falls back to 112 and 110; The log says how to
+       repair a damaged storage macro; A device that does not answer the language read no longer stops the start; the
+       storage is also created when the list of macros failed at the start; a panel is saved again when its hash could
+       not be stored; A PIN prompt that is gone is shown again with the next tap; A call that was let through without
+       a number is judged when the number shows up; a number that was seen once is kept; The question about the time
+       left offers "Close" first; the button is called "Allow call (PIN)" with the icon Concierge; clearer texts; a
+       fixed place among the buttons; A running call whose number shows up late is not cut off; a PIN input that
+       another prompt replaced comes back with the next tap; 112 and 110 stay allowed when alwaysAllow lists other
+       numbers
 1-0-5  The log says the bypass stays locked while Call_Guard_Storage is not available
 1-0-4  An @ after ; or >, a ? header or a % in the parameters makes an address unclear (blocked, no emergency call); a number with parameters
        is no emergency call; an allow list that is not a list or whose entries are all invalid blocks every call except alwaysAllow and

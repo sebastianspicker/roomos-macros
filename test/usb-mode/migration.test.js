@@ -95,7 +95,7 @@ test('migration: an unreadable Memory_Storage is skipped with a warning, a fresh
     assert.deepEqual(usbStore(mock).usbMode_Status, { state: false, fts: false }, 'setup result stored');
     assert.equal(mock.macros.get(LEGACY_STORAGE), legacy, 'Memory_Storage unchanged');
     assert.equal(savesOf(mock, LEGACY_STORAGE).length, 0, 'Memory_Storage never saved');
-    assert.ok(!alertTitles(mock).includes('USB Mode Unavailable'), 'no admin alert');
+    assert.ok(!alertTitles(mock).includes('Laptop mode not available'), 'no admin alert');
     if (legacy.includes('not json')) {
       assert.ok(warned(mock, 'Memory_Storage cannot be read'), 'warning logged');
     }

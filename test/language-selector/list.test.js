@@ -82,10 +82,10 @@ test('an empty list removes the panel of an earlier start', async () => {
 
 test('the panel name follows the UI language', async () => {
   const run = await boot({ config: { 'UserInterface Language': 'German' } });
-  assert.equal(panelName(run.mock), 'Sprache');
+  assert.equal(panelName(run.mock), 'Sprache / Language');
 });
 
 test('the panel name is English on an English UI', async () => {
   const run = await boot();
-  assert.equal(panelName(run.mock), 'Language');
+  assert.equal(panelName(run.mock), 'Language / Sprache');
 });

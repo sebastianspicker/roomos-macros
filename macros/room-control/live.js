@@ -20,8 +20,10 @@ const SOURCES = [
 //ASSUMPTION, to verify on a device (isSharing, shared/common.js): Status Conference Presentation LocalInstance is an empty list when nothing is shared
 //and a list (or object) with the instance otherwise, and an event of it is about one instance (so the whole list is read again)
 
-//The value of a status as it is kept in raw; the instances of a presentation are a list, which is only read as shared or not
-const decode = (key, value) => (key === 'presentation' ? (isSharing(value) ? 'Yes' : 'No') : String(value));
+//The value of a status as it is kept in raw; the instances of a presentation are a list, which is read as shared
+//or not, and whether the far end sees one of them ('Remote'). SendingMode: LocalOnly, LocalRemote or Off; one that is missing counts as remote
+const reachesFarEnd = (value) => (Array.isArray(value) ? value : [value]).some((entry) => !entry || !['LocalOnly', 'Off'].includes(entry.SendingMode));
+const decode = (key, value) => (key === 'presentation' ? (!isSharing(value) ? 'No' : (reachesFarEnd(value) ? 'Remote' : 'Local')) : String(value));
 
 //ASSUMPTION, to verify on a device: without a local presentation the status may be missing ("No match on address expression");
 //for the presentation that counts as nothing shared, any other failure as unknown (the value stays as it was)
@@ -54,7 +56,9 @@ export function createLive({ log }) {
       //The number of active calls, undefined when it cannot be read
       calls: raw.calls === undefined || raw.calls === '' || isNaN(Number(raw.calls)) ? undefined : Number(raw.calls),
       //Whether a presentation is shared from this device
-      presenting: raw.presentation === 'Yes' ? true : raw.presentation === 'No' ? false : undefined
+      presenting: raw.presentation === undefined ? undefined : raw.presentation !== 'No',
+      //Whether the far end of a call sees it
+      presentingRemote: raw.presentation === undefined ? undefined : raw.presentation === 'Remote'
     };
   }
 

@@ -1,5 +1,5 @@
 /********************************************************
-Join_Zoom 1-0-5
+Join_Zoom 1-1-0
 
 Join Zoom meetings from the touch panel with one macro: a form (meeting ID, passcode, role, host key) or step-by-step prompts,
 the Zoom dial string with the advanced options, an optional personal room (with an optional PIN), the in-call panel "Zoom Tools"
@@ -33,6 +33,18 @@ SOFTWARE.
 Rewrite: Sebastian J. Spicker
 
 Changelog:
+   1-1-0  The file holds no comments any more outside this header and the settings (smaller); Ending the meeting for
+          everybody asks first; the history entry of a call shown under another domain is removed; a wrong
+          clearCallHistory counts as true; The log says how to repair a damaged storage macro; A device that does not
+          answer the language read no longer stops the start; the storage is also created when the list of macros
+          failed at the start; a panel is saved again when its hash could not be stored; A PIN prompt that is gone is
+          shown again with the next tap; Host buttons only with a host key; with two Zoom calls the tools follow the
+          one that is left; the meeting ID of the personal room is no longer in the saved panel; the idle timer leaves
+          an open input of the personal room alone; Clearer texts; "Delete stored data" asks before it deletes the
+          personal room; the panel "Zoom controls" in a call; a fixed place among the buttons; The question before the
+          personal room is deleted ends after two minutes and with every reset of the form; Clearing the history never
+          takes an older call; a call that was only guessed after a dial without an answer gets no PIN and is not hung
+          up
    1-0-5  Hangs up only a call that is surely the dialled one; Recents cleanup also after a newer entry
    1-0-3  A call that could not be set up is logged with its Cause_Type and Cause_Value (no meeting ID, passcode or CauseString)
    1-0-3  The call the macro dialled itself gets the Zoom Tools and the history clearing whatever domain the device shows (Zoom X by Telekom)
@@ -54,13 +66,12 @@ Script Dependencies:
 ********************************************************/
 import xapi from 'xapi';
 
-//Configuration that is edited on the device
 //[Join_Zoom Configuration Start]************************/
 const config = {
   // The Zoom SIP domain of your organisation (the part after the @ of the dial string, a host name)
   sipDomain: 'zoomcrc.com',
 
-  // More domains that also count as Zoom: for the Zoom Tools and for clearing the call history. Example: ['lej.zmeu.us']
+  // More domains that also count as Zoom: for the Zoom controls and for clearing the call history. Example: ['lej.zmeu.us']
   extraDomains: [],
 
   // 'panel': the button opens a form (meeting ID, passcode, role, host key, "Connect to Zoom")
@@ -114,10 +125,10 @@ const config = {
     suppressReactions: false                  // 508 Suppress in-meeting reactions of other participants
   },
 
-  // true: the in-call panel "Zoom Tools" (DTMF controls of Zoom) is shown during a Zoom call
+  // true: the in-call panel "Zoom controls" (DTMF controls of Zoom) is shown during a Zoom call
   dtmfTools: true,
 
-  // How the Zoom Tools send DTMF: 'Off' (silent), 'On' (the tones are heard), 'Tone' (a key tone, otherwise silent) or
+  // How the Zoom controls send DTMF: 'Off' (silent), 'On' (the tones are heard), 'Tone' (a key tone, otherwise silent) or
   // 'Soften' (the tones are heard at the volume softenVolume, the volume is restored afterwards)
   dtmfFeedback: 'Off',
 
@@ -153,16 +164,10 @@ const config = {
 };
 //[Join_Zoom Configuration End]************************/
 
-//DO NOT EDIT below this LINE. You do so at your own risk :)
 
-//Tree-shaking would inline unchanged values of the object above, so a value edited on the device would have no effect.
-//Rollup must see config passed to a call that may change it. The object stays extensible (not sealed), so the macro can add
-//a default for a key that an older block lacks
 Object.assign(config, {});
 
-//Generic helpers around the xAPI, shared by the bundled macros: sleep, key paths, safe config access and the transition queue
 
-//*****[Helpers]************************/
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -179,7 +184,8 @@ function hasOwn(obj, key) {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-//The deadline is a chain of short timers rather than one long one, so it also holds when timers fire early
+const GET_TIMEOUT_MS = 15000;
+
 const TIMEOUT_TICK_MS = 500;
 
 function withTimeout(promise, ms, label) {
@@ -206,12 +212,10 @@ function withTimeout(promise, ms, label) {
   });
 }
 
-//'Video Output Connector 2 MonitorRole' -> xapi.Config.Video.Output.Connector[2].MonitorRole
 function configNode(path) {
   return path.split(' ').reduce((node, part) => node[part], xapi.Config);
 }
 
-//Runs one xAPI call; a failure is logged and resolves undefined so the calling sequence carries on
 async function attempt(context, description, task) {
   try {
     return await task();
@@ -222,27 +226,23 @@ async function attempt(context, description, task) {
 }
 
 function getConfig(path, context) {
-  return attempt(context, `Reading "${path}"`, () => configNode(path).get());
+  return attempt(context, `Reading "${path}"`, () => withTimeout(configNode(path).get(), GET_TIMEOUT_MS, `Configuration ${path}`));
 }
 
-//A macro's data in its own storage macro ("var memory = {...}", one entry per macro), and a one-time legacy migration
 
 const STORAGE_MAX_LENGTH = 512 * 1024;
 const STORAGE_TIMEOUT_MS = 15000;
 const STORAGE_WRITE_ATTEMPTS = 3;
 const PARSE_ATTEMPTS = 50;
 const KEY_REGEX = /^[A-Za-z0-9_.$-]{1,128}$/;
-//Object property names that would reach the prototype of the storage object; never used as a macro name
 const RESERVED_NAMES = ['__proto__', 'constructor', 'prototype'];
 
-//code 'NOT_FOUND': the key is not stored; 'STORAGE_ERROR': the storage macro could not be read, parsed or written
 function storageError(message, code = 'STORAGE_ERROR') {
   const error = new Error(message);
   error.code = code;
   return error;
 }
 
-//"var memory = {...}" with or without ";" (Join Zoom writes it); the object ends at one of the last '}' (skips a trailing comment)
 function parseStore(content, name) {
   if (content.length > STORAGE_MAX_LENGTH) {
     throw storageError(`${name} is larger than ${STORAGE_MAX_LENGTH} characters`);
@@ -257,19 +257,16 @@ function parseStore(content, name) {
       }
       break;
     } catch {
-      //Not valid JSON up to this '}', the previous one is tried
     }
     end = content.lastIndexOf('}', end - 1);
   }
   throw storageError(`${name} parse error: no JSON object found`);
 }
 
-//The macro in the answer of a Macros Macro Get; RoomOS may resolve with an empty list for a missing macro
 function hasMacro(answer, name) {
   return Boolean(answer) && [].concat(answer.Macro || []).some(macro => macro && macro.Name === name);
 }
 
-//A key of read and write: a short string of safe characters that is not a reserved name; null when it is fine
 function keyProblem(key) {
   if (typeof key !== 'string' || !KEY_REGEX.test(key) || RESERVED_NAMES.includes(key)) {
     return storageError(`Invalid storage key ${JSON.stringify(String(key)).slice(0, 140)}`, 'STORAGE_ERROR');
@@ -277,8 +274,6 @@ function keyProblem(key) {
   return null;
 }
 
-//storageMacro is created from template when missing; localScript: the key of this macro's entry; legacyStorageMacro: only
-//read, for the migration; logValues: false logs only the key and the length of a written value
 function createStorage({ storageMacro, template, localScript, legacyStorageMacro, logValues = true }) {
   if (RESERVED_NAMES.includes(localScript)) {
     throw new Error(`"${localScript}" cannot be used as a storage key`);
@@ -288,17 +283,17 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     return withTimeout(xapi.Command.Macros.Macro.Get(args), STORAGE_TIMEOUT_MS, `Macros Macro Get ${name}`);
   }
 
-  //Missing only when a listing lacks it and a Get by name fails or lacks it too (a failed listing does not count)
+  let listFailed = false;
+
   async function storageMissing(name = storageMacro) {
     const macros = await getStorageMacro(undefined, name).catch(() => undefined);
+    listFailed = !macros;
     if (!macros || hasMacro(macros, name)) {
       return false;
     }
     return getStorageMacro({ Name: name }, name).then(answer => !hasMacro(answer, name), () => true);
   }
 
-  //Creates the storage macro only when it is missing twice, so existing data is never overwritten; it is read with Macros
-  //Macro Get, so no runtime restart is needed. Then the legacy entry is copied once
   async function memoryInit() {
     await ensureStorage();
     if (legacyStorageMacro) {
@@ -319,7 +314,6 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     await sleep(500);
   }
 
-  //A write replaces the whole storage macro: one read or write at a time, so overlapping writes keep each other's keys
   let memQueue = Promise.resolve();
 
   function memEnqueue(task) {
@@ -340,10 +334,34 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     } catch (e) {
       throw storageError(`${name} could not be read: ${e && e.message}`);
     }
-    return parseStore(content, name);
+    try {
+      return parseStore(content, name);
+    } catch (e) {
+      reportBroken(name, e);
+      throw e;
+    }
   }
 
-  //The entry of this macro, undefined when there is none
+  let brokenReported = false;
+  function reportBroken(name, e) {
+    if (name === storageMacro && !brokenReported) {
+      brokenReported = true;
+      console.error({ 'Error': e, 'Message': `${name} is damaged, so this macro can neither read nor store anything (a PIN stays locked). To repair it, delete ${name} in the Macro Editor and restart the macros; what it stored is lost`, 'Associated_Function': 'memLoadStore()' });
+    }
+  }
+
+  async function loadOwnStore() {
+    if (listFailed) {
+      listFailed = false;
+      await ensureStorage();
+      if (legacyStorageMacro) {
+        await migrateLegacyStorage((task) => task());
+      }
+      listFailed = false;
+    }
+    return memLoadStore();
+  }
+
   function localEntry(store) {
     return hasOwn(store, localScript) ? store[localScript] : undefined;
   }
@@ -354,7 +372,7 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
       return Promise.reject(invalid);
     }
     return memEnqueue(async () => {
-      const store = await memLoadStore();
+      const store = await loadOwnStore();
       const local = localEntry(store);
       if (local !== undefined && !isPlainObject(local)) {
         throw storageError(`The entry of "${localScript}" in '${storageMacro}' is not an object`);
@@ -366,17 +384,15 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     });
   }
 
-  //Read, change(local), save, verify(written) the read-back entry; retried, as a parallel save of another macro can drop it
   async function saveEntry(description, change, verify) {
     let lastError;
     for (let tries = 0; tries < STORAGE_WRITE_ATTEMPTS; tries++) {
       try {
-        const store = await memLoadStore();
+        const store = await loadOwnStore();
         const local = isPlainObject(localEntry(store)) ? localEntry(store) : {};
         change(local);
         store[localScript] = local;
         const content = `var memory = ${JSON.stringify(store, null, 4)}`;
-        //Longer content could be saved but never read again, so nothing is saved and trying again does not help
         if (content.length > STORAGE_MAX_LENGTH) {
           throw Object.assign(storageError(`Writing ${description} to '${storageMacro}' failed: the content (${content.length} characters) exceeds ${STORAGE_MAX_LENGTH}`, 'STORAGE_ERROR'), { final: true });
         }
@@ -401,7 +417,6 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     if (invalid) {
       return Promise.reject(invalid);
     }
-    //The value is copied now: a change by the caller while the write waits or runs must not fail the verification
     const expected = JSON.stringify(value);
     if (expected === undefined) {
       return Promise.reject(storageError(`The value of "${key}" cannot be stored: it has no JSON form`, 'STORAGE_ERROR'));
@@ -417,8 +432,7 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
     });
   }
 
-  //Once: without an own entry the legacy entry is copied (an own entry wins, the legacy storage is only read; unreadable: skipped)
-  async function migrateLegacyStorage() {
+  async function migrateLegacyStorage(enqueue = memEnqueue) {
     try {
       const own = await memLoadStore().catch(() => undefined);
       if (!own || localEntry(own) !== undefined) {
@@ -438,8 +452,8 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
         return;
       }
       const expected = JSON.stringify(legacy);
-      await memEnqueue(() => saveEntry('the migrated entry', (local) => {
-        //defineProperty, so a key like "__proto__" becomes a plain property and never reaches the prototype
+      listFailed = false;
+      await enqueue(() => saveEntry('the migrated entry', (local) => {
         for (const name of Object.keys(legacy)) {
           Object.defineProperty(local, name, { value: legacy[name], enumerable: true, writable: true, configurable: true });
         }
@@ -458,10 +472,8 @@ function createStorage({ storageMacro, template, localScript, legacyStorageMacro
   };
 }
 
-//Logger of a macro: every line is an object with the macro name first
 const LEVELS = ['debug', 'info', 'warn', 'error'];
 
-//console[level] is looked up on every call, so a replaced console is honoured
 function createLogger(macro) {
   const logger = {};
   for (const level of LEVELS) {
@@ -473,7 +485,6 @@ function createLogger(macro) {
   return logger;
 }
 
-//Texts of a macro in English and German, with the language following UserInterface Language of the device
 
 const pad = (n) => (n < 10 ? '0' : '') + n;
 
@@ -481,8 +492,6 @@ function pick(table, key) {
   return table && hasOwn(table, key) && typeof table[key] === 'string' ? table[key] : undefined;
 }
 
-//texts: { en: {...}, de: {...} }; overrides (optional, same shape) win over texts;
-//language: 'auto' follows the device, 'en' or 'de' is fixed
 function createI18n({ texts, overrides, language = 'auto' }) {
   const fixed = language === 'en' || language === 'de' ? language : undefined;
   const listeners = [];
@@ -521,7 +530,6 @@ function createI18n({ texts, overrides, language = 'auto' }) {
     return text.replace(/\{(\w+)\}/g, (match, name) => (vars && hasOwn(vars, name) ? String(vars[name]) : match));
   }
 
-  //Reads the language and, for 'auto', follows later changes; resolves the language
   async function init() {
     if (fixed) {
       return current;
@@ -539,13 +547,11 @@ function createI18n({ texts, overrides, language = 'auto' }) {
     return date === undefined ? new Date() : new Date(date);
   }
 
-  //'HH:MM', 24 hours
   function formatTime(date) {
     const d = toDate(date);
     return isNaN(d.getTime()) ? '' : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
-  //de: 'DD.MM.YYYY', en: 'YYYY-MM-DD'
   function formatDate(date) {
     const d = toDate(date);
     if (isNaN(d.getTime())) {
@@ -566,8 +572,6 @@ function createI18n({ texts, overrides, language = 'auto' }) {
   };
 }
 
-//Hash of texts, shared by the panel install and the outbox of notify.js
-//FNV-1a, 32 bit, as 8 hex digits: tells whether a text (e.g. the XML of a panel) changed
 function hashText(text) {
   const str = String(text);
   let hash = 0x811c9dc5;
@@ -578,26 +582,21 @@ function hashText(text) {
   return hash.toString(16).padStart(8, '0');
 }
 
-//Builders for the XML of UI extensions (RoomOS 11, Extensions version 1.11) and the install of a panel
 
 const XML_VERSION = '1.11';
 const LOCATIONS$1 = ['HomeScreen', 'HomeScreenAndCallControls', 'CallControls', 'ControlPanel', 'Hidden'];
 const ID_REGEX = /^[A-Za-z0-9_-]+$/;
-//The values of the Options of a widget (icon, style, align, fontSize, columns, size)
 const OPTION_REGEX = /^[A-Za-z0-9_.#-]+$/;
-//Drops the characters that XML 1.0 does not allow (control characters except tab, newline and carriage return)
 const stripInvalidXml = (value) => Array.from(String(value)).filter((ch) => {
   const code = ch.charCodeAt(0);
   return code >= 0x20 || code === 0x09 || code === 0x0A || code === 0x0D;
 }).join('');
 const COMMAND_TIMEOUT_MS$4 = 15000;
 
-//*****[Builders]***********************/
 const tag = (name, content) => `<${name}>${content}</${name}>`;
 const textTag = (name, value) => tag(name, escapeXml(stripInvalidXml(value)));
 const defined = (value) => value !== undefined && value !== null;
 
-//'size=2;icon=power', keys with an undefined value are left out
 function options(map) {
   return Object.keys(map).filter(key => defined(map[key])).map(key => {
     if (!OPTION_REGEX.test(String(map[key]))) {
@@ -627,7 +626,6 @@ function makeBuilders(checkId) {
   const joined = (items) => (items || []).filter(Boolean).join('');
 
   return {
-    //pages empty: the panel is an action button. icon is a built-in RoomOS icon name (Info, Camera, Help, Language, Microphone, Sliders, ...)
     panel({ id: panelId, name, location = 'HomeScreen', icon = 'Info', color, order, activityType = 'Custom', pages = [] }) {
       if (!LOCATIONS$1.includes(location)) {
         throw new Error(`Invalid panel location "${location}"`);
@@ -655,7 +653,6 @@ function makeBuilders(checkId) {
         hideRowNames ? textTag('Options', 'hideRowNames=1') : ''
       ].join(''));
     },
-    //A row without any widget is left out (an empty row is invalid)
     row({ name, widgets }) {
       const content = joined(widgets);
       return content ? tag('Row', (defined(name) ? textTag('Name', name) : '') + content) : '';
@@ -674,7 +671,6 @@ function makeBuilders(checkId) {
   };
 }
 
-//Builders that also require every id to start with prefix (the prefix of the macro)
 function createPanelKit(prefix) {
   if (!ID_REGEX.test(prefix)) {
     throw new Error(`Invalid prefix "${prefix}"`);
@@ -686,10 +682,8 @@ function createPanelKit(prefix) {
   });
 }
 
-//*****[Install]************************/
 const validId = (value) => typeof value === 'string' && ID_REGEX.test(value);
 
-//Every PanelId in an Extensions List answer
 function collectPanelIds(node, ids = []) {
   if (node === null || typeof node !== 'object') {
     return ids;
@@ -708,17 +702,12 @@ function collectPanelIds(node, ids = []) {
   return ids;
 }
 
-//Every PanelId on the device; resolves [] when the list cannot be read
 async function listPanelIds() {
   const ids = await attempt('listPanelIds()', 'Reading the UI extensions', async () => collectPanelIds(
     await withTimeout(xapi.Command.UserInterface.Extensions.List(), COMMAND_TIMEOUT_MS$4, 'UserInterface Extensions List')));
   return ids || [];
 }
 
-//Saves the panel only when it is missing on the device or its XML changed since the last save
-//(the hash is kept in the storage of the macro; without storage only a missing panel is saved).
-//Saving a panel drops its widget values, so callers reset their widget cache after { saved: true }.
-//ok: the panel with this XML is on the device afterwards (saved now, or unchanged); false when it is invalid or the save failed
 async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
   if (!validId(id)) {
     log.error({ 'Message': `Invalid PanelId "${id}", the panel is not saved`, 'Associated_Function': 'installPanel()' });
@@ -737,21 +726,25 @@ async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
 
   let changed = false;
   let unknownHash = false;
+  let replaces = false;
   if (storage) {
     let stored;
     try {
       stored = await storage.read(key);
     } catch (e) {
-      //NOT_FOUND: the panel was never saved with a hash. Another error: the hash is unknown, so the panel is saved again
       if (!e || e.code !== 'NOT_FOUND') {
         unknownHash = true;
         log.warn({ 'Error': e, 'Message': `The hash of the panel "${id}" cannot be read, the panel is saved again`, 'Associated_Function': 'installPanel()' });
       }
     }
     changed = unknownHash || stored !== hash;
+    replaces = Boolean(stored) && stored !== hash;
   }
   if (!missing && !changed) {
     return { saved: false, ok: true };
+  }
+  if (replaces) {
+    await storage.write(key, '').catch((e) => log.warn({ 'Error': e, 'Message': `The old hash of the panel "${id}" cannot be cleared`, 'Associated_Function': 'installPanel()' }));
   }
 
   try {
@@ -770,7 +763,6 @@ async function installPanel({ id, xml, storage, log = createLogger('panel') }) {
   return { saved: true, ok: true };
 }
 
-//Resolves true when the command worked
 function removePanel(id) {
   if (!validId(id)) {
     createLogger('panel').error({ 'Message': `Invalid PanelId "${id}", the panel is not removed`, 'Associated_Function': 'removePanel()' });
@@ -782,12 +774,9 @@ function removePanel(id) {
   }).then(Boolean);
 }
 
-//Widget events and values of UI extensions: dispatch by exact id, cached SetValue and a guard against slider feedback
 
 const COMMAND_TIMEOUT_MS$3 = 5000;
-//After a slider was released the device may still send older status; feedback in that window would snap the slider back
 const RELEASE_WINDOW_MS = 1500;
-//A drag whose 'released' event got lost does not block the widget for good
 const DRAG_STALE_MS = 10000;
 
 function createWidgets({ log = createLogger('widgets') } = {}) {
@@ -808,8 +797,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //'pressed' or a numeric 'changed' (a toggle sends 'on'/'off') starts a drag, 'released' ends it.
-  //Only a widget that sent numeric 'changed' events is a slider and keeps the guard for RELEASE_WINDOW_MS
   function track(event) {
     const id = event.WidgetId;
     const now = Date.now();
@@ -834,7 +821,7 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
       return false;
     }
     const age = Date.now() - state.last;
-    return state.down ? age < DRAG_STALE_MS : state.slider && age < RELEASE_WINDOW_MS;
+    return age >= 0 && (state.down ? age < DRAG_STALE_MS : state.slider && age < RELEASE_WINDOW_MS);
   }
 
   function onAction(event) {
@@ -842,7 +829,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
       return;
     }
     track(event);
-    //The user changed the widget, so the device may no longer show the value that was sent last
     cache.delete(event.WidgetId);
     const handler = handlers.get(event.WidgetId);
     if (handler) {
@@ -857,7 +843,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //One listener per event for all widgets and panels; calling start() again does nothing
   function start() {
     if (started) {
       return;
@@ -871,7 +856,6 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     }
   }
 
-  //Resolves true when the value was sent
   async function set(id, value) {
     const text = String(value);
     if (cache.get(id) === text || dragging(id)) {
@@ -906,26 +890,21 @@ function createWidgets({ log = createLogger('widgets') } = {}) {
     onPanel: (panelId, handler) => { panelHandlers.set(panelId, handler); },
     set,
     unset,
-    //After a panel was saved the device has dropped all values
     reset: () => { cache.clear(); },
     start
   };
 }
 
-//PIN protection of an action: a TextInput prompt, wrong-entry counting and a lockout that doubles up to a maximum
 
 const PIN_REGEX = /^\d{4,8}$/;
 const COMMAND_TIMEOUT_MS$2 = 15000;
 const ALERT_SECONDS$1 = 10;
-//A Clear event this soon after a PIN was sent (or after this gate displayed a prompt) belongs to the prompt that was just answered, not to the next one
+const SHOW_AGAIN_MS = 1000;
 const CLEAR_ECHO_MS$1 = 500;
-//A prompt that nobody answers or closes is taken down after this long
 const DEFAULT_PROMPT_TIMEOUT_MS = 120000;
 const STATE_KEY = 'pinState';
-//handleEntry() resolves NEXT when the prompt stays open for another entry
 const NEXT = Symbol('next');
 
-//Default texts, to be merged into the texts of the macro: { en: { ...PIN_TEXTS.en, ... }, de: { ...PIN_TEXTS.de, ... } }
 const PIN_TEXTS = {
   en: {
     pinTitle: 'Enter PIN',
@@ -936,7 +915,7 @@ const PIN_TEXTS = {
     pinLockedTitle: 'Too many wrong PIN entries',
     pinLockedText: 'Locked after too many wrong PIN entries. Please try again in {time}.',
     pinConfigInvalidTitle: 'PIN not set up correctly',
-    pinConfigInvalidText: 'The PIN is not set up correctly, so this function is not available. Please contact your administrator.'
+    pinConfigInvalidText: 'The PIN is not set up correctly, so this function is not available. Please call AV/IT support.'
   },
   de: {
     pinTitle: 'PIN eingeben',
@@ -947,11 +926,10 @@ const PIN_TEXTS = {
     pinLockedTitle: 'Zu viele falsche PIN-Eingaben',
     pinLockedText: 'Nach zu vielen falschen PIN-Eingaben gesperrt. Bitte versuchen Sie es in {time} erneut.',
     pinConfigInvalidTitle: 'PIN nicht korrekt eingerichtet',
-    pinConfigInvalidText: 'Die PIN ist nicht korrekt eingerichtet, daher ist diese Funktion nicht verfügbar. Bitte wenden Sie sich an Ihre Administration.'
+    pinConfigInvalidText: 'Die PIN ist nicht korrekt eingerichtet, daher ist diese Funktion nicht verfügbar. Bitte rufen Sie die Medientechnik an.'
   }
 };
 
-//t(key, vars) returns the text; storage (optional) is the object of createStorage and keeps the lockout over a restart
 function createPinGate({
   feedbackId, pin, t, log = createLogger('pin'), maxAttempts = 5, lockoutMs = 60000, maxLockoutMs = 900000, unlockWindowMs = 0, promptTimeoutMs = DEFAULT_PROMPT_TIMEOUT_MS, storage
 }) {
@@ -967,20 +945,17 @@ function createPinGate({
   let unlockedAt;
   let answeredAt = -Infinity;
   let displayedAt = -Infinity;
+  const since = (at) => Math.abs(Date.now() - at);
   let current;   // { resolve, timer } of the prompt on screen
   let pending;   // the promise of request() while a request runs
   let pendingFresh = false;   // the pending request ignores the unlock window
   let pendingInfo;   // { prompted }: the pending request asks (or asked) for the PIN
-  //Counts lock() calls: an answer that belongs to a prompt from before a lock() is ignored
   let generation = 0;
 
-  //Resolves true when the state is known. A storage error other than NOT_FOUND locks the gate for lockoutMs and the
-  //state is read again with the next request
   async function load() {
     if (loaded) {
       return true;
     }
-    //No new read while the last failure is in effect
     if (Date.now() < readFailedUntil) {
       return false;
     }
@@ -994,7 +969,6 @@ function createPinGate({
       state = {
         failures: Math.max(0, Number(stored.failures) || 0),
         lockouts: Math.max(0, Number(stored.lockouts) || 0),
-        //A clock that was far ahead when the lockout was stored must not lock for longer than the maximum
         lockedUntil: Math.min(Number(stored.lockedUntil) || 0, now + maxLockoutMs)
       };
     } catch (e) {
@@ -1008,7 +982,6 @@ function createPinGate({
     return true;
   }
 
-  //Resolves true when the state is stored (or there is no storage)
   async function persist() {
     if (!storage) {
       return true;
@@ -1055,7 +1028,6 @@ function createPinGate({
     handling = true;
     answeredAt = Date.now();
     const prompt = current;
-    //A prompt that timed out meanwhile must not be finished by the answer to an older one
     handleEntry(String(event.Text), generation).then((result) => {
       handling = false;
       if (result !== NEXT && current === prompt) {
@@ -1070,9 +1042,8 @@ function createPinGate({
     });
   }
 
-  //The user closed the prompt
   function onClear(event) {
-    if (current && event && event.FeedbackId === feedbackId && Date.now() - answeredAt > CLEAR_ECHO_MS$1 && Date.now() - displayedAt > CLEAR_ECHO_MS$1) {
+    if (current && event && event.FeedbackId === feedbackId && since(answeredAt) > CLEAR_ECHO_MS$1 && since(displayedAt) > CLEAR_ECHO_MS$1) {
       finish(false);
     }
   }
@@ -1090,7 +1061,6 @@ function createPinGate({
     }
   }
 
-  //The ASSUMED fields of the TextInput events: Response { FeedbackId, Text }, Clear { FeedbackId }
   async function showPrompt(titleKey) {
     displayedAt = Date.now();
     const shown = await attempt('showPrompt()', 'TextInput', () => withTimeout(xapi.Command.UserInterface.Message.TextInput.Display({
@@ -1114,7 +1084,6 @@ function createPinGate({
     }), COMMAND_TIMEOUT_MS$2, 'TextInput Clear'));
   }
 
-  //Nobody answered or closed the prompt: take it down and give up
   function expire(prompt) {
     if (current !== prompt) {
       return;
@@ -1124,8 +1093,6 @@ function createPinGate({
     clearPrompt('expire()');
   }
 
-  //Decides on one entry; the prompt stays open (current) while another entry is asked for.
-  //gen: the generation of the prompt; after a lock() the entry is ignored (resolves false, no unlock window, no new prompt)
   async function handleEntry(text, gen) {
     if (PIN_REGEX.test(text) && text === String(pin)) {
       const dirty = state.failures > 0 || state.lockouts > 0 || state.lockedUntil > 0;
@@ -1141,7 +1108,6 @@ function createPinGate({
     }
     log.debug({ 'Message': PIN_REGEX.test(text) ? 'Incorrect PIN entered' : 'The PIN entered is not 4 to 8 digits', 'Associated_Function': 'handleEntry()' });
     state.failures++;
-    //When the failure cannot be stored, the gate locks now instead of accepting attempts that would be forgotten
     if (state.failures < maxAttempts && await persist()) {
       if (gen !== generation) {
         return false;
@@ -1164,18 +1130,16 @@ function createPinGate({
       return false;
     }
     const gen = generation;
-    //A clock that stepped back must not stretch the lockout of a read error
     readFailedUntil = Math.min(readFailedUntil, Date.now() + lockoutMs);
     const known = await load();
-    //A lock() while the state was read ends this request
     if (gen !== generation) {
       return false;
     }
-    //A clock that stepped back (age < 0) does not extend the window
     const age = Date.now() - unlockedAt;
     if (!fresh && known && Date.now() >= readFailedUntil && unlockWindowMs > 0 && unlockedAt !== undefined && age >= 0 && age < unlockWindowMs) {
       return true;
     }
+    state.lockedUntil = Math.min(state.lockedUntil, Date.now() + maxLockoutMs);
     if (!known || Date.now() < Math.max(state.lockedUntil, readFailedUntil)) {
       await showLocked();
       return false;
@@ -1190,12 +1154,14 @@ function createPinGate({
     });
   }
 
-  //Resolves true when the PIN was entered right (or was within unlockWindowMs), false when it was not
-  //(locked, cancelled, too many wrong entries, PIN not valid).
-  //fresh: true always asks, also within the unlock window; a right entry opens (or refreshes) the window as usual
   function request({ fresh = false } = {}) {
+    if (pending && current && !handling && since(displayedAt) > SHOW_AGAIN_MS) {
+      const prompt = current;
+      clearTimeout(prompt.timer);
+      prompt.timer = setTimeout(() => expire(prompt), promptTimeoutMs);
+      showPrompt('pinTitle');
+    }
     if (pending && fresh && !pendingFresh) {
-      //A running request that did not ask is no proof of a fresh entry
       const base = pending;
       const info = pendingInfo;
       return base.then((result) => (result && !info.prompted ? request({ fresh: true }) : result));
@@ -1216,7 +1182,6 @@ function createPinGate({
 
   return {
     request,
-    //Ends the unlock window and cancels a prompt on screen: its request resolves false, a late answer is ignored
     lock: () => {
       unlockedAt = undefined;
       generation++;
@@ -1228,9 +1193,7 @@ function createPinGate({
   };
 }
 
-//Helpers that many macros repeat (not in xapi.js, which USB Mode bundles whole)
 
-//Resolves true when the command worked, false after a logged failure; label is what a timeout says
 function runCommand(description, task, { context = 'runCommand()', timeoutMs = 15000, label = description } = {}) {
   return attempt(context, description, async () => {
     await withTimeout(task(), timeoutMs, label);
@@ -1238,43 +1201,32 @@ function runCommand(description, task, { context = 'runCommand()', timeoutMs = 1
   }).then(Boolean);
 }
 
-//Resolves true when the alert was shown; description is what the log says when it fails
 function showAlert(title, text, seconds, context, description = 'Showing the alert') {
   return runCommand(description, () => xapi.Command.UserInterface.Message.Alert.Display({
     Title: title, Text: text, Duration: seconds
   }), { context, label: 'Alert Display' });
 }
 
-//Whether an error says that a path does not exist (pattern: how broad)
 function isMissing(e, pattern = /no match|not found|unknown/i) {
   return pattern.test(String(e && e.message !== undefined ? e.message : e));
 }
 
-//A status read without an entry ("No match on address expression"): no call, an empty list
 const isNoEntry = (e) => isMissing(e, /no match/i);
 
-//Status Call as the calls that still exist (a single call may come as an object; an ended one is a ghost)
 function liveCalls(answer) {
   const list = Array.isArray(answer) ? answer : (isPlainObject(answer) ? [answer] : []);
   return list.filter((call) => call && call.id !== undefined && call.ghost !== 'True');
 }
 
-//Generic join engine: dials a number and follows the call it started, sends DTMF one at a time (also after the call connected),
-//and reports calls that were placed elsewhere (the native dialler, a booking). It knows nothing about a conferencing service
 
-//grace: how long a call is looked for after a Dial that timed out (the device may have placed it nevertheless)
 const DEFAULT_TIMEOUTS = { command: 15000, connect: 120000, grace: 5000 };
 const GRACE_STEP_MS = 1000;
-//The message of withTimeout()
+const FIRST_READ_MS = 3000;
 const TIMEOUT_REGEX = /timed out after/;
 
 const text = (value) => (value === undefined || value === null ? '' : String(value));
-//Command.Call.DTMFSend takes the CallId as a number
 const commandId = (id) => (/^\d+$/.test(id) ? Number(id) : id);
 
-//The error of a dial or a DTMF may quote the number, the passcode or the PIN (a PIN may have a single digit): only its code and its message
-//are logged. In the message the secrets of the operation (the dial string and its user part, the DTMF sequence) are replaced by a literal
-//search (no regular expression is built from them), then anything that looks like an address, then every run of digits
 function redactError(e, secrets = []) {
   let message = e && e.message !== undefined ? String(e.message) : String(e);
   const parts = secrets.map(text).filter((secret) => secret !== '').sort((a, b) => b.length - a.length);
@@ -1284,7 +1236,6 @@ function redactError(e, secrets = []) {
   return { code: e && e.code !== undefined ? e.code : undefined, message: message.replace(/\S+@\S+/g, '<uri>').replace(/\d+/g, '•••') };
 }
 
-//The log fields of a call that could not be set up: only the code of the cause (CauseString may hold the remote address; the error of Dial the dial string)
 function failureFields(reason, cause) {
   const fields = { 'Reason': reason };
   if (cause && cause.CauseType !== undefined) {
@@ -1296,12 +1247,8 @@ function failureFields(reason, cause) {
   return fields;
 }
 
-//The part in front of the @ of a number, lower case ('' for an empty number)
 const userPart = (number) => text(number).split('@')[0].toLowerCase();
 
-//ASSUMPTION, to verify on a device: Status Call resolves with a list of { id, Status, RemoteNumber, CallType } (one object when
-//there is a single call), a call that ended is reported by the feedback with { id, ghost: 'True' } and by the event
-//CallDisconnect { CallId, CauseType, CauseValue, CauseString }; the answer of Dial has the CallId of the new call
 function normalizeCalls(answer) {
   return liveCalls(answer)
     .map((call) => ({ id: text(call.id), status: text(call.Status), remoteNumber: text(call.RemoteNumber), callType: text(call.CallType) }));
@@ -1333,8 +1280,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
 
   const snapshot = (entry) => ({ callId: entry.id, remoteNumber: entry.remoteNumber, callType: entry.callType });
 
-  //*****[Calls]**************************/
-  //A match that throws counts as no match
   function matches(watcher, entry) {
     try {
       return Boolean(watcher.match(entry.remoteNumber, entry.id));
@@ -1362,7 +1307,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     if (busy === record) {
       busy = undefined;
     }
-    //A call taken without a CallId and without a matching number (see adoptable) is reported with { certain: false }
     if (record.certain === false) {
       run(record.onConnected, 'onConnected', id, { certain: false });
     } else {
@@ -1384,7 +1328,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     }
   }
 
-  //The call is gone: cause is the CallDisconnect event, undefined when only the status told
   function finish(id, cause) {
     const entry = calls.get(id);
     const record = dials.get(id);
@@ -1398,12 +1341,10 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
       }
     }
     if (!entry && !record && busy && busy.callId === undefined) {
-      //The event came before the answer of Dial
       busy.early = busy.early || new Map();
       busy.early.set(id, cause);
     }
     if (entry && entry.connected) {
-      //A watch that was stopped meanwhile is not told
       for (const watcher of entry.watchers) {
         if (watchers.includes(watcher)) {
           run(watcher.onDisconnected, 'A call watcher (disconnected)', snapshot(entry));
@@ -1422,15 +1363,12 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
           run(record.onFailed, 'onFailed', 'disconnected', cause);
         }
       }
-      //Finished: the answer of Dial that may still come must not arm the timeout or link the call again
       record.abandoned = true;
     }
   }
 
-  //The new call that a dial without a CallId in its answer takes: the one whose number holds the user part of the dialled number,
-  //else the only new call (as long as just one appeared, it can only be the dialled one); undefined when it is not clear
   function adoptable(list) {
-    if (!busy || busy.callId !== undefined) {
+    if (!busy || !busy.dialled || busy.callId !== undefined) {
       return undefined;
     }
     const fresh = list.filter((call) => !calls.has(call.id) && !busy.known.has(call.id) && !gone.has(call.id));
@@ -1438,7 +1376,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     if (named) {
       return { id: named.id, certain: true };
     }
-    //A call that has no number yet is taken (a dialled call often shows its number only later); certain only when it is the only new call
     const blank = fresh.find((call) => call.remoteNumber === '');
     if (blank) {
       return { id: blank.id, certain: fresh.length === 1 };
@@ -1460,7 +1397,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
       }
       let entry = calls.get(call.id);
       if (!entry) {
-        //A dial whose answer had no CallId takes the new call chosen before the loop (see adoptable)
         if (busy && busy.callId === undefined && adopt && call.id === adopt.id) {
           busy.callId = call.id;
           busy.certain = adopt.certain;
@@ -1488,7 +1424,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     try {
       return normalizeCalls(await withTimeout(xapi.Status.Call.get(), limits.command, 'Status Call'));
     } catch (e) {
-      //An answer of Status Call without a call means that there is no call
       if (isNoEntry(e)) {
         return [];
       }
@@ -1497,7 +1432,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     }
   }
 
-  //Reads Status Call and compares it with the calls that are known; reads are queued and requests that arrive meanwhile share one read
   function refresh() {
     if (refreshQueued) {
       return refreshing;
@@ -1539,9 +1473,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     }
   }
 
-  //*****[Dial]***************************/
-  //After a Dial that timed out: reads Status Call until the new call is linked to the dial (see adoptable) or the grace period is over.
-  //Resolves true when the dial has a call now
   async function adoptLate(record) {
     for (let waited = 0; ; waited += GRACE_STEP_MS) {
       await refresh();
@@ -1555,29 +1486,31 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     }
   }
 
-  //Dials number and follows the call. Resolves { ok, callId } when the device took the dial (ok false: it refused it, onFailed
-  //was called). A call that ends before it connected calls onFailed, one that ends after connecting calls onDisconnected.
-  //Rejects with code 'DIAL_BUSY' while an earlier dial is not connected, failed or timed out
   async function dial({ number, callType, onConnected, onFailed, onDisconnected }) {
     if (busy) {
       throw Object.assign(new Error('Another call is being dialled, wait until it is connected'), { code: 'DIAL_BUSY' });
     }
     const record = {
-      callId: undefined, certain: undefined, user: userPart(number), connected: false, abandoned: false, timer: undefined, known: new Set(calls.keys()), early: undefined,
+      callId: undefined, certain: undefined, user: userPart(number), connected: false, abandoned: false, timer: undefined, dialled: false, known: undefined, early: undefined,
       onConnected: onConnected || (() => { }), onFailed: onFailed || (() => { }), onDisconnected: onDisconnected || (() => { })
     };
     busy = record;
-    startListening();
+    if (!listening) {
+      startListening();
+      await withTimeout(refresh(), FIRST_READ_MS, 'Status Call').catch(() => { });
+    }
+    record.known = new Set(calls.keys());
+    record.dialled = true;
     let answer;
+    let named = true;
     try {
       const args = callType ? { Number: number, CallType: callType } : { Number: number };
       answer = await withTimeout(xapi.Command.Dial(args), limits.command, 'Dial');
     } catch (e) {
       const timedOut = TIMEOUT_REGEX.test(String(e && e.message));
-      //A Dial that timed out may still have placed the call: the engine stays busy (a second tap must not dial twice) and
-      //looks for the new call for a while; the call is followed (DTMF, PIN) when it shows up
       if (timedOut && await adoptLate(record)) {
         answer = { CallId: record.callId };
+        named = false;
       } else {
         busy = undefined;
         record.abandoned = true;
@@ -1588,20 +1521,28 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     }
     const callId = answer && answer.CallId !== undefined ? text(answer.CallId) : undefined;
     if (record.abandoned) {
-      //The call was linked through Status Call and has ended before the answer came: onFailed was called already
       return { ok: true, callId, ended: true };
     }
-    record.callId = callId;
     if (callId !== undefined) {
+      if (record.callId !== undefined && record.callId !== callId) {
+        dials.delete(record.callId);
+        if (record.connected) {
+          record.connected = false;
+          busy = busy || record;
+        }
+      }
       dials.set(callId, record);
+      if (named) {
+        record.certain = true;
+      }
     }
+    record.callId = callId;
     record.timer = setTimeout(() => {
       if (busy === record) {
         busy = undefined;
       }
       if (!record.connected && !record.abandoned) {
         record.abandoned = true;
-        //The user was told it failed: a late connect would get no PIN and no history clean-up; an uncertain call may be somebody else's
         if (record.callId !== undefined && record.certain !== false) {
           withTimeout(xapi.Command.Call.Disconnect({ CallId: commandId(record.callId) }), limits.command, 'Call Disconnect').catch((e) => log.warn({
             'Error': redactError(e, []), 'Message': 'The call that did not connect in time cannot be hung up', 'Associated_Function': 'dial()'
@@ -1610,7 +1551,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
         run(record.onFailed, 'onFailed', 'timeout');
       }
     }, limits.connect);
-    //Connected before the Dial answer came
     const entry = callId !== undefined ? calls.get(callId) : undefined;
     if (entry && entry.connected && !record.connected) {
       linkConnected(record, callId);
@@ -1624,7 +1564,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     return { ok: true, callId };
   }
 
-  //*****[DTMF]***************************/
   async function sendNow(callId, sequence, { feedback, before, after } = {}) {
     let context;
     try {
@@ -1642,11 +1581,9 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
       try {
         await withTimeout(xapi.Command.Call.DTMFSend(args), limits.command, 'Call DTMFSend');
       } catch (e) {
-        //A timeout may have sent the DTMF already, so it is not sent twice
         if (feedback !== 'Silent' || TIMEOUT_REGEX.test(String(e && e.message))) {
           throw e;
         }
-        //An older device does not know the argument Feedback
         log.debug({ 'Error': redactError(e, [sequence]), 'Message': 'Call DTMFSend with Feedback Silent was refused, it is sent again without Feedback', 'Associated_Function': 'sendDtmf()' });
         delete args.Feedback;
         await withTimeout(xapi.Command.Call.DTMFSend(args), limits.command, 'Call DTMFSend');
@@ -1666,9 +1603,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     }
   }
 
-  //Sends the DTMF to the call one at a time. Resolves true when it was sent, false when it failed (logged, never rejects).
-  //The sequence is never logged. options: feedback 'Silent' (sent again without it when refused), before() runs just before
-  //the send and its result is given to after(result), which runs afterwards even when the send failed
   function sendDtmf(callId, sequence, options = {}) {
     const result = dtmfQueue.then(() => sendNow(callId, sequence, options));
     dtmfQueue = result.catch(() => { });
@@ -1687,8 +1621,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     }, job.delayMs);
   }
 
-  //Sends the sequence delayMs after the call connected (at once counted from now when it is connected already). Resolves true
-  //when it was sent, false when the call ended first or the send failed
   function afterConnect(callId, sequence, delayMs, options = {}) {
     startListening();
     return new Promise((resolve) => {
@@ -1698,7 +1630,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
       if (entry && entry.connected) {
         start(job);
       } else {
-        //A call that neither exists nor is being dialled cannot connect
         refresh().then(() => {
           if (afters.has(job) && !job.started && !calls.has(job.id) && !dials.has(job.id)) {
             afters.delete(job);
@@ -1709,8 +1640,6 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     });
   }
 
-  //match(remoteNumber, callId) -> boolean; onConnected(call) once for every call that matches and is connected (also one that was connected
-  //before), onDisconnected(call) when such a call ends. call: { callId, remoteNumber, callType }. Returns a function that stops the watch
   function watchCalls({ match, onConnected, onDisconnected }) {
     const watcher = { match, onConnected: onConnected || (() => { }), onDisconnected: onDisconnected || (() => { }) };
     watchers.push(watcher);
@@ -1730,47 +1659,34 @@ function createJoin({ log = createLogger('join'), timeouts } = {}) {
     };
   }
 
-  return { dial, sendDtmf, afterConnect, watchCalls, refresh };
+  const callIds = () => [...calls.keys()];
+
+  return { dial, sendDtmf, afterConnect, watchCalls, refresh, callIds };
 }
 
-//Clearing the entry of a call from the call history (the entry of a call holds the dial string, which can hold a PIN)
 
-//The entry is written shortly after the call ended, so it is looked for a few times
 const DELAYS_MS = [500, 1500, 3000];
 const COMMAND_TIMEOUT_MS$1 = 15000;
-//For the read before a dial: short, so that a slow history does not hold up the dial
+const LOOK_BACK = 20;
 const HISTORY_READ_TIMEOUT_MS = 3000;
 
-//The newest entry of the call history, null when the history is empty, undefined when it cannot be read
-//ASSUMPTION, to verify on a device: CallHistory Get { Limit: 1 } answers { Entry: [{ CallHistoryId, CallbackNumber }] } with the latest call first
-async function newestEntry(what, timeoutMs = COMMAND_TIMEOUT_MS$1, limit = 1) {
+async function newestEntries(what, timeoutMs, limit) {
   const answer = await attempt(what, 'Reading the call history', () => withTimeout(
     xapi.Command.CallHistory.Get({ Limit: limit }), timeoutMs, 'CallHistory Get'));
-  if (!answer) {
-    return undefined;
-  }
-  const list = [].concat(answer.Entry || []);
-  return limit > 1 ? list : list[0] || null;
+  return answer ? [].concat(answer.Entry || []) : undefined;
 }
 
-//The CallHistoryId of the newest entry as text, '' when the history is empty, undefined when it cannot be read.
-//Read it before the call starts and give it to clearLatest() as before. Never rejects.
-//timeoutMs: how long the read may take; before a dial it is short, so that the dial is not held up
-async function newestHistoryId(timeoutMs = COMMAND_TIMEOUT_MS$1) {
+const userOf = (address) => String(address || '').trim().replace(/^sips?:/i, '').split(/[@;]/)[0];
+
+async function historyIds(timeoutMs = COMMAND_TIMEOUT_MS$1) {
   try {
-    const entry = await newestEntry('newestHistoryId()', timeoutMs);
-    if (entry === undefined) {
-      return undefined;
-    }
-    return entry && entry.CallHistoryId !== undefined ? String(entry.CallHistoryId) : '';
+    const list = await newestEntries('historyIds()', timeoutMs, LOOK_BACK);
+    return list && list.filter((entry) => entry && entry.CallHistoryId !== undefined).map((entry) => String(entry.CallHistoryId));
   } catch {
     return undefined;
   }
 }
 
-//Removes the entry of the call: one newer than before (newestHistoryId() from before the call) for which match(entry) is true, so an
-//older call is never removed. before unknown (undefined): the newest entry if it matches, as a dial string with a PIN must not stay.
-//Resolves true when an entry was removed. Never rejects
 async function clearLatest({ match, before, log = createLogger('callHistory') }) {
   try {
     if (before === undefined) {
@@ -1778,23 +1694,20 @@ async function clearLatest({ match, before, log = createLogger('callHistory') })
     }
     for (const delay of DELAYS_MS) {
       await sleep(delay);
-      //A call that ended just after this one can be the newest
-      const list = await newestEntry('clearLatest()', COMMAND_TIMEOUT_MS$1, before === undefined ? 1 : 3) || [];
+      const list = await newestEntries('clearLatest()', COMMAND_TIMEOUT_MS$1, before === undefined ? 1 : LOOK_BACK) || [];
       const newer = [];
-      for (const item of [].concat(list)) {
-        if (!item || item.CallHistoryId === undefined || String(item.CallHistoryId) === before) {
+      for (const item of list) {
+        if (!item || item.CallHistoryId === undefined || (before && before.includes(String(item.CallHistoryId)))) {
           break;
         }
         newer.push(item);
       }
       if (newer.length === 0) {
-        //Not written yet (or not readable): look again
         continue;
       }
       const entry = newer.find(match);
       if (!entry) {
-        //The newer entries are other calls
-        return false;
+        continue;
       }
       const removed = await attempt('clearLatest()', 'Removing the call history entry', () => withTimeout(
         xapi.Command.CallHistory.DeleteEntry({ CallHistoryId: entry.CallHistoryId, DeleteConsecutiveDuplicates: 'True' }),
@@ -1807,9 +1720,7 @@ async function clearLatest({ match, before, log = createLogger('callHistory') })
   return false;
 }
 
-//Registering listeners so that an unknown path or a failing handler never stops the macro
 
-//root: xapi.Status or xapi.Event, path: ['Standby', 'State']
 function listen(root, path, handler, log) {
   try {
     path.reduce((node, part) => node[part], root).on(handler);
@@ -1818,7 +1729,6 @@ function listen(root, path, handler, log) {
   }
 }
 
-//An event handler that returns a promise must not leave a rejection behind
 function guarded(log, what, handler) {
   return (event) => {
     try {
@@ -1832,7 +1742,6 @@ function guarded(log, what, handler) {
   };
 }
 
-//Default texts; single texts can be overridden in config.texts. The PIN texts are merged in from shared/pin.js
 
 const texts = {
   en: {
@@ -1856,7 +1765,7 @@ const texts = {
     passcodeValue: 'Passcode: {value}',
     passcodeEmpty: 'Passcode',
     hostKeyValue: 'Host key: {value}',
-    hostKeyEmpty: 'Host key: -',
+    hostKeyEmpty: 'Only for hosts: tap Host',
     personalInfo: 'Meeting ID: {id} · Passcode: {passcode} · Host key: {hostKey}',
     personalIdNotSet: 'not set',
     set: 'set',
@@ -1865,76 +1774,84 @@ const texts = {
     storePasscode: 'Store passcode',
     storeHostKey: 'Store host key',
     personalStart: 'Start personal room',
-    personalClear: 'Clear',
+    personalClear: 'Delete stored data',
+    personalClearTitle: 'Delete the personal room?',
+    personalClearText: 'Meeting ID, passcode and host key are deleted.',
+    optionDelete: 'Delete',
     next: 'Next',
     save: 'Save',
-    dismiss: 'Dismiss',
-    joinTitle: 'Join Zoom Meeting',
+    dismiss: 'Cancel',
+    close: 'Close',
+    joinTitle: 'Join a Zoom meeting',
     meetingIdText: 'Enter the meeting ID, then tap {submit}.',
-    meetingIdPlaceholder: 'Meeting ID <{min}-{max} digits>',
-    meetingIdError: 'Uh-Oh. The ID you entered was not between {min} and {max} digits. Try again or contact your local AV/IT department for assistance',
-    meetingIdMissingTitle: 'No Meeting ID Found',
-    meetingIdMissingText: 'Please enter the meeting ID, tap {submit}',
-    roleTitle: 'Select your Zoom meeting role',
-    roleText: 'Please select your role for meeting ID {id}.<p>Then follow the remaining prompts',
+    meetingIdPlaceholder: '{min}-{max} digits',
+    meetingIdError: 'The meeting ID needs {min}-{max} digits. Check your invitation and enter it again.',
+    meetingIdMissingTitle: 'Meeting ID missing',
+    meetingIdMissingText: 'Enter the meeting ID, then tap {submit}.',
+    roleTitle: 'Your role in this meeting',
+    roleText: 'Your role for meeting ID {id}?',
     passcodeTitle: 'Enter the meeting passcode',
     passcodeText: 'Please enter the passcode for meeting ID {id}.',
     passcodePlaceholder: 'Enter passcode or leave blank',
-    passcodeError: 'Uh-Oh. The passcode you entered did not match the passcode criteria.<p>Please enter the passcode again',
+    passcodeError: 'The passcode is not valid. Check your invitation and enter it again.',
     hostKeyTitle: 'Enter your host key',
     hostKeyText: 'Please enter your host key for meeting ID {id}.',
     hostKeyPlaceholder: '6 to 10 digit host key or leave blank',
-    hostKeyError: 'Uh-Oh. The host key you entered was not 6 to 10 digits. Please try again or contact your local AV/IT department for assistance.',
+    hostKeyError: 'The host key has 6 to 10 digits. Enter it again, or leave the field empty.',
     confirmTitle: 'Confirm meeting information',
-    confirmText: 'Meeting ID: {id} || Role: {role}<p>Passcode: {passcode}',
-    confirmTextHost: 'Meeting ID: {id} || Role: {role}<p>Host key: {hostKey} || Passcode: {passcode}',
-    confirmConnect: 'Correct! Connect me to Zoom!',
+    confirmText: 'Meeting ID: {id} · Role: {role}<p>Passcode: {passcode}',
+    confirmTextHost: 'Meeting ID: {id} · Role: {role}<p>Host key: {hostKey} · Passcode: {passcode}',
+    confirmConnect: 'Connect to Zoom',
     confirmChangeId: 'Change meeting ID',
     confirmChangePasscode: 'Change passcode',
     confirmChangeHostKey: 'Change host key',
-    missingPasscodeTitle: 'No Passcode Found',
+    missingPasscodeTitle: 'No passcode entered',
     missingPasscodeText: 'We recommend you enter the passcode before joining this Zoom meeting.',
     missingPasscodeEnter: 'Enter passcode',
     missingPasscodeJoin: 'Join without passcode',
     connectingTitle: 'Connecting to Zoom',
     connectingHost: 'Entering meeting: {id}',
-    connectingParticipant: 'Entering meeting: {id}<p>Please wait for the host to start the meeting',
+    connectingParticipant: 'Entering meeting: {id}<p>Please wait for the host to start the meeting.',
     personalIdTitle: 'Zoom personal meeting: ID',
-    personalIdText: 'Set your Zoom personal meeting ID, then tap {submit}',
+    personalIdText: 'Set your Zoom personal meeting ID, then tap {submit}.',
     personalPasscodeTitle: 'Zoom personal meeting: passcode',
-    personalPasscodeText: 'Set the passcode of your Zoom personal meeting, then tap {submit}',
+    personalPasscodeText: 'Set the passcode of your Zoom personal meeting, then tap {submit}.',
     personalHostKeyTitle: 'Zoom personal meeting: host key',
-    personalHostKeyText: 'Set your Zoom host key, then tap {submit}',
+    personalHostKeyText: 'Set your Zoom host key, then tap {submit}.',
     alertTitle: 'Join Zoom',
-    dialFailed: 'The Zoom call could not be connected.',
+    dialFailed: 'Zoom could not be called. Check the meeting ID and passcode, then try again.',
     dialBusy: 'A call is still being connected. Please wait a moment.',
     personalNotSet: 'The personal room is not set up. Store the meeting ID first.',
-    storeFailed: 'The entry could not be stored.',
-    toolsPanelName: 'Zoom Tools',
+    storeFailed: 'Not saved. Please try again or call AV/IT support.',
+    toolsPanelName: 'Zoom controls',
     toolsPageHost: 'Host',
     toolsPageGeneral: 'General',
     toolsPageVideo: 'Video',
-    toolRecord: 'Start/Stop Recording',
-    toolLock: 'Lock/Unlock Meeting',
-    toolMuteOnEntry: 'Enable/Disable Mute on Entry',
-    toolMuteAll: 'Mute All',
-    toolUnmuteAll: 'Un-Mute All',
-    toolWaitingRoom: 'Enable/Disable Waiting Room',
-    toolEndMeeting: 'End Meeting for All',
-    toolAdmit: 'Admit from Waiting Room',
-    toolEnterWaitingRoom: 'Enter Waiting Room',
-    toolDualScreen: 'Dual Screen Mode',
-    toolHand: 'Raise/Lower Hand',
-    toolChat: 'Toggle Chat',
-    toolCaptions: 'Toggle Captions',
-    toolUnmute: 'Un-Mute Zoom Microphone',
-    toolParticipants: 'Show Participants List',
-    toolMeetingInfo: 'Show Meeting Information',
-    toolLayout: 'Change Video Layout',
-    toolGallery: 'Change Gallery Screen',
-    toolNames: 'Show/Hide Names On Video',
-    toolActiveVideo: 'Active Video on Content on/off',
-    toolNonVideo: 'Show/Hide Non-Video Users'
+    toolRecord: 'Start/stop recording',
+    toolLock: 'Lock/unlock meeting',
+    toolMuteOnEntry: 'Mute on entry on/off',
+    toolMuteAll: 'Mute all',
+    toolUnmuteAll: 'Unmute all',
+    toolWaitingRoom: 'Waiting room on/off',
+    toolEndMeeting: 'End meeting for all',
+    endMeetingTitle: 'End the meeting for everyone?',
+    endMeetingText: 'All participants are disconnected. This cannot be undone.',
+    endMeetingKeep: 'Keep meeting running',
+    endMeetingEnd: 'End for everyone',
+    toolAdmit: 'Admit from waiting room',
+    toolEnterWaitingRoom: 'Enter waiting room',
+    toolDualScreen: 'Dual screen mode',
+    toolHand: 'Raise/lower hand',
+    toolChat: 'Show/hide chat',
+    toolCaptions: 'Show/hide captions',
+    toolUnmute: 'Unmute me in Zoom',
+    toolParticipants: 'Show participants',
+    toolMeetingInfo: 'Show meeting information',
+    toolLayout: 'Change video layout',
+    toolGallery: 'Change gallery page',
+    toolNames: 'Show/hide names',
+    toolActiveVideo: 'Video over content on/off',
+    toolNonVideo: 'Show/hide people without video'
   },
   de: {
     ...PIN_TEXTS.de,
@@ -1957,7 +1874,7 @@ const texts = {
     passcodeValue: 'Kenncode: {value}',
     passcodeEmpty: 'Kenncode',
     hostKeyValue: 'Host-Schlüssel: {value}',
-    hostKeyEmpty: 'Host-Schlüssel: -',
+    hostKeyEmpty: 'Nur für Hosts: Host wählen',
     personalInfo: 'Meeting-ID: {id} · Kenncode: {passcode} · Host-Schlüssel: {hostKey}',
     personalIdNotSet: 'nicht gesetzt',
     set: 'gesetzt',
@@ -1966,103 +1883,103 @@ const texts = {
     storePasscode: 'Kenncode speichern',
     storeHostKey: 'Host-Schlüssel speichern',
     personalStart: 'Persönlichen Raum starten',
-    personalClear: 'Löschen',
+    personalClear: 'Gespeichertes löschen',
+    personalClearTitle: 'Persönlichen Raum löschen?',
+    personalClearText: 'Meeting-ID, Kenncode und Host-Schlüssel werden gelöscht.',
+    optionDelete: 'Löschen',
     next: 'Weiter',
     save: 'Speichern',
-    dismiss: 'Schließen',
+    dismiss: 'Abbrechen',
+    close: 'Schließen',
     joinTitle: 'Zoom-Meeting beitreten',
     meetingIdText: 'Geben Sie die Meeting-ID ein und tippen Sie auf {submit}.',
-    meetingIdPlaceholder: 'Meeting-ID <{min}-{max} Ziffern>',
-    meetingIdError: 'Hoppla. Die eingegebene ID hat nicht zwischen {min} und {max} Ziffern. Versuchen Sie es erneut oder wenden Sie sich an Ihre AV/IT-Abteilung',
-    meetingIdMissingTitle: 'Keine Meeting-ID',
-    meetingIdMissingText: 'Bitte geben Sie die Meeting-ID ein und tippen Sie auf {submit}',
-    roleTitle: 'Wählen Sie Ihre Rolle im Zoom-Meeting',
-    roleText: 'Bitte wählen Sie Ihre Rolle für die Meeting-ID {id}.<p>Folgen Sie dann den weiteren Abfragen',
+    meetingIdPlaceholder: '{min}-{max} Ziffern',
+    meetingIdError: 'Die Meeting-ID braucht {min}-{max} Ziffern. Prüfen Sie die Einladung und geben Sie sie neu ein.',
+    meetingIdMissingTitle: 'Meeting-ID fehlt',
+    meetingIdMissingText: 'Geben Sie die Meeting-ID ein und tippen Sie auf {submit}.',
+    roleTitle: 'Ihre Rolle in diesem Meeting',
+    roleText: 'Ihre Rolle für die Meeting-ID {id}?',
     passcodeTitle: 'Kenncode des Meetings eingeben',
     passcodeText: 'Bitte geben Sie den Kenncode für die Meeting-ID {id} ein.',
     passcodePlaceholder: 'Kenncode eingeben oder leer lassen',
-    passcodeError: 'Hoppla. Der eingegebene Kenncode entspricht nicht den Vorgaben.<p>Bitte geben Sie den Kenncode erneut ein',
+    passcodeError: 'Der Kenncode ist ungültig. Prüfen Sie die Einladung und geben Sie ihn erneut ein.',
     hostKeyTitle: 'Host-Schlüssel eingeben',
     hostKeyText: 'Bitte geben Sie Ihren Host-Schlüssel für die Meeting-ID {id} ein.',
     hostKeyPlaceholder: 'Host-Schlüssel (6-10 Ziffern) oder leer',
-    hostKeyError: 'Hoppla. Der eingegebene Host-Schlüssel hat nicht 6 bis 10 Ziffern. Bitte versuchen Sie es erneut oder wenden Sie sich an Ihre AV/IT-Abteilung.',
+    hostKeyError: 'Der Host-Schlüssel hat 6 bis 10 Ziffern. Erneut eingeben oder das Feld leer lassen.',
     confirmTitle: 'Meeting-Daten bestätigen',
-    confirmText: 'Meeting-ID: {id} || Rolle: {role}<p>Kenncode: {passcode}',
-    confirmTextHost: 'Meeting-ID: {id} || Rolle: {role}<p>Host-Schlüssel: {hostKey} || Kenncode: {passcode}',
-    confirmConnect: 'Richtig! Mit Zoom verbinden!',
+    confirmText: 'Meeting-ID: {id} · Rolle: {role}<p>Kenncode: {passcode}',
+    confirmTextHost: 'Meeting-ID: {id} · Rolle: {role}<p>Host-Schlüssel: {hostKey} · Kenncode: {passcode}',
+    confirmConnect: 'Mit Zoom verbinden',
     confirmChangeId: 'Meeting-ID ändern',
     confirmChangePasscode: 'Kenncode ändern',
     confirmChangeHostKey: 'Host-Schlüssel ändern',
-    missingPasscodeTitle: 'Kein Kenncode',
+    missingPasscodeTitle: 'Kein Kenncode eingegeben',
     missingPasscodeText: 'Wir empfehlen, den Kenncode einzugeben, bevor Sie diesem Zoom-Meeting beitreten.',
     missingPasscodeEnter: 'Kenncode eingeben',
     missingPasscodeJoin: 'Ohne Kenncode beitreten',
     connectingTitle: 'Verbindung zu Zoom',
     connectingHost: 'Meeting wird betreten: {id}',
-    connectingParticipant: 'Meeting wird betreten: {id}<p>Bitte warten Sie, bis der Host das Meeting startet',
+    connectingParticipant: 'Meeting wird betreten: {id}<p>Bitte warten Sie, bis der Host das Meeting startet.',
     personalIdTitle: 'Zoom-Meeting persönlich: ID',
-    personalIdText: 'Geben Sie die ID Ihres persönlichen Zoom-Meetings ein und tippen Sie auf {submit}',
+    personalIdText: 'Geben Sie die ID Ihres persönlichen Zoom-Meetings ein und tippen Sie auf {submit}.',
     personalPasscodeTitle: 'Zoom-Meeting persönlich: Kenncode',
-    personalPasscodeText: 'Geben Sie den Kenncode Ihres persönlichen Zoom-Meetings ein und tippen Sie auf {submit}',
+    personalPasscodeText: 'Geben Sie den Kenncode Ihres persönlichen Zoom-Meetings ein und tippen Sie auf {submit}.',
     personalHostKeyTitle: 'Zoom-Meeting persönlich: Host-Schlüssel',
-    personalHostKeyText: 'Geben Sie Ihren Zoom-Host-Schlüssel ein und tippen Sie auf {submit}',
+    personalHostKeyText: 'Geben Sie Ihren Zoom-Host-Schlüssel ein und tippen Sie auf {submit}.',
     alertTitle: 'Zoom beitreten',
-    dialFailed: 'Die Zoom-Verbindung konnte nicht aufgebaut werden.',
+    dialFailed: 'Zoom wurde nicht erreicht. Prüfen Sie Meeting-ID und Kenncode und versuchen Sie es erneut.',
     dialBusy: 'Eine Verbindung wird gerade aufgebaut. Bitte einen Moment warten.',
     personalNotSet: 'Der persönliche Raum ist nicht eingerichtet. Speichern Sie zuerst die Meeting-ID.',
-    storeFailed: 'Die Eingabe konnte nicht gespeichert werden.',
-    toolsPanelName: 'Zoom-Werkzeuge',
+    storeFailed: 'Nicht gespeichert. Bitte erneut versuchen oder die Medientechnik rufen.',
+    toolsPanelName: 'Zoom-Steuerung',
     toolsPageHost: 'Host',
     toolsPageGeneral: 'Allgemein',
     toolsPageVideo: 'Video',
-    toolRecord: 'Aufzeichnung starten/stoppen',
+    toolRecord: 'Aufzeichnung an/aus',
     toolLock: 'Meeting sperren/entsperren',
-    toolMuteOnEntry: 'Stumm beim Betreten ein/aus',
+    toolMuteOnEntry: 'Stumm beim Betreten an/aus',
     toolMuteAll: 'Alle stummschalten',
-    toolUnmuteAll: 'Stummschaltung aller aufheben',
-    toolWaitingRoom: 'Warteraum ein/aus',
+    toolUnmuteAll: 'Alle Stummschaltungen aus',
+    toolWaitingRoom: 'Warteraum an/aus',
     toolEndMeeting: 'Meeting für alle beenden',
+    endMeetingTitle: 'Meeting für alle beenden?',
+    endMeetingText: 'Alle Teilnehmer werden getrennt. Das lässt sich nicht rückgängig machen.',
+    endMeetingKeep: 'Meeting fortsetzen',
+    endMeetingEnd: 'Für alle beenden',
     toolAdmit: 'Aus dem Warteraum zulassen',
     toolEnterWaitingRoom: 'In den Warteraum gehen',
     toolDualScreen: 'Zwei-Bildschirm-Modus',
     toolHand: 'Hand heben/senken',
-    toolChat: 'Chat ein/aus',
-    toolCaptions: 'Untertitel ein/aus',
-    toolUnmute: 'Zoom-Mikrofon einschalten',
+    toolChat: 'Chat an/aus',
+    toolCaptions: 'Untertitel an/aus',
+    toolUnmute: 'In Zoom Ton einschalten',
     toolParticipants: 'Teilnehmerliste anzeigen',
     toolMeetingInfo: 'Meeting-Informationen anzeigen',
     toolLayout: 'Videolayout ändern',
     toolGallery: 'Galerieseite wechseln',
-    toolNames: 'Namen im Video ein/aus',
-    toolActiveVideo: 'Aktivvideo bei Inhalt ein/aus',
-    toolNonVideo: 'Teilnehmer ohne Video ein/aus'
+    toolNames: 'Namen an/aus',
+    toolActiveVideo: 'Video im Inhalt an/aus',
+    toolNonVideo: 'Ohne Video zeigen/ausblenden'
   }
 };
 
-//The name a macro runs under on the device
 
-//RoomOS 11.28+ runs macros as ES modules (QuickJS) without CommonJS globals,
-//so the macro name comes from import.meta.url, falling back to the shipped macro name.
-//The name is the key in the macro's storage, so only plain names are accepted.
-//url is only passed by tests; Rollup bundles this module into the macro, so import.meta.url is the macro's own file
 function detectMacroName(fallback, url) {
-  try {
-    const source = url !== undefined ? url : (typeof import.meta !== 'undefined' ? import.meta.url : undefined);
-    if (source) {
-      const name = decodeURIComponent(String(source).split(/[?#]/)[0].split('/').pop()).replace(/\.m?js$/i, '');
-      if (/^[A-Za-z0-9_.-]{1,64}$/.test(name) && !RESERVED_NAMES.includes(name)) {
-        return name;
-      }
-    }
-  } catch {
-    //Malformed URL, the shipped name is used
-  }
-  return fallback;
+  const name = rawMacroName(url);
+  return name !== undefined && /^[A-Za-z0-9_.-]{1,64}$/.test(name) && !RESERVED_NAMES.includes(name) ? name : fallback;
 }
 
-//Constants shared by the Join_Zoom modules
+function rawMacroName(url) {
+  try {
+    const source = url !== undefined ? url : (typeof import.meta !== 'undefined' ? import.meta.url : undefined);
+    return source ? decodeURIComponent(String(source).split(/[?#]/)[0].split('/').pop()).replace(/\.m?js$/i, '') || undefined : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
-//The name is the key in Join_Zoom_Storage, so detectMacroName only accepts plain names (else the shipped name is used)
+
 const macroName = detectMacroName('Join_Zoom');
 
 const STORAGE_MACRO = 'Join_Zoom_Storage';
@@ -2070,12 +1987,9 @@ const STORAGE_TEMPLATE = `var memory = {
 	"./_$Info": "Storage of the Join_Zoom macro, do not edit"
 }`;
 
-//The macro of the legacy suite that keeps the data of the personal room
 const LEGACY_STORAGE_MACRO = 'Memory_Storage';
 const LEGACY_SCRIPT_NAME = 'JoinZoom_Main_4-1-1';
-//btoa('PMIInfo') and the btoa of 'MeetingId', 'Passcode' and 'HostKey': the keys of the legacy entry
 const LEGACY_KEYS = { info: 'UE1JSW5mbw==', meetingId: 'TWVldGluZ0lk', passcode: 'UGFzc2NvZGU=', hostKey: 'SG9zdEtleQ==' };
-//The panels of the legacy suite; only exactly these are ever removed
 const LEGACY_PANEL_IDS = [
   'joinZoom~4-1-1', 'joinZoom~4-1-1~Style_New', 'joinZoom~4-1-1~Style_New+Personal',
   'jzoomTools~4-1-1~Tools~Visible', 'jzoomTools~4-1-1~Tools~host', 'jzoomTools~4-1-1~Tools~participant'
@@ -2088,7 +2002,6 @@ const PAGE_JOIN = 'prjZOOM_page_join';
 const PAGE_PERSONAL = 'prjZOOM_page_personal';
 const OWN_PAGES = [PAGE_JOIN, PAGE_PERSONAL];
 
-//WidgetIds of the panel "Join"
 const W = {
   meetingId: 'prjZOOM_meetingid',
   meetingIdEnter: 'prjZOOM_meetingid_enter',
@@ -2107,7 +2020,6 @@ const W = {
 const ROLE_PARTICIPANT = 'participant';
 const ROLE_HOST = 'host';
 
-//FeedbackIds of the prompts and text inputs; an event counts only when its FeedbackId is exactly one of these
 const FB = {
   meetingId: 'prjZOOM_fb_meetingid',
   role: 'prjZOOM_fb_role',
@@ -2119,13 +2031,14 @@ const FB = {
   personalMeetingId: 'prjZOOM_fb_p_meetingid',
   personalPasscode: 'prjZOOM_fb_p_passcode',
   personalHostKey: 'prjZOOM_fb_p_hostkey',
-  pin: 'prjZOOM_fb_pin'
+  personalClear: 'prjZOOM_fb_p_clear',
+  pin: 'prjZOOM_fb_pin',
+  endMeeting: 'prjZOOM_fb_end_meeting'
 };
 
 const PERSONAL_KEY = 'personal';
 const MIGRATED_KEY = 'migrated';
 
-//The advanced options of Zoom: key in config.advancedOptions, name (upstream), code, default. The code 308 follows config.dualScreen
 const ADVANCED = [
   { key: 'cap720p', name: 'Cap 720p', code: '100003', on: false },
   { key: 'favorVideoChannelBandwidth', name: 'Favor Video Channel Bandwidth', code: '100004', on: false },
@@ -2147,9 +2060,6 @@ const ADVANCED = [
   { key: 'suppressReactions', name: 'Suppress Reactions', code: '508', on: false }
 ];
 
-//The Zoom Tools: WidgetId = prjZOOM_tool_<name>, text = key in the texts, code = what follows the '*' of the DTMF
-//('*' for the buttons that close a list, so they send '**'). page: the page of the panel; only: 'host' or 'participant' when the
-//button is shown for that role only; row: neighbours with the same row share a row; icon: a button with an icon and no text
 const TOOLS = [
   { name: 'ToggleRecord', text: 'toolRecord', code: '172', page: 'host', only: 'host', size: 4 },
   { name: 'LockUnlockMeeting', text: 'toolLock', code: '171', page: 'host', only: 'host', size: 4 },
@@ -2157,7 +2067,7 @@ const TOOLS = [
   { name: 'MuteAll', text: 'toolMuteAll', code: '176', page: 'host', only: 'host', size: 2, row: 'mute' },
   { name: 'UnMuteAll', text: 'toolUnmuteAll', code: '177', page: 'host', only: 'host', size: 2, row: 'mute' },
   { name: 'EnableDisableWaitingRoom', text: 'toolWaitingRoom', code: '178', page: 'host', only: 'host', size: 4 },
-  { name: 'EndMeeting', text: 'toolEndMeeting', code: '175', page: 'host', only: 'host', size: 4 },
+  { name: 'EndMeeting', text: 'toolEndMeeting', code: '175', confirm: true, page: 'host', only: 'host', size: 4 },
   { name: 'raiseLowerHand', text: 'toolHand', code: '13', page: 'general', size: 4 },
   { name: 'ToggleChat', text: 'toolChat', code: '107', page: 'general', size: 2, row: 'chat' },
   { name: 'ToggleCaptions', text: 'toolCaptions', code: '108', page: 'general', size: 2, row: 'chat' },
@@ -2180,12 +2090,10 @@ const TOOLS = [
 const TOOL_PAGES = { host: 'prjZOOM_tools_host', general: 'prjZOOM_tools_general', video: 'prjZOOM_tools_video' };
 const toolWidgetId = (name) => `prjZOOM_tool_${name}`;
 
-//A prompt is shown for this long once the dial was accepted (seconds)
 const CONNECT_HOST_SECONDS = 5;
 const CONNECT_PARTICIPANT_SECONDS = 20;
-//A Clear event this soon after a Response or Display of the same input is its echo, not a dismissal
+const END_MEETING_SECONDS = 30;
 const CLEAR_ECHO_MS = 500;
-//Pauses of the softened DTMF around the volume change
 const SOFTEN_GAP_MS = 300;
 const COMMAND_TIMEOUT_MS = 15000;
 const ALERT_SECONDS = 10;
@@ -2194,32 +2102,25 @@ const MAX_MEETING_ID_DIGITS = 40;
 const MAX_PASSCODE_LENGTH = 32;
 const MAX_FLAVOR_TEXT = 70;
 
-//A host name: labels of letters, digits and hyphens (no hyphen at the ends), separated by dots
 const HOSTNAME_REGEX = /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 
 const isHostname = (value) => typeof value === 'string' && HOSTNAME_REGEX.test(value);
 
-//The host of a dial template or of the number of a call-history entry: 'sip:4711@Host.example:5060;transport=tcp' -> 'host.example'
 function hostOf(address) {
   const text = String(address === undefined || address === null ? '' : address);
   const afterAt = text.slice(text.lastIndexOf('@') + 1).replace(/^[A-Za-z]+:(?=\/\/)/, '');
   return afterAt.split(/[;:?\s>]/)[0].toLowerCase().replace(/\.$/, '');
 }
 
-//The rules for the entries and the Zoom domains, as pure functions of the configuration
 
 function escapeRegex(text) {
   return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-//One bullet per character, for the passcode and the host key on the screen
 const maskSecret = (value) => '•'.repeat(String(value).length);
 
-//domains: the Zoom domains (lower case host names); the first one is the one that is dialled.
-//The patterns are built from the domains with escaping, so a changed sipDomain is honoured everywhere
 function createRules({ domains, meetingIdDigits, passcodeRule }) {
   const alternatives = domains.map(escapeRegex).join('|');
-  //'sip:123456789.42@zoomcrc.com': the scheme is optional, the user part has digits, letters and . _ -
   const zoomRegex = new RegExp(`^(?:sips?:)?([0-9A-Za-z._-]+)@(?:${alternatives})$`, 'i');
   const meetingIdRegex = new RegExp(`^[0-9]{${meetingIdDigits.min},${meetingIdDigits.max}}$`);
   const passcodeRegex = passcodeRule === 'alphanumeric'
@@ -2228,19 +2129,14 @@ function createRules({ domains, meetingIdDigits, passcodeRule }) {
   const hostKeyRegex = /^$|^[0-9]{6,10}$/;
 
   const domainOf = (address) => (String(address).includes('@') ? hostOf(address) : '');
-  //Without a port or parameters after the host
   const bare = (number) => String(number).replace(/(@[^;:?\s]*).*$/, '$1');
 
   return {
     domain: domains[0],
-    //Each entry is checked as a whole: a '.', '@' or space is never part of a valid entry,
-    //so an entry can never change the structure of the dial string
     meetingId: (value) => meetingIdRegex.test(String(value)),
     passcode: (value) => passcodeRegex.test(String(value)),
     hostKey: (value) => hostKeyRegex.test(String(value)),
-    //A number (or a CallbackNumber) of a Zoom domain
     isZoom: (number) => zoomRegex.test(bare(number)),
-    //id.passcode.options.hostkey: a user part with four fields and a host key at the end
     hasHostKeyForm(number) {
       const match = zoomRegex.exec(bare(number));
       if (!match) {
@@ -2249,12 +2145,10 @@ function createRules({ domains, meetingIdDigits, passcodeRule }) {
       const fields = match[1].split('.');
       return fields.length === 4 && /^[0-9]{6,10}$/.test(fields[3]);
     },
-    //The domain of a CallbackNumber ('sip:123@zoomcrc.com' or '123@zoomcrc.com') is one of the Zoom domains
     isZoomDomain: (address) => domains.includes(domainOf(address))
   };
 }
 
-//Text inputs and choices on the touch panel: which are on the screen, and when each was shown or answered (echo check)
 
 function createPrompts({ log }) {
   const open = new Map();     // FeedbackId -> 'input' | 'choice'
@@ -2264,11 +2158,9 @@ function createPrompts({ log }) {
     if (config.errorSound !== true) {
       return Promise.resolve();
     }
-    //ASSUMPTION, to verify on a device: Audio Sound Play { Sound: 'Binding' } (the sound the upstream macro plays)
     return attempt('playError()', 'Playing the error sound', () => withTimeout(xapi.Command.Audio.Sound.Play({ Sound: 'Binding' }), COMMAND_TIMEOUT_MS, 'Audio Sound Play'));
   }
 
-  //error: true plays the error sound first (the entry before was not valid)
   async function input({ id, title, text, placeholder, submit, type, duration = 0, error = false }) {
     if (error) {
       await playError();
@@ -2292,11 +2184,10 @@ function createPrompts({ log }) {
     return Boolean(shown);
   }
 
-  //options: the texts of the buttons (at most 5)
-  async function choice({ id, title, text, options }) {
+  async function choice({ id, title, text, options, duration = 0 }) {
     touched.set(id, Date.now());
     open.set(id, 'choice');
-    const args = { Title: title, Text: text, FeedbackId: id };
+    const args = { Title: title, Text: text, FeedbackId: id, ...(duration > 0 ? { Duration: duration } : {}) };
     options.forEach((option, i) => { args[`Option.${i + 1}`] = option; });
     const shown = await attempt('choice()', `Showing the prompt "${id}"`, () => withTimeout(
       xapi.Command.UserInterface.Message.Prompt.Display(args), COMMAND_TIMEOUT_MS, 'Prompt Display').then(() => true));
@@ -2307,13 +2198,11 @@ function createPrompts({ log }) {
     return Boolean(shown);
   }
 
-  //The user answered input or choice id
   function answered(id) {
     touched.set(id, Date.now());
     open.delete(id);
   }
 
-  //A Clear event of id: true when the user dismissed it (false: the echo of an answer or of the display)
   function dismissed(id) {
     const at = touched.get(id);
     if (at !== undefined && Date.now() - at < CLEAR_ECHO_MS) {
@@ -2323,7 +2212,6 @@ function createPrompts({ log }) {
     return true;
   }
 
-  //Takes down every input and choice of the macro that is on the screen
   async function clearAll() {
     const shown = [...open.entries()];
     open.clear();
@@ -2341,10 +2229,7 @@ function createPrompts({ log }) {
   return { input, choice, answered, dismissed, clearAll };
 }
 
-//The dial string of Zoom and the dial itself: advanced options, dual screen, the join engine and the "Connecting" prompt
 
-//<id>[.<passcode>[.<options>[.<hostkey>]]]@<domain>: the fields in the middle stay (empty) when a later field has a value,
-//empty fields at the end are left out. Pure: the caller has checked the fields (see rules.js)
 function zoomDialString({ meetingId, passcode = '', options = '', hostKey = '', domain }) {
   const fields = [meetingId, passcode, options, hostKey];
   let last = fields.length - 1;
@@ -2354,7 +2239,6 @@ function zoomDialString({ meetingId, passcode = '', options = '', hostKey = '', 
   return `${fields.slice(0, last + 1).join('.')}@${domain}`;
 }
 
-//The codes and keys of the advanced options that are on; 308 (dual stream) follows dual
 function advancedCodes(selected, dual) {
   const names = [];
   let codes = '';
@@ -2367,8 +2251,6 @@ function advancedCodes(selected, dual) {
   return { codes, names };
 }
 
-//config.dualScreen: 'On' and 'Off' decide, 'Auto' is on when the video outputs 1 and 2 are both connected.
-//ASSUMPTION, to verify on a device: Status Video Output Connector <n> Connected is 'True' or 'False'
 async function dualScreenOn() {
   if (config.dualScreen === 'On') {
     return true;
@@ -2380,15 +2262,12 @@ async function dualScreenOn() {
     xapi.Status.Video.Output.Connector[n].Connected.get(), COMMAND_TIMEOUT_MS, `Status Video Output Connector ${n} Connected`));
   const first = await connected(1);
   const second = await connected(2);
-  //A status that cannot be read counts as off
   return first === 'True' && second === 'True';
 }
 
 function createDialer({ join, rules, i18n, log, history }) {
   const t = i18n.t;
-  //The call that was dialled as host (the host key may be empty, e.g. for the personal room)
   let hostCallId;
-  //The call that this dialler started: the device may show another domain for it (Zoom X by Telekom)
   let dialledCallId;
 
   const showAlert$1 = (text) => showAlert(t('alertTitle'), text, ALERT_SECONDS, 'showAlert()');
@@ -2399,41 +2278,35 @@ function createDialer({ join, rules, i18n, log, history }) {
       Text: t(host ? 'connectingHost' : 'connectingParticipant', { id: meetingId }),
       FeedbackId: FB.connecting,
       Duration: host ? CONNECT_HOST_SECONDS : CONNECT_PARTICIPANT_SECONDS,
-      'Option.1': t('dismiss')
+      'Option.1': t('close')
     }), COMMAND_TIMEOUT_MS, 'Prompt Display'));
   }
 
-  //The "Connecting" prompt is taken down when the call connected or failed
   function clearConnecting() {
     return attempt('clearConnecting()', 'Clearing the connecting prompt', () => withTimeout(xapi.Command.UserInterface.Message.Prompt.Clear({
       FeedbackId: FB.connecting
     }), COMMAND_TIMEOUT_MS, 'Prompt Clear'));
   }
 
-  //Resolves true when the device took the dial. The fields were checked by the caller; the host key only counts for a host.
-  //Neither the dial string, the passcode nor the host key are logged
   async function connect({ meetingId, passcode, hostKey, host }) {
-    //Defence in depth: the callers have checked the fields, a value that is not valid never reaches the dial string
     if (!rules.meetingId(meetingId) || !rules.passcode(passcode) || (host && !rules.hostKey(hostKey))) {
       log.warn({ 'Message': 'An entry is not valid, nothing is dialled', 'Associated_Function': 'connect()' });
       return false;
     }
     const dual = await dualScreenOn();
     const { codes, names } = advancedCodes(config.advancedOptions, dual);
-    //The newest entry of the history before this call: only a newer entry is deleted afterwards
     const historyBefore = config.clearCallHistory ? await history.newest() : undefined;
     const number = zoomDialString({ meetingId, passcode, options: codes, hostKey: host ? hostKey : '', domain: rules.domain });
     log.info({ 'Message': `Dialling a Zoom meeting as ${host ? 'host' : 'participant'}`, 'Advanced_Options': names, 'Associated_Function': 'connect()' });
+    const asHost = host && hostKey !== '';
     let result;
-    //The call connected or failed: the prompt is not shown (any more)
     let settled = false;
     try {
       result = await join.dial({
         number,
-        //The engine calls this before the call watchers, so the Zoom Tools of a call that connects at once know it is the host's
         onConnected: (callId) => {
           dialledCallId = String(callId);
-          if (host) {
+          if (asHost) {
             hostCallId = String(callId);
           }
           settled = true;
@@ -2447,11 +2320,9 @@ function createDialer({ join, rules, i18n, log, history }) {
           clearConnecting();
           hostCallId = undefined;
           dialledCallId = undefined;
-          //The entry of the history holds the dial string with the passcode and the host key
           if (config.clearCallHistory) {
-            history.clear(historyBefore);
+            history.clear(historyBefore, number);
           }
-          //ASSUMPTION, to verify on a device: a call the user ended before it connected reports CauseType 'LocalDisconnect'
           const byUser = reason === 'disconnected' && cause && cause.CauseType === 'LocalDisconnect';
           log[byUser ? 'info' : 'warn']({ ...failureFields(reason, cause), 'Message': 'The call could not be set up', 'Associated_Function': 'connect()' });
           if (byUser) {
@@ -2475,12 +2346,11 @@ function createDialer({ join, rules, i18n, log, history }) {
     if (result.callId !== undefined) {
       dialledCallId = result.callId;
     }
-    if (host && result.callId !== undefined) {
+    if (asHost && result.callId !== undefined) {
       hostCallId = result.callId;
-    } else if (!host) {
+    } else if (!asHost) {
       hostCallId = undefined;
     }
-    //A call that ended before the answer of Dial came has told the user already
     if (!result.ended && !settled) {
       await showConnecting(meetingId, host);
     }
@@ -2494,30 +2364,23 @@ function createDialer({ join, rules, i18n, log, history }) {
   };
 }
 
-//The form (meeting ID, passcode, role, host key) and its steps: 'panel' fills it from the widgets, 'prompts' asks in turn
 
 const empty = () => ({ meetingId: '', passcode: '', hostKey: '', role: ROLE_PARTICIPANT });
-//The FeedbackId of every text input of the form and the field it fills
 const FIELD_OF = { [FB.meetingId]: 'meetingId', [FB.passcode]: 'passcode', [FB.hostKey]: 'hostKey' };
 
-function createForm({ prompts, rules, dialer, i18n, log, onChange }) {
+function createForm({ prompts, rules, dialer, i18n, log, onChange, onReset = () => {} }) {
   const t = i18n.t;
   let data = empty();
-  //The input or choice that is asked for now: 'idle', 'meetingId', 'passcode', 'hostKey', 'role', 'confirm' or 'missingPasscode'
   let step = 'idle';
-  //true: after the next entry the confirmation is shown again (prompts style, "Change ..." of the confirmation)
   let back = false;
   let timer;
   let dialing = false;
-  //FeedbackId -> the keys of the options that are on the screen
   let choices = {};
 
   const prompting = () => config.style === 'prompts';
   const submitText = () => t(prompting() ? 'next' : 'enter');
   const isActive = () => step !== 'idle' || data.meetingId !== '' || data.passcode !== '' || data.hostKey !== '' || data.role !== ROLE_PARTICIPANT;
 
-  //*****[State]**************************/
-  //The form is cleared when nobody touched it for formTimeoutSeconds, so the next person never sees the entries of the one before
   function touch() {
     clearTimeout(timer);
     timer = undefined;
@@ -2535,8 +2398,8 @@ function createForm({ prompts, rules, dialer, i18n, log, onChange }) {
     onChange();
   }
 
-  //Clears the form and takes down the inputs of the macro that are on the screen
   async function reset() {
+    onReset();
     data = empty();
     step = 'idle';
     back = false;
@@ -2546,7 +2409,6 @@ function createForm({ prompts, rules, dialer, i18n, log, onChange }) {
     await prompts.clearAll();
   }
 
-  //*****[Questions]**********************/
   const digits = () => ({ min: config.meetingIdDigits.min, max: config.meetingIdDigits.max });
 
   function askMeetingId({ missing = false, error = false } = {}) {
@@ -2588,7 +2450,6 @@ function createForm({ prompts, rules, dialer, i18n, log, onChange }) {
       text: error ? t('hostKeyError') : t('hostKeyText', { id: data.meetingId === '' ? '-' : data.meetingId }),
       placeholder: t('hostKeyPlaceholder'),
       submit: submitText(),
-      //The digits are not shown while they are typed
       type: 'PIN',
       error
     });
@@ -2630,7 +2491,6 @@ function createForm({ prompts, rules, dialer, i18n, log, onChange }) {
       [t('missingPasscodeEnter'), t('missingPasscodeJoin'), t('dismiss')], t('missingPasscodeTitle'), t('missingPasscodeText'));
   }
 
-  //*****[Dial]***************************/
   async function dial() {
     if (dialing) {
       return;
@@ -2643,7 +2503,6 @@ function createForm({ prompts, rules, dialer, i18n, log, onChange }) {
         return;
       }
       const ok = await dialer.connect({ meetingId: data.meetingId, passcode: data.passcode, hostKey: data.hostKey, host: data.role === ROLE_HOST });
-      //Cleared after dialling; when the device refused the dial the entries stay for another try
       if (ok) {
         await reset();
       }
@@ -2652,7 +2511,6 @@ function createForm({ prompts, rules, dialer, i18n, log, onChange }) {
     }
   }
 
-  //The button "Connect to Zoom"
   function connect() {
     if (data.meetingId === '') {
       return askMeetingId({ missing: true });
@@ -2663,7 +2521,6 @@ function createForm({ prompts, rules, dialer, i18n, log, onChange }) {
     return dial();
   }
 
-  //*****[Answers]************************/
   function afterEntry(field) {
     if (!prompting()) {
       return undefined;
@@ -2688,14 +2545,12 @@ function createForm({ prompts, rules, dialer, i18n, log, onChange }) {
   };
   const questions = { meetingId: askMeetingId, passcode: askPasscode, hostKey: askHostKey };
 
-  //Resolves true when the FeedbackId is one of the form; an entry that is not valid is asked for again with an error text
   async function onInput(feedbackId, text) {
     const field = hasOwn(FIELD_OF, feedbackId) ? FIELD_OF[feedbackId] : undefined;
     if (field === undefined) {
       return false;
     }
     prompts.answered(feedbackId);
-    //An answer to an input that is not asked for any more (the form was cleared meanwhile) is dropped
     if (step !== field) {
       return true;
     }
@@ -2714,7 +2569,6 @@ function createForm({ prompts, rules, dialer, i18n, log, onChange }) {
     return true;
   }
 
-  //The user dismissed a text input of the form. Dismissing the host key input makes the role Participant again
   function onClear(feedbackId) {
     const field = hasOwn(FIELD_OF, feedbackId) ? FIELD_OF[feedbackId] : undefined;
     if (field === undefined) {
@@ -2735,7 +2589,6 @@ function createForm({ prompts, rules, dialer, i18n, log, onChange }) {
     return true;
   }
 
-  //The answer of a choice (role, confirmation, missing passcode). Resolves true when the FeedbackId is one of the form
   async function onChoice(feedbackId, optionId) {
     if (![FB.role, FB.confirm, FB.missingPasscode].includes(feedbackId)) {
       return false;
@@ -2777,14 +2630,11 @@ function createForm({ prompts, rules, dialer, i18n, log, onChange }) {
     return true;
   }
 
-  //*****[Entry points]*******************/
-  //The style 'prompts': the button of the home screen starts with a clean form
   async function start() {
     await reset();
     await askMeetingId();
   }
 
-  //The style 'panel': the Role widget. Host asks for the host key first, the role changes when a valid key (or none) was entered
   function setRole(role) {
     if (role === ROLE_HOST) {
       return askHostKey();
@@ -2807,23 +2657,22 @@ function createForm({ prompts, rules, dialer, i18n, log, onChange }) {
     setRole,
     askMeetingId: () => askMeetingId(),
     askPasscode: () => askPasscode(),
+    touch,
     reset
   };
 }
 
-//The personal room { meetingId, passcode, hostKey } in Join_Zoom_Storage ("personal"); every action needs the PIN if set
 
-//A personal input that nobody answers is taken down after this long (seconds)
 const PERSONAL_INPUT_SECONDS = 120;
 const emptyRoom = () => ({ meetingId: '', passcode: '', hostKey: '' });
 
-function createPersonal({ storage, prompts, rules, dialer, gate, i18n, log, onChange }) {
+function createPersonal({ storage, prompts, rules, dialer, gate, i18n, log, onChange, onAsk }) {
   const t = i18n.t;
   let room = emptyRoom();
-  //A room that could not be read is never overwritten
   let loaded = false;
-  //The fields whose input was opened after the PIN: an answer for another field is not stored
   const armed = new Set();
+  let clearing = false;
+  let clearTimer;
 
   const fields = {
     meetingId: { fb: FB.personalMeetingId, title: 'personalIdTitle', text: 'personalIdText', placeholder: 'meetingIdPlaceholder', error: 'meetingIdError', valid: rules.meetingId, type: () => 'Numeric' },
@@ -2832,7 +2681,6 @@ function createPersonal({ storage, prompts, rules, dialer, gate, i18n, log, onCh
   };
   const fieldOf = (feedbackId) => Object.keys(fields).find((name) => fields[name].fb === feedbackId);
 
-  //Keeps only what is valid under the current rules
   function normalize(value) {
     const next = emptyRoom();
     if (isPlainObject(value)) {
@@ -2872,10 +2720,10 @@ function createPersonal({ storage, prompts, rules, dialer, gate, i18n, log, onCh
     return true;
   }
 
-  //true when no PIN is configured or the right PIN was entered
   const allowed = () => (gate ? gate.request({ fresh: true }) : Promise.resolve(true));
 
   function ask(name, error = false) {
+    onAsk();
     const field = fields[name];
     const vars = { submit: t('save'), ...config.meetingIdDigits };
     return prompts.input({
@@ -2890,12 +2738,12 @@ function createPersonal({ storage, prompts, rules, dialer, gate, i18n, log, onCh
     });
   }
 
-  //The form was reset (standby, last call ended): an answer that comes later is not stored
   function disarm() {
     armed.clear();
+    clearing = false;
+    clearTimeout(clearTimer);
   }
 
-  //One of the three "Store ..." buttons
   async function store(name) {
     if (!await allowed()) {
       return;
@@ -2908,11 +2756,28 @@ function createPersonal({ storage, prompts, rules, dialer, gate, i18n, log, onCh
     if (!await allowed()) {
       return;
     }
-    //Nothing is kept: the stored entry is replaced by null, which reads as "no personal room"
-    await save(null);
+    onAsk();
+    clearing = await prompts.choice({
+      id: FB.personalClear, title: t('personalClearTitle'), text: t('personalClearText'), options: [t('dismiss'), t('optionDelete')],
+      duration: PERSONAL_INPUT_SECONDS
+    });
+    clearTimeout(clearTimer);
+    clearTimer = setTimeout(() => { clearing = false; }, PERSONAL_INPUT_SECONDS * 1000);
   }
 
-  //Starts the personal room as host
+  async function onChoice(feedbackId, optionId) {
+    if (feedbackId !== FB.personalClear) {
+      return false;
+    }
+    prompts.answered(feedbackId);
+    const asked = clearing;
+    clearing = false;
+    if (asked && String(optionId) === '2') {
+      await save(null);
+    }
+    return true;
+  }
+
   async function startRoom() {
     if (!await allowed()) {
       return;
@@ -2927,7 +2792,6 @@ function createPersonal({ storage, prompts, rules, dialer, gate, i18n, log, onCh
     await dialer.connect({ ...room, host: true });
   }
 
-  //Resolves true when the FeedbackId is one of a personal input
   async function onInput(feedbackId, text) {
     const name = fieldOf(feedbackId);
     if (name === undefined) {
@@ -2965,7 +2829,6 @@ function createPersonal({ storage, prompts, rules, dialer, gate, i18n, log, onCh
     return true;
   }
 
-  //What the page shows: the meeting ID, and whether a passcode and a host key are stored
   function info() {
     return {
       id: room.meetingId === '' ? t('personalIdNotSet') : room.meetingId,
@@ -2974,23 +2837,25 @@ function createPersonal({ storage, prompts, rules, dialer, gate, i18n, log, onCh
     };
   }
 
-  return { load, store, clear, disarm, startRoom, onInput, onClear, info, isSet: () => room.meetingId !== '' };
+  const emptyInfo = () => ({ id: t('personalIdNotSet'), passcode: t('notSet'), hostKey: t('notSet') });
+
+  return { load, store, clear, disarm, startRoom, onInput, onClear, onChoice, info, emptyInfo, isSet: () => room.meetingId !== '' };
 }
 
-//The panel "Join Zoom": XML, widget handlers and sync with the form ('prompts': a button that starts the questions)
+const PANEL_ORDER = {
+  JOIN_ZOOM: 2,
+  ZOOM_TOOLS: 1};
+
 
 function createUi({ kit, widgets, storage, i18n, log, form, personal }) {
   const t = i18n.t;
   const prompting = () => config.style === 'prompts';
   const personalOn = () => config.personal.enabled === true;
-  //Widgets are only written after the panel exists on the device
   let ready = false;
   let installing = Promise.resolve();
-  //true while a page of this panel is the open one; the panel is not saved then (saving can close the page on the device)
   let ownPageOpen = false;
   let dirty = false;
 
-  //*****[XML]****************************/
   function buildXml() {
     const pages = [];
     if (!prompting()) {
@@ -3023,7 +2888,7 @@ function createUi({ kit, widgets, storage, i18n, log, form, personal }) {
             kit.row({ name: t('rowPersonalStart'), widgets: [kit.button({ id: W.personalStart, text: t('personalStart'), size: 4 })] }),
             kit.row({
               name: t('rowPersonalStatus'),
-              widgets: [kit.text({ id: W.personalInfo, text: t('personalInfo', personal.info()), size: 4, fontSize: 'small', align: 'center' })]
+              widgets: [kit.text({ id: W.personalInfo, text: t('personalInfo', personal.emptyInfo()), size: 4, fontSize: 'small', align: 'center' })]
             }),
             kit.row({
               name: t('rowPersonalUpdate'),
@@ -3036,11 +2901,9 @@ function createUi({ kit, widgets, storage, i18n, log, form, personal }) {
         }));
       }
     }
-    return kit.panel({ id: PANEL_JOIN, name: t('panelName'), location: config.location, icon: config.icon, pages });
+    return kit.panel({ id: PANEL_JOIN, name: t('panelName'), location: config.location, icon: config.icon, order: PANEL_ORDER.JOIN_ZOOM, pages });
   }
 
-  //*****[Sync]***************************/
-  //Writes the form to the widgets; a value the widget shows already is not sent again
   async function sync() {
     if (!ready || prompting()) {
       return;
@@ -3059,8 +2922,6 @@ function createUi({ kit, widgets, storage, i18n, log, form, personal }) {
     sync().catch((e) => log.error({ 'Error': e, 'Message': 'Updating the widgets failed', 'Associated_Function': 'sync()' }));
   };
 
-  //*****[Install]************************/
-  //Saves the panel when it changed (or is missing); a saved panel has lost its widget values, so everything is written again
   async function install() {
     const result = await installPanel({ id: PANEL_JOIN, xml: buildXml(), storage, log });
     if (result.saved) {
@@ -3082,7 +2943,6 @@ function createUi({ kit, widgets, storage, i18n, log, form, personal }) {
     return installing;
   }
 
-  //*****[Handlers]***********************/
   const released = (handler) => (event) => (event.Type === 'released' ? handler(event) : undefined);
 
   function registerHandlers() {
@@ -3098,13 +2958,9 @@ function createUi({ kit, widgets, storage, i18n, log, form, personal }) {
     widgets.on(W.personalClear, released(() => (personalOn() ? personal.clear() : undefined)));
   }
 
-  //An unknown path must never stop the start
   const listenEvent = (path, handler) => listen(xapi.Event, path, handler, log);
 
   async function start() {
-    //ASSUMPTION, to verify on a device: Event UserInterface Extensions Event PageOpened and PageClosed have { PageId } of the page
-    //(PageOpened also for a page of another panel), and the panel is not saved while a page of it is open
-    //The widgets show the form when a page of the panel opens (the device may have dropped their values)
     listenEvent(['UserInterface', 'Extensions', 'Event', 'PageOpened'], (event) => {
       ownPageOpen = Boolean(event) && OWN_PAGES.includes(event.PageId);
       if (ownPageOpen) {
@@ -3128,19 +2984,16 @@ function createUi({ kit, widgets, storage, i18n, log, form, personal }) {
   return { registerHandlers, start, sync: syncSoon };
 }
 
-//The Zoom Tools: the DTMF panel while a Zoom call is connected, and clearing the call history after it
 
 const PAGE_TEXTS = { host: 'toolsPageHost', general: 'toolsPageGeneral', video: 'toolsPageVideo' };
 
 function createTools({ join, rules, dialer, history, kit, widgets, storage, i18n, log }) {
   const t = i18n.t;
-  //Connected calls of a Zoom domain: call id -> { host }; the buttons act on the call that connected last
   const zoomCalls = new Map();
   let current;
-  //Installing and removing the panel run one at a time
+  let asked;
   let chain = Promise.resolve();
 
-  //*****[Panel]**************************/
   function toolWidget(tool) {
     const id = toolWidgetId(tool.name);
     if (tool.icon) {
@@ -3152,7 +3005,6 @@ function createTools({ join, rules, dialer, history, kit, widgets, storage, i18n
     return kit.button({ id, text: t(tool.text), size: tool.size });
   }
 
-  //Neighbours with the same row key share a row
   function rowsOf(tools) {
     const groups = [];
     for (const tool of tools) {
@@ -3173,7 +3025,7 @@ function createTools({ join, rules, dialer, history, kit, widgets, storage, i18n
       const tools = shown.filter((tool) => tool.page === page);
       return tools.length === 0 ? '' : kit.page({ id: TOOL_PAGES[page], name: t(PAGE_TEXTS[page]), rows: rowsOf(tools) });
     });
-    return kit.panel({ id: PANEL_TOOLS, name: t('toolsPanelName'), location: 'CallControls', icon: 'Input', pages });
+    return kit.panel({ id: PANEL_TOOLS, name: t('toolsPanelName'), location: 'CallControls', icon: 'Sliders', order: PANEL_ORDER.ZOOM_TOOLS, pages });
   }
 
   function queue(task, what) {
@@ -3193,7 +3045,7 @@ function createTools({ join, rules, dialer, history, kit, widgets, storage, i18n
       if (result.saved) {
         widgets.reset();
       }
-    }, 'Saving the panel of the Zoom Tools');
+    }, 'Saving the panel of the Zoom controls');
   }
 
   function hide() {
@@ -3201,16 +3053,12 @@ function createTools({ join, rules, dialer, history, kit, widgets, storage, i18n
       if (zoomCalls.size === 0 && await removePanel(PANEL_TOOLS)) {
         widgets.reset();
       }
-    }, 'Removing the panel of the Zoom Tools');
+    }, 'Removing the panel of the Zoom controls');
   }
 
-  //*****[DTMF]***************************/
-  //ASSUMPTION, to verify on a device: Audio Sound Play { Sound: 'KeyTone' } exists, Status Audio Volume is the volume (0 to 100) as a number
-  //or text and Audio Volume Set { Level } takes a whole number from 0 to 100
   const playKeyTone = () => attempt('playKeyTone()', 'Playing the key tone', () => withTimeout(
     xapi.Command.Audio.Sound.Play({ Sound: 'KeyTone' }), COMMAND_TIMEOUT_MS, 'Audio Sound Play'));
 
-  //Lowers the volume to config.softenVolume (when that is lower than the volume now) and gives back what to restore
   async function lowerVolume() {
     const volume = Number(await withTimeout(xapi.Status.Audio.Volume.get(), COMMAND_TIMEOUT_MS, 'Status Audio Volume'));
     if (!Number.isFinite(volume) || config.softenVolume >= volume) {
@@ -3229,7 +3077,6 @@ function createTools({ join, rules, dialer, history, kit, widgets, storage, i18n
     }
   }
 
-  //Sends '*' + code to the call that connected last, as config.dtmfFeedback says
   function sendCode(code) {
     if (current === undefined) {
       return Promise.resolve(false);
@@ -3247,11 +3094,34 @@ function createTools({ join, rules, dialer, history, kit, widgets, storage, i18n
     }
   }
 
-  //*****[Calls]**************************/
+  async function askEnd(code) {
+    const call = current;
+    if (call === undefined) {
+      return;
+    }
+    const shown = await attempt('askEnd()', 'Asking before the meeting ends', () => withTimeout(xapi.Command.UserInterface.Message.Prompt.Display({
+      Title: t('endMeetingTitle'),
+      Text: t('endMeetingText'),
+      FeedbackId: FB.endMeeting,
+      Duration: END_MEETING_SECONDS,
+      'Option.1': t('endMeetingKeep'),
+      'Option.2': t('endMeetingEnd')
+    }), COMMAND_TIMEOUT_MS, 'Prompt Display').then(() => true));
+    asked = shown ? { call, code } : undefined;
+  }
+
+  function onChoice(feedbackId, optionId) {
+    if (feedbackId !== FB.endMeeting) {
+      return undefined;
+    }
+    const question = asked;
+    asked = undefined;
+    return question && String(optionId) === '2' && question.call === current ? sendCode(question.code) : undefined;
+  }
+
   function onConnected(call) {
-    //The newest entry of the history now: the entry of this call is written after the call ended
     const before = config.clearCallHistory ? history.newest() : undefined;
-    zoomCalls.set(call.callId, { host: dialer.isHostCall(call.callId) || rules.hasHostKeyForm(call.remoteNumber), before });
+    zoomCalls.set(call.callId, { host: dialer.isHostCall(call.callId) || rules.hasHostKeyForm(call.remoteNumber), before, address: call.remoteNumber });
     current = call.callId;
     log.info(`A Zoom call connected as ${zoomCalls.get(call.callId).host ? 'host' : 'participant'}`);
     if (config.dtmfTools) {
@@ -3266,37 +3136,42 @@ function createTools({ join, rules, dialer, history, kit, widgets, storage, i18n
       current = [...zoomCalls.keys()].pop();
     }
     if (config.dtmfTools) {
-      hide();
+      if (zoomCalls.size === 0) {
+        hide();
+      } else {
+        show();
+      }
     }
     if (config.clearCallHistory) {
-      Promise.resolve(ended && ended.before).then((before) => history.clear(before));
+      Promise.resolve(ended && ended.before).then((before) => history.clear(before, ended ? ended.address : call.remoteNumber));
     }
   }
 
   async function start() {
     for (const tool of TOOLS) {
       if (tool.code !== undefined) {
-        widgets.on(toolWidgetId(tool.name), (event) => (event.Type === 'released' ? sendCode(tool.code) : undefined));
+        widgets.on(toolWidgetId(tool.name), (event) => {
+          if (event.Type !== 'released') {
+            return undefined;
+          }
+          return tool.confirm ? askEnd(tool.code) : sendCode(tool.code);
+        });
       }
     }
     join.watchCalls({ match: (number, callId) => rules.isZoom(number) || dialer.isOwnCall(callId), onConnected, onDisconnected });
     await join.refresh();
     await chain;
-    //A panel from an earlier run (the macro restarted during a call that is over now) has no call behind it
     if (zoomCalls.size === 0 && (await listPanelIds()).includes(PANEL_TOOLS)) {
       await hide();
     }
   }
 
-  return { start };
+  return { start, onChoice };
 }
 
-//What the legacy suite Join Zoom 4-1-1 left behind: the personal room in Memory_Storage (copied once, read only), its panels, and the
-//button "Join Webex" that the legacy suite wrote on every start
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
-//Base64 to text (one character per byte, like atob); undefined when the text is not base64. Pure
 function decodeBase64(text) {
   if (typeof text !== 'string') {
     return undefined;
@@ -3320,8 +3195,6 @@ function decodeBase64(text) {
   return out;
 }
 
-//The personal room in the parsed Memory_Storage: the entry of the main macro holds the key "PMIInfo" (base64) whose value has
-//the base64 keys of the meeting ID, passcode and host key with base64 values. Pure; undefined when there is no such entry
 function readLegacyRoom(store, scriptName) {
   if (!isPlainObject(store) || !hasOwn(store, scriptName) || !isPlainObject(store[scriptName])) {
     return undefined;
@@ -3344,14 +3217,11 @@ async function readLegacyStore(log) {
     const found = [].concat((answer && answer.Macro) || [])[0];
     return { read: true, store: found && typeof found.Content === 'string' ? parseStore(found.Content, LEGACY_STORAGE_MACRO) : undefined };
   } catch (e) {
-    //Missing, or not readable right now: tried again at the next start
     log.debug({ 'Error': e, 'Message': `${LEGACY_STORAGE_MACRO} cannot be read, nothing is migrated`, 'Associated_Function': 'readLegacyStore()' });
     return { read: false, store: undefined };
   }
 }
 
-//Once: copies the personal room of the legacy suite into Join_Zoom_Storage ("personal") when there is none yet and its meeting ID is
-//valid, then stores the marker "migrated". Memory_Storage is only ever read
 async function migrateLegacy({ storage, rules, log }) {
   if (config.personal.enabled !== true) {
     return;
@@ -3379,7 +3249,6 @@ async function migrateLegacy({ storage, rules, log }) {
     const { read, store } = await readLegacyStore(log);
     const legacy = readLegacyRoom(store, scriptName);
     if (!legacy || !rules.meetingId(legacy.meetingId)) {
-      //Nothing to copy: Memory_Storage is not read again at the next start (only after an answer, not after a failed read)
       if (read) {
         await storage.write(MIGRATED_KEY, 'none');
       }
@@ -3398,13 +3267,11 @@ async function migrateLegacy({ storage, rules, log }) {
   }
 }
 
-//The ids of the legacy suite hold '~' and '+', which removePanel() of the shared module refuses; they come from the fixed list only
 const removeLegacyPanel = (id) => attempt('removeLegacyPanel()', `Removing panel "${id}"`, async () => {
   await withTimeout(xapi.Command.UserInterface.Extensions.Panel.Remove({ PanelId: id }), COMMAND_TIMEOUT_MS, `Panel Remove ${id}`);
   return true;
 }).then(Boolean);
 
-//One warning when panels of the legacy suite exist; they are removed (exactly these ids) only with config.removeLegacyPanels
 async function handleLegacyPanels({ log }) {
   const found = (await listPanelIds()).filter((id) => LEGACY_PANEL_IDS.includes(id));
   if (found.length === 0) {
@@ -3426,7 +3293,6 @@ async function handleLegacyPanels({ log }) {
   }
 }
 
-//config.joinWebexButton: 'keep' never writes, else the setting is written only when it differs
 async function applyJoinWebex({ log }) {
   const wanted = config.joinWebexButton;
   if (wanted !== 'Auto' && wanted !== 'Hidden') {
@@ -3442,11 +3308,9 @@ async function applyJoinWebex({ log }) {
   }
 }
 
-//Entry point: Join_Zoom, one macro for joining Zoom meetings from the touch panel (form or prompts, personal room, Zoom Tools)
 
 const log = createLogger(macroName);
 
-//A wrong value in the configuration falls back to the default instead of breaking the macro
 function checkConfig() {
   const whole = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
   const warn = (message) => log.warn({ 'Message': message, 'Associated_Function': 'checkConfig()' });
@@ -3502,7 +3366,6 @@ function checkConfig() {
     warn('formTimeoutSeconds must be a whole number from 10 to 86400, 300 is used');
     config.formTimeoutSeconds = 300;
   }
-  //'on', 'ON' ... are accepted like the upstream macro did
   const dual = String(config.dualScreen).toLowerCase();
   const dualName = { on: 'On', off: 'Off', auto: 'Auto' }[dual];
   if (dualName === undefined) {
@@ -3534,7 +3397,7 @@ function checkConfig() {
     warn('softenVolume must be a whole number from 0 to 100, 25 is used');
     config.softenVolume = 25;
   }
-  flag(config, 'clearCallHistory', false, 'clearCallHistory');
+  flag(config, 'clearCallHistory', true, 'clearCallHistory');
   if (!isPlainObject(config.personal)) {
     warn('personal must be an object, the personal room is switched off');
     config.personal = { enabled: false, pin: '' };
@@ -3542,7 +3405,6 @@ function checkConfig() {
   flag(config.personal, 'enabled', false, 'personal.enabled');
   if (typeof config.personal.pin !== 'string') {
     if (config.personal.enabled) {
-      //Fail closed: a PIN that is meant to protect the room must not be dropped
       log.error({ 'Message': "personal.pin must be a text like '1234'; the personal room is switched off", 'Associated_Function': 'checkConfig()' });
       config.personal.enabled = false;
     } else {
@@ -3562,13 +3424,11 @@ function checkConfig() {
   }
 }
 
-//Registers listeners and guards handlers with the shared module; a handler always gets an object
 const watch = (root, path, handler) => listen(root, path, handler, log);
 const guard = (what, handler) => guarded(log, what, (event) => handler(event || {}));
 
 async function init() {
   checkConfig();
-  //Widget events are listened to from the start; the handlers are registered before the panel exists
   const widgets = createWidgets({ log });
   widgets.start();
   const storage = createStorage({ storageMacro: STORAGE_MACRO, template: STORAGE_TEMPLATE, localScript: macroName, logValues: false });
@@ -3587,47 +3447,45 @@ async function init() {
   });
   const join = createJoin({ log });
   const prompts = createPrompts({ log });
-  //The entry of a Zoom call holds the dial string; before: the newest id from before the call
   const history = {
-    newest: () => newestHistoryId(HISTORY_READ_TIMEOUT_MS),
-    clear: (before) => clearLatest({ match: (entry) => rules.isZoomDomain(entry.CallbackNumber), before, log })
+    newest: () => historyIds(HISTORY_READ_TIMEOUT_MS),
+    clear: (before, address) => {
+      const meeting = userOf(address).split('.')[0];
+      const match = (entry) => rules.isZoomDomain(entry.CallbackNumber) || (meeting !== '' && userOf(entry.CallbackNumber).split('.')[0] === meeting);
+      return clearLatest({ match, before, log });
+    }
   };
   const dialer = createDialer({ join, rules, i18n, log, history });
   const onChange = () => ui.sync();
   const gate = config.personal.enabled && config.personal.pin !== ''
     ? createPinGate({ feedbackId: FB.pin, pin: config.personal.pin, t: i18n.t, log, storage })
     : undefined;
-  const personal = createPersonal({ storage, prompts, rules, dialer, gate, i18n, log, onChange });
-  const form = createForm({ prompts, rules, dialer, i18n, log, onChange });
-  //Every reset of the form also disarms the personal inputs
-  const resetAll = () => {
-    personal.disarm();
-    return form.reset();
-  };
+  const form = createForm({ prompts, rules, dialer, i18n, log, onChange, onReset: () => personal.disarm() });
+  const personal = createPersonal({ storage, prompts, rules, dialer, gate, i18n, log, onChange, onAsk: form.touch });
   const ui = createUi({ kit, widgets, storage, i18n, log, form, personal });
   ui.registerHandlers();
 
-  //ASSUMPTION, to verify on a device: Event UserInterface Message TextInput Response has { FeedbackId, Text }, TextInput Clear has { FeedbackId }
-  //(also sent as the echo of an answer or of a display, see CLEAR_ECHO_MS) and Prompt Response has { FeedbackId, OptionId } (the number of the option)
   watch(xapi.Event, ['UserInterface', 'Message', 'TextInput', 'Response'], guard('Handling a text input', async (event) => {
     await form.onInput(event.FeedbackId, event.Text) || await personal.onInput(event.FeedbackId, event.Text);
   }));
   watch(xapi.Event, ['UserInterface', 'Message', 'TextInput', 'Clear'], guard('Handling a dismissed text input', (event) => {
     form.onClear(event.FeedbackId) || personal.onClear(event.FeedbackId);
   }));
-  watch(xapi.Event, ['UserInterface', 'Message', 'Prompt', 'Response'], guard('Handling a prompt answer', (event) => form.onChoice(event.FeedbackId, event.OptionId)));
+  const tools = createTools({ join, rules, dialer, history, kit, widgets, storage, i18n, log });
+  watch(xapi.Event, ['UserInterface', 'Message', 'Prompt', 'Response'], guard('Handling a prompt answer', async (event) => {
+    await form.onChoice(event.FeedbackId, event.OptionId) || await personal.onChoice(event.FeedbackId, event.OptionId);
+    await tools.onChoice(event.FeedbackId, event.OptionId);
+  }));
 
-  //The form is cleared at standby or halfwake and when the last call ends
   watch(xapi.Status, ['Standby', 'State'], guard('Clearing the form at standby', (value) => {
-    //The status feedback passes the value itself
-    return value === 'Standby' || value === 'Halfwake' || value === 'EnteringStandby' ? resetAll() : undefined;
+    return value === 'Standby' || value === 'Halfwake' || value === 'EnteringStandby' ? form.reset() : undefined;
   }));
   let calls = 0;
   watch(xapi.Status, ['SystemUnit', 'State', 'NumberOfActiveCalls'], guard('Clearing the form after a call', (value) => {
     const next = Number(value) || 0;
     const ended = calls > 0 && next === 0;
     calls = next;
-    return ended ? resetAll() : undefined;
+    return ended ? form.reset() : undefined;
   }));
 
   await handleLegacyPanels({ log });
@@ -3637,7 +3495,6 @@ async function init() {
   }
   await applyJoinWebex({ log });
   await ui.start();
-  const tools = createTools({ join, rules, dialer, history, kit, widgets, storage, i18n, log });
   await tools.start();
 }
 

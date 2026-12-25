@@ -21,7 +21,7 @@ The macro creates its storage macro `SIP_Join_Storage` itself.
 
 ## The flow
 
-1. Tap the button "Video conference" (German: "Videokonferenz").
+1. Tap the button "Other meeting (SIP)" (German: "Anderes Meeting (SIP)").
 2. With more than one provider, a prompt asks which one (at most 4, plus Cancel). With one provider this step is skipped.
 3. A numeric text input asks for the meeting number. It must be digits only, within `numberDigits`. Anything else is asked again with an error text.
 4. With `pin.ask` other than `'never'`, a text input of type PIN asks for the PIN. `'optional'` accepts an empty entry (no PIN is sent). `'required'` asks again.
@@ -170,7 +170,7 @@ DFNconf requires TCP or TLS. UDP does not work, and TLS is recommended when a PI
 
 | # | Check | Expected | Result |
 |---|---|---|---|
-| 1 | Install, enable | Button "Video conference" on the home screen; `SIP_Join_Storage` exists; no warnings; an info line only for each provider with `verified: false` | |
+| 1 | Install, enable | Button "Other meeting (SIP)" on the home screen; `SIP_Join_Storage` exists; no warnings; an info line only for each provider with `verified: false` | |
 | 2 | Set `SIP DefaultTransport` to `UDP`, restart the macro | One warning about UDP. Set `TCP`, restart: no warning | |
 | 3 | Tap the button | Numeric text input "DFNconf: meeting number" (with several providers, a prompt first) | |
 | 4 | Enter `abc`, `12`, `97 91` | Asked again with the error text each time; nothing dialled | |
@@ -179,7 +179,7 @@ DFNconf requires TCP or TLS. UDP does not work, and TLS is recommended when a PI
 | 7 | Dial as a host with the host PIN | After 4 s the PIN is sent silently (no tones in the room). Check that DFN accepts it (UNVERIFIED) | |
 | 8 | Same, hang up before 4 s | No DTMF, no alert | |
 | 9 | Hang up while "Connecting" | No "call could not be set up" alert (`CauseType` `LocalDisconnect`?) | |
-| 10 | Dial an unreachable address | Alert "The call could not be set up."; the log has one warning "The call could not be set up" with `Reason`, `Cause_Type` and `Cause_Value` (no number, PIN or `CauseString`) | |
+| 10 | Dial an unreachable address | Alert "The call could not be set up. Check the meeting number and try again."; the log has one warning "The call could not be set up" with `Reason`, `Cause_Type` and `Cause_Value` (no number, PIN or `CauseString`) | |
 | 11 | Tap again while a call is being set up, enter a number | Alert "A call is already being set up, please wait." | |
 | 12 | Dismiss each step (prompt, number, PIN) | The flow ends, nothing is dialled | |
 | 13 | Leave the input for 5 minutes | The input is taken down | |
@@ -190,7 +190,7 @@ DFNconf requires TCP or TLS. UDP does not work, and TLS is recommended when a PI
 | 18 | Read the macro log after the calls | No number (not even masked), no PIN, no dial string, no DTMF | |
 | 19 | `{pin}` in a `dialTemplate`, `clearCallHistory: 'auto'`: join, end the call | One warning at start; a few seconds after the call ended, the call history has no entry of it | |
 | 20 | H.323 (`0049100979xxxx`) | Not supported by this macro | |
-| 21 | One favourite (DFN test call `9791`), restart the macro | The button opens a page "Video conference" with the favourite and "Enter a number"; no warning | |
+| 21 | One favourite (DFN test call `9791`), restart the macro | The button opens a page "Other meeting (SIP)" with the favourite and "Enter a number"; no warning | |
 | 22 | Tap the favourite | The PIN input appears at once (no number input). Leave it empty, connect: dials `9791@conf.dfn.de` | |
 | 23 | Tap "Enter a number" | The normal flow with the number input | |
 | 24 | Favourite with an optional PIN: tap it, enter the host PIN | The PIN follows as DTMF after `delaySeconds`, as in row 7 | |

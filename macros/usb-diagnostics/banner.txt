@@ -1,5 +1,5 @@
 /********************************************************
-USB_Mode_Diagnostics 1-1-2
+USB_Mode_Diagnostics 1-2-0
 
 Read-only checks for the device test of USB Mode (Room 55 with an INOGENI 4KX-PLUS, see docs/usb-mode-device-test.md).
 
@@ -14,6 +14,8 @@ Never logged: the content of macros (only the size and the top-level keys of the
 numbers and SIP or Webex addresses.
 
 Changelog
+1-2-0  The file holds no comments any more outside this header and the settings (smaller); The resolution is read from
+       the input source; Video Monitors must be Single for a PASS
 1-1-2  The list of UI extensions also logs Visibility
 1-1-1  The list of UI extensions logs only PanelId, Name, Location and Type;
        a configuration block that lacks a setting no longer stops the macro (the default is used)

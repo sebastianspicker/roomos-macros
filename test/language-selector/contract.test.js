@@ -27,10 +27,10 @@ for (const profile of Object.keys(PROFILES)) {
     assertContract(first.mock, { prefix: PREFIX });
     assert.equal(first.mock.getConfig('UserInterface Language'), 'German', 'the revert went back to the default');
     // the panel is open, so the new texts wait for the page to close
-    assert.equal(panelName(first.mock), 'Language');
+    assert.equal(panelName(first.mock), 'Language / Sprache');
     pageClosed(first.mock, PAGE);
     await advance(first);
-    assert.equal(panelName(first.mock), 'Sprache', 'the saved panel has the texts of the current language');
+    assert.equal(panelName(first.mock), 'Sprache / Language', 'the saved panel has the texts of the current language');
     assert.ok(first.mock.panelXml.get('prjLANG_panel').includes('Deutsch'));
     assertContract(first.mock, { prefix: PREFIX });
 

@@ -1,5 +1,5 @@
 /********************************************************
-Call_Feedback 1-0-4
+Call_Feedback 1-1-0
 
 After a call, a short question on the screen of a Cisco RoomOS device: how were the audio and video quality (1 to 5)?
 A poor rating can be followed by a second question for the kind of problem. The answer is sent without a name and goes as JSON to
@@ -9,6 +9,13 @@ call, in standby, in USB mode or in privacy mode. An answer that cannot be deliv
 English and German texts.
 
 Changelog
+1-1-0  The file holds no comments any more outside this header and the settings (smaller); Every target has its own
+       queue, so one that is down does not hold up the others; a target with an id can move in the list; a redirect is
+       not a delivery; Without a target, waiting messages are removed; The log says how to repair a damaged storage
+       macro; A device that does not answer the language read no longer stops the start; the storage is also created
+       when the list of macros failed at the start; A new call takes the open question down; the question says that
+       room, time and length of the call are sent; A call that begins while the question comes up takes it down too; A
+       clock that is set back does not hold waiting messages; two targets with the same id each get their message
 1-0-4  A number of active calls that reads as null counts as unknown
 1-0-3  The configuration check and the alert use the shared helpers (no change in behaviour)
 1-0-2  A query for a retained state (USB mode, privacy mode) that comes within a second of the last answer is answered once that second is over

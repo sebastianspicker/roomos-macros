@@ -1,10 +1,10 @@
 //The settings of the device: every setting of config.settings that xapi.doc documents, per connector where the path has {n},
 //noise removal and music mode (runtime states), and the bands of the equalizer editor
 import xapi from 'xapi';
-import { withTimeout, hasOwn } from '../shared/xapi.js';
+import { withTimeout, hasOwn, isPlainObject } from '../shared/xapi.js';
 import { config } from './config.js';
 import { CATALOGUE, BANDS, BAND_SPACE } from './catalogue.js';
-import { COMMAND_TIMEOUT_MS, DISCOVERY_MS, EQ_KEY, MUSIC_MODE } from './constants.js';
+import { BASELINE_KEY, COMMAND_TIMEOUT_MS, DISCOVERY_MS, EQ_KEY, GROUP, MUSIC_MODE } from './constants.js';
 
 const ON_OFF = { type: 'Literal', values: ['On', 'Off'] };
 const NOISE_REMOVAL = 'Audio Microphones NoiseRemoval';
@@ -66,7 +66,46 @@ async function resolveNoiseRemoval(caps) {
   })];
 }
 
-//The bands of the equalizer editor. The value of a band is the one this macro wrote last (storage key eq.<band>), else 0.
+//Earlier versions kept the bands without the equalizer (key eq.<band>): they are taken over once, for the equalizer of the configuration
+//A value that is stored under the new key already is newer and stays. The baseline of a band moves the same way
+async function migrateBands(storage, keyOf, pathOf, log) {
+  const stored = (key) => storage.read(key).catch((e) => {
+    if (e && e.code === 'NOT_FOUND') {
+      return undefined;
+    }
+    throw e;
+  });
+  for (const [i, { band }] of BANDS.entries()) {
+    const old = `${EQ_KEY}.${band}`;
+    try {
+      const value = await stored(old);
+      if (Number.isInteger(value)) {
+        if (await stored(keyOf(i)) === undefined) {
+          await storage.write(keyOf(i), value);
+        }
+        await storage.write(old, null);
+      }
+    } catch (e) {
+      log.warn({ 'Error': e, 'Message': `The ${band} band of an earlier version could not be taken over`, 'Associated_Function': 'migrateBands()' });
+    }
+  }
+  try {
+    const baseline = await stored(BASELINE_KEY);
+    const own = isPlainObject(baseline) && isPlainObject(baseline[GROUP]) ? { ...baseline[GROUP] } : {};
+    const moved = BANDS.map(({ band }, i) => [`eq:${band}`, pathOf(i)]).filter(([old]) => hasOwn(own, old));
+    for (const [old, path] of moved) {
+      own[path] = hasOwn(own, path) ? own[path] : own[old];
+      delete own[old];
+    }
+    if (moved.length > 0) {
+      await storage.write(BASELINE_KEY, { ...baseline, [GROUP]: own });
+    }
+  } catch (e) {
+    log.warn({ 'Error': e, 'Message': 'The baseline of the equalizer of an earlier version could not be taken over', 'Associated_Function': 'migrateBands()' });
+  }
+}
+
+//The bands of the equalizer editor. The value of a band is the one this macro wrote last (storage key eq.<equalizer>.<section>), else 0.
 //ASSUMPTION, to verify on a device: the answer of Audio Equalizer List is not documented, so it is not read; a change made in the Audio Console is not seen
 //ASSUMPTION, to verify on a device: Audio Equalizer Update takes Frequency, Gain and Q as texts and Enabled as 'True' / 'False'
 async function resolveBands(caps, storage, log) {
@@ -75,16 +114,23 @@ async function resolveBands(caps, storage, log) {
     return [];
   }
   const memory = {};
+  const keyOf = (i) => `${EQ_KEY}.${equalizerId}.${sections[i]}`;
+  //The equalizer and the section are part of the path: the baseline of another one says nothing about this one
+  const pathOf = (i) => `eq:${equalizerId}.${sections[i]}`;
+  if (storage) {
+    await migrateBands(storage, keyOf, pathOf, log);
+  }
   return BANDS.map(({ band, key, FilterType, Frequency, Q }, i) => make(key, key, BAND_SPACE, {
-    path: `eq:${band}`,
+    path: pathOf(i),
     page: 'eq',
     unit: 'dB',
     async read() {
-      if (!storage) {
+      //What was written in this run is newer than the storage (storing may have failed)
+      if (hasOwn(memory, band) || !storage) {
         return hasOwn(memory, band) ? memory[band] : 0;
       }
       try {
-        return await storage.read(`${EQ_KEY}.${band}`);
+        return await storage.read(keyOf(i));
       } catch (e) {
         if (e && e.code === 'NOT_FOUND') {
           return 0;
@@ -98,7 +144,7 @@ async function resolveBands(caps, storage, log) {
     }).then(() => {
       memory[band] = gain;
       if (storage) {
-        storage.write(`${EQ_KEY}.${band}`, gain).catch((e) => log.warn({ 'Error': e, 'Message': `The ${band} band could not be stored, it is read as 0 after a restart`, 'Associated_Function': 'write()' }));
+        storage.write(keyOf(i), gain).catch((e) => log.warn({ 'Error': e, 'Message': `The ${band} band could not be stored, it is read as 0 after a restart`, 'Associated_Function': 'write()' }));
       }
     })
   }));

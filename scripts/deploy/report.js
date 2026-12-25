@@ -20,6 +20,9 @@ export function summarize(device, entries, options) {
   for (const name of activations) {
     reasons.push(`${name} is activated`);
   }
+  if (options.restart) {
+    reasons.push('--restart');
+  }
   const problems = entries.filter(entry => entry.action === 'blocked').map(entry => `${entry.name}: ${entry.reason}`);
   const warnings = [];
   if (after > options.limitKb * 1024) {

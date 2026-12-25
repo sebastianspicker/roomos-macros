@@ -105,7 +105,7 @@ test('the texts follow UserInterface Language: German at the start', async () =>
   assert.ok(xmlOf(run.mock).includes('Mit Zoom verbinden'));
   assert.equal(widgetValue(run.mock, W.passcode), 'Kenncode');
   await tap(run, W.connect);
-  assert.equal(run.mock.ui.filter((u) => u.kind === 'textinput display').at(-1).args.Title, 'Keine Meeting-ID');
+  assert.equal(run.mock.ui.filter((u) => u.kind === 'textinput display').at(-1).args.Title, 'Meeting-ID fehlt');
 });
 
 test('the texts follow UserInterface Language: a change while the macro runs rebuilds the panel', async () => {

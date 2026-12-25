@@ -1,7 +1,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  boot, advance, cleanupAll, resets, infoLines, actionKeys, warnings, published, STANDBY, DIRTY, ACTION_COMMANDS
+  boot, advance, cleanupAll, resets, infoLines, actionKeys, warnings, published, CALLS, PRESENCE, STANDBY, DIRTY, ACTION_COMMANDS
 } from './helpers.js';
 import { assertContract } from '../support/contract.js';
 
@@ -171,4 +171,31 @@ test('a slow storage write does not hold back the next reset or the report', asy
   await advance(run, 1000);
   assert.equal(resets(run.mock).length, 2, 'the second reset was not dropped');
   save.release();
+});
+
+test('the end of a call leaves the presentation while somebody is in the room; standby stops it', async () => {
+  const run = await boot({ status: { ...DIRTY, [CALLS]: '1', [PRESENCE]: 'Yes' } });
+  run.mock.setStatus(CALLS, '0');
+  await advance(run, 15000);
+  assert.ok(actionKeys(run.mock).includes('audio microphones unmute'), 'the rest of the reset runs');
+  assert.ok(!actionKeys(run.mock).includes('presentation stop'));
+  run.mock.setStatus(STANDBY, 'Halfwake');
+  await advance(run, 60000);
+  run.mock.setStatus(STANDBY, 'Standby');
+  await advance(run, 5000);
+  assert.ok(actionKeys(run.mock).includes('presentation stop'));
+});
+
+test('the end of a call stops the presentation when nobody is there, or when standby joins the wait', async () => {
+  const empty = await boot({ status: { ...DIRTY, [CALLS]: '1', [PRESENCE]: 'No' } });
+  empty.mock.setStatus(CALLS, '0');
+  await advance(empty, 15000);
+  assert.ok(actionKeys(empty.mock).includes('presentation stop'));
+  cleanupAll();
+  const joined = await boot({ status: { ...DIRTY, [CALLS]: '1', [PRESENCE]: 'Yes' } });
+  joined.mock.setStatus(CALLS, '0');
+  await advance(joined, 1000);
+  joined.mock.setStatus(STANDBY, 'Halfwake');
+  await advance(joined, 15000);
+  assert.ok(actionKeys(joined.mock).includes('presentation stop'));
 });

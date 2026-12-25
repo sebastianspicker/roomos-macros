@@ -1,5 +1,5 @@
 /********************************************************
-Language_Selector 1-0-3
+Language_Selector 1-1-0
 
 Adds a button to the home screen that lists the languages of the device in their own language and switches the
 UI language (Config UserInterface Language) with one tap. Optional: a confirmation, closing the panel after the
@@ -7,6 +7,10 @@ selection, and a revert to a default language on standby, halfwake, at the end o
 the last selection. English and German texts.
 
 Changelog
+1-1-0  The file holds no comments any more outside this header and the settings (smaller); The log says how to repair
+       a damaged storage macro; A device that does not answer the language read no longer stops the start; the storage
+       is also created when the list of macros failed at the start; a panel is saved again when its hash could not be
+       stored; The button is named in both languages; a fixed place among the buttons
 1-0-3  A due afterMinutes revert is tried again when the language cannot be read
 1-0-2  The panel is saved again when its stored hash cannot be read
 1-0-1  A stored revert deadline is cleared while afterMinutes is 0, so switching it on later does not revert at once;

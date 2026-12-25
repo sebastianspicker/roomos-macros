@@ -558,3 +558,31 @@ test('a waiting alert expires after 24 hours', async () => {
   await advance(run, 3 * HOUR);
   assert.deepEqual(delivered(run.mock), [], 'it is gone');
 });
+
+test('an issue that comes back in the startup grace: neither its end nor its return is alerted', async () => {
+  const first = await boot({ status: { [DIAGNOSTICS]: [warning('old')] } });
+  assert.equal(delivered(first.mock).length, 1);
+  const second = await restart(first, { overrides: HELD_GRACE, status: { [DIAGNOSTICS]: [] } });
+  assert.equal(state(second.mock).held.length, 1);
+  set(second, DIAGNOSTICS, [warning('old')]);
+  await advance(second, 3 * HOUR);
+  assert.deepEqual(titles(second.mock), [], 'it was reported before and is still open');
+  set(second, DIAGNOSTICS, []);
+  await advance(second, 5000);
+  assert.deepEqual(titles(second.mock), ['Diagnostics resolved: old']);
+});
+
+test('a clock that is set back holds no alert back, neither in the startup grace nor in the cooldown', async () => {
+  const grace = await boot({ overrides: HELD_GRACE, status: { [DIAGNOSTICS]: [warning('old')] } });
+  await grace.clock.set(new Date(grace.clock.now - 5 * HOUR).toISOString());
+  await advance(grace, 200000);
+  assert.deepEqual(titles(grace.mock), ['Diagnostics Warning: old']);
+  cleanupAll();
+  const run = await boot({ overrides: { ...TARGETS, cooldownMinutes: 60 }, status: { [DIAGNOSTICS]: [warning('old')] } });
+  set(run, DIAGNOSTICS, []);
+  await advance(run, 5000);
+  await run.clock.set(new Date(run.clock.now - 5 * HOUR).toISOString());
+  set(run, DIAGNOSTICS, [warning('old')]);
+  await advance(run, HOUR + MINUTE);
+  assert.equal(titles(run.mock).filter((title) => title === 'Diagnostics Warning: old').length, 2);
+});

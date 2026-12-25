@@ -1,11 +1,12 @@
-//The Zoom Tools: the DTMF panel while a Zoom call is connected, and clearing the call history after it
+//The Zoom controls: the DTMF panel while a Zoom call is connected, and clearing the call history after it
 import xapi from 'xapi';
 import { attempt, sleep, withTimeout } from '../shared/xapi.js';
 import { installPanel, removePanel, listPanelIds } from '../shared/panel.js';
 import { config } from './config.js';
 import {
-  PANEL_TOOLS, TOOLS, TOOL_PAGES, toolWidgetId, SOFTEN_GAP_MS, COMMAND_TIMEOUT_MS
+  PANEL_TOOLS, TOOLS, TOOL_PAGES, toolWidgetId, SOFTEN_GAP_MS, COMMAND_TIMEOUT_MS, FB, END_MEETING_SECONDS
 } from './constants.js';
+import { PANEL_ORDER } from '../shared/panelOrder.js';
 
 const PAGE_TEXTS = { host: 'toolsPageHost', general: 'toolsPageGeneral', video: 'toolsPageVideo' };
 
@@ -14,6 +15,8 @@ export function createTools({ join, rules, dialer, history, kit, widgets, storag
   //Connected calls of a Zoom domain: call id -> { host }; the buttons act on the call that connected last
   const zoomCalls = new Map();
   let current;
+  //The open question before the meeting ends: { call, code }
+  let asked;
   //Installing and removing the panel run one at a time
   let chain = Promise.resolve();
 
@@ -50,7 +53,7 @@ export function createTools({ join, rules, dialer, history, kit, widgets, storag
       const tools = shown.filter((tool) => tool.page === page);
       return tools.length === 0 ? '' : kit.page({ id: TOOL_PAGES[page], name: t(PAGE_TEXTS[page]), rows: rowsOf(tools) });
     });
-    return kit.panel({ id: PANEL_TOOLS, name: t('toolsPanelName'), location: 'CallControls', icon: 'Input', pages });
+    return kit.panel({ id: PANEL_TOOLS, name: t('toolsPanelName'), location: 'CallControls', icon: 'Sliders', order: PANEL_ORDER.ZOOM_TOOLS, pages });
   }
 
   function queue(task, what) {
@@ -70,7 +73,7 @@ export function createTools({ join, rules, dialer, history, kit, widgets, storag
       if (result.saved) {
         widgets.reset();
       }
-    }, 'Saving the panel of the Zoom Tools');
+    }, 'Saving the panel of the Zoom controls');
   }
 
   function hide() {
@@ -78,7 +81,7 @@ export function createTools({ join, rules, dialer, history, kit, widgets, storag
       if (zoomCalls.size === 0 && await removePanel(PANEL_TOOLS)) {
         widgets.reset();
       }
-    }, 'Removing the panel of the Zoom Tools');
+    }, 'Removing the panel of the Zoom controls');
   }
 
   //*****[DTMF]***************************/
@@ -124,11 +127,38 @@ export function createTools({ join, rules, dialer, history, kit, widgets, storag
     }
   }
 
+  //Ending the meeting for everybody cannot be undone, so it is asked for; the first option keeps the meeting
+  async function askEnd(code) {
+    const call = current;
+    if (call === undefined) {
+      return;
+    }
+    const shown = await attempt('askEnd()', 'Asking before the meeting ends', () => withTimeout(xapi.Command.UserInterface.Message.Prompt.Display({
+      Title: t('endMeetingTitle'),
+      Text: t('endMeetingText'),
+      FeedbackId: FB.endMeeting,
+      Duration: END_MEETING_SECONDS,
+      'Option.1': t('endMeetingKeep'),
+      'Option.2': t('endMeetingEnd')
+    }), COMMAND_TIMEOUT_MS, 'Prompt Display').then(() => true));
+    asked = shown ? { call, code } : undefined;
+  }
+
+  function onChoice(feedbackId, optionId) {
+    if (feedbackId !== FB.endMeeting) {
+      return undefined;
+    }
+    const question = asked;
+    asked = undefined;
+    //Only for the call that was asked about
+    return question && String(optionId) === '2' && question.call === current ? sendCode(question.code) : undefined;
+  }
+
   //*****[Calls]**************************/
   function onConnected(call) {
     //The newest entry of the history now: the entry of this call is written after the call ended
     const before = config.clearCallHistory ? history.newest() : undefined;
-    zoomCalls.set(call.callId, { host: dialer.isHostCall(call.callId) || rules.hasHostKeyForm(call.remoteNumber), before });
+    zoomCalls.set(call.callId, { host: dialer.isHostCall(call.callId) || rules.hasHostKeyForm(call.remoteNumber), before, address: call.remoteNumber });
     current = call.callId;
     log.info(`A Zoom call connected as ${zoomCalls.get(call.callId).host ? 'host' : 'participant'}`);
     if (config.dtmfTools) {
@@ -143,17 +173,27 @@ export function createTools({ join, rules, dialer, history, kit, widgets, storag
       current = [...zoomCalls.keys()].pop();
     }
     if (config.dtmfTools) {
-      hide();
+      //Another Zoom call may still run, perhaps in another role: the panel is built for it
+      if (zoomCalls.size === 0) {
+        hide();
+      } else {
+        show();
+      }
     }
     if (config.clearCallHistory) {
-      Promise.resolve(ended && ended.before).then((before) => history.clear(before));
+      Promise.resolve(ended && ended.before).then((before) => history.clear(before, ended ? ended.address : call.remoteNumber));
     }
   }
 
   async function start() {
     for (const tool of TOOLS) {
       if (tool.code !== undefined) {
-        widgets.on(toolWidgetId(tool.name), (event) => (event.Type === 'released' ? sendCode(tool.code) : undefined));
+        widgets.on(toolWidgetId(tool.name), (event) => {
+          if (event.Type !== 'released') {
+            return undefined;
+          }
+          return tool.confirm ? askEnd(tool.code) : sendCode(tool.code);
+        });
       }
     }
     join.watchCalls({ match: (number, callId) => rules.isZoom(number) || dialer.isOwnCall(callId), onConnected, onDisconnected });
@@ -165,5 +205,5 @@ export function createTools({ join, rules, dialer, history, kit, widgets, storag
     }
   }
 
-  return { start };
+  return { start, onChoice };
 }

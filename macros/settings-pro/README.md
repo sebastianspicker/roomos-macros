@@ -35,7 +35,7 @@ Some actions are risky and need a fresh PIN every time, also inside the unlock w
 
 ### Remote debugging
 
-**Remote debugging (`WebEngine RemoteDebugging`) gives access to everything in the web engine.** Turning it on needs a fresh PIN, shows a warning alert and logs a warning with the end time. It **switches itself off after `remoteDebuggingMinutes`** (default 30, 5 to 240). The macro stores the end (`remoteDebuggingUntil`) before it switches debugging on, so a restart, even after the end has passed, still switches it off. A restart never extends a stored end: the macro keeps it, or shortens it to now plus `remoteDebuggingMinutes`. Remote debugging that is on without this macro having set it (web interface, left on over a restart) gets the same countdown. If the device refuses to switch it off, the macro asks again every minute.
+**Remote debugging (`WebEngine RemoteDebugging`) gives access to everything in the web engine.** Turning it on needs a fresh PIN, shows a warning alert and logs a warning with the end time. It **switches itself off after `remoteDebuggingMinutes`** (default 30, 5 to 240). The macro stores the end (`remoteDebuggingUntil`) before it switches debugging on, so a restart, even after the end has passed, still switches it off. A restart never extends a stored end: the macro keeps it, or shortens it to now plus `remoteDebuggingMinutes`. Remote debugging that is on without this macro having set it (web interface, left on over a restart) gets the same countdown. If the device refuses to switch it off, the macro asks again every minute. If the macro itself is switched off or deleted while remote debugging is on, nothing switches it off any more. Switch it off first (`xConfiguration WebEngine RemoteDebugging: Off`).
 
 This enforcement always runs, also when the capability probe found no row for it, and also without a valid PIN. There is then no panel and nobody can switch debugging on through this macro, but whatever is on, at the start or later, is still switched off after the time.
 
@@ -43,17 +43,17 @@ It fails safe when the state can't be read at the start. With a stored end, the 
 
 ### Hide all UI
 
-**HideAll can lock you out of the panel's button.** Switching **Hide all UI on** needs a fresh PIN. It shows a warning alert first, before the UI is hidden, so you can still read it. To undo it, go to the web interface of the device, `UserInterface` > `Features` > `HideAll`, or run `xConfiguration UserInterface Features HideAll: False`.
+**HideAll can lock you out of the panel's button.** Switching **Hide all UI on** needs a fresh PIN and then asks once more. The question says how to undo it. Its first option cancels, only "Hide all" hides the UI, and after 60 seconds without an answer the toggle goes back. To undo it, go to the web interface of the device, `UserInterface` > `Features` > `HideAll`, or run `xConfiguration UserInterface Features HideAll: False`.
 
 ### Logs and web history
 
 **Logs never contain the PIN, query strings or typed addresses beyond the host.** The macro logs a typed or opened address as scheme and host only (`https://example.com`), not even the first path segment. It never logs typed search terms. It logs errors of `WebView Display` with `redactText(message)` only.
 
-**The web history holds no secrets.** It lives in `Settings_Pro_Storage` (`webHistory`) and keeps scheme, host and path of the addresses that were opened, newest first. It holds **no user name or password, no query, no fragment**, and **never a search**: search results are not remembered at all. The macro cuts entries to that form again when it reads them. **Clear web data** also empties the history.
+**The web history can hold a link that is a secret by itself.** It lives in `Settings_Pro_Storage` (`webHistory`) and keeps scheme, host and path of the addresses that were opened, newest first. It holds **no user name or password, no query, no fragment**, and **never a search**: search results are not remembered at all. The macro cuts entries to that form again when it reads them. The path stays, so a sharing link (for example of a cloud drive) can be opened again by anyone who unlocks the panel or reads the storage macro. **Clear web data** also empties the history.
 
 ### Web addresses
 
-The macro opens only `http` and `https` addresses (see Web rules) and refuses an address with `user:password@`. With `webAllowedHosts` set, only those hosts can be opened.
+The macro opens only `http` and `https` addresses (see Web rules) and refuses an address with `user:password@`. With `webAllowedHosts` set, the panel opens only those hosts. It does not limit where a link inside the page leads: from an allowed page a user can reach any other one.
 
 Late answers are checked again. The answers to the web address question and to the Recent question ask the PIN gate again before anything is opened: free inside the unlock window, a PIN prompt after it. Both questions carry `Duration` (ASSUMED for the address question, see below), so the dialog goes away when the macro stops listening. An answer that still arrives late gets the alert "The input expired".
 
@@ -66,7 +66,7 @@ The macros don't talk to the network themselves. The device shows the web view.
 3. **Set `pin`** in the configuration block at the top, right below the banner. Save and enable the macro.
 4. If the upstream "Settings Pro" sample is installed, disable or delete that macro and remove its panel by hand (UI Extensions Editor). This macro doesn't touch panels of other macros.
 
-The macro creates its storage macro `Settings_Pro_Storage` and the panel `prjSP_panel` itself. The storage holds the hash of the saved panel, the PIN lockout state and the keys `ultrasoundOn`, `foreground`, `webHistory`, `hideAllDuringCall`, `remoteDebuggingUntil` and `support`. `support` is what the device offered when a capability probe last gave a definite answer. When a later probe gives none (a timeout), that answer is used, so rows don't come and go and the panel isn't saved again for nothing. Without a valid PIN the macro still creates the storage macro, because it keeps the remote debugging end there.
+The macro creates its storage macro `Settings_Pro_Storage` and the panel `prjSP_panel` itself. The storage holds the hash of the saved panel, the PIN lockout state and the keys `ultrasoundOn`, `foreground`, `webHistory`, `hideAllDuringCall`, `hideAllByPanel`, `remoteDebuggingUntil` and `support`. `support` is what the device offered when a capability probe last gave a definite answer. When a later probe gives none (a timeout), that answer is used, so rows don't come and go and the panel isn't saved again for nothing. Without a valid PIN the macro still creates the storage macro, because it keeps the remote debugging end there.
 
 ## Configuration
 
@@ -80,12 +80,13 @@ At the top of the macro. Values edited on the device take effect after you save 
 | `location` | `'ControlPanel'` | `'ControlPanel'` (settings area), `'HomeScreen'`, `'HomeScreenAndCallControls'` or `'CallControls'` |
 | `icon` | `'Sliders'` | The RoomOS icon of the button |
 | `searchUrl` | `'https://duckduckgo.com/?q={q}'` | Where text that is not a web address is searched. It must start with `https://` or `http://` and have a host without `user:password@`. `{q}` must come after the host (after the first `/`, `?` or `#`). Otherwise the default is used with a warning |
-| `webAllowedHosts` | `[]` | Empty: any http(s) address can be opened. Otherwise only these hosts: `'example.com'` (exactly that host) or `'.example.com'` (every host below it, not `example.com` itself). Others are refused with an alert. A search uses the host of `searchUrl`, which must be in the list too. A list without a usable entry allows no address (fail-closed) |
+| `webAllowedHosts` | `[]` | Empty: any http(s) address can be opened. Otherwise the panel opens only these hosts (links inside a page are not limited): `'example.com'` (exactly that host) or `'.example.com'` (every host below it, not `example.com` itself). Others are refused with an alert. A search uses the host of `searchUrl`, which must be in the list too. A list without a usable entry allows no address (fail-closed) |
 | `showUiDuringCalls` | `false` | See HideAll during calls |
+| `restoreUiOnStandby` | `false` | `true`: a user interface that was hidden with "Hide all UI" of this panel is shown again when the device goes into standby. What somebody else hid (USB mode, the web interface) stays hidden |
 | `language` | `'auto'` | `'auto'` follows the device language (German gives German, anything else English). `'en'` / `'de'` forces one |
 | `texts` | `{ en: {}, de: {} }` | Overrides of single texts, see below |
 
-Keys of `texts`: `panelName`, `pageGeneral`, `pageAudio`, `pageImmersive`, `pageWeb`, `rowUltrasound`, `rowHideAll`, `rowHalfwake`, `rowSpeakerTrack`, `rowUsbc`, `rowShareAudio`, `rowPreset`, `rowScale`, `rowX`, `rowY`, `rowOpacity`, `rowWeb`, `rowKeepWebData`, `rowClearWebData`, `rowDebugging`, `buttonStart`, `buttonStop`, `buttonOpen`, `buttonRecent`, `buttonClear`, `presetCenter`, `presetBottomLeft`, `presetBottomRight`, `alertTitle`, `commandFailedText` (`{what}`), `urlTitle`, `urlText`, `urlPlaceholder`, `urlSubmit`, `webViewTitle`, `invalidTitle`, `invalidText`, `openFailedText`, `hostRefusedText`, `inputExpiredText`, `recentTitle`, `recentText`, `recentEmptyText`, `clearedText`, `clearFailedText`, `debuggingTitle`, `debuggingText` (`{minutes}`), `debuggingFailedText`, `hideAllTitle`, `hideAllText` and the PIN texts (`pinTitle`, `pinText`, `pinPlaceholder`, `pinSubmit`, `pinFailTitle`, `pinLockedTitle`, `pinLockedText`, `pinConfigInvalidTitle`, `pinConfigInvalidText`).
+Keys of `texts`: `panelName`, `pageGeneral`, `pageAudio`, `pageImmersive`, `pageWeb`, `rowUltrasound`, `rowHideAll`, `rowHalfwake`, `rowSpeakerTrack`, `rowUsbc`, `rowShareAudio`, `rowPreset`, `rowScale`, `rowX`, `rowY`, `rowOpacity`, `rowWeb`, `rowKeepWebData`, `rowClearWebData`, `rowDebugging`, `buttonStart`, `buttonStop`, `buttonOpen`, `buttonRecent`, `buttonClear`, `presetCenter`, `presetBottomLeft`, `presetBottomRight`, `alertTitle`, `commandFailedText` (`{what}`), `urlTitle`, `urlText`, `urlPlaceholder`, `urlSubmit`, `webViewTitle`, `invalidTitle`, `invalidText`, `openFailedText`, `hostRefusedText`, `inputExpiredText`, `recentTitle`, `recentText`, `recentEmptyText`, `clearedText`, `clearFailedText`, `debuggingTitle`, `debuggingText` (`{minutes}`), `debuggingFailedText`, `hideAllTitle`, `hideAllCancel`, `hideAllConfirm`, `hideAllText`, `hideAllStandbyText` and the PIN texts (`pinTitle`, `pinText`, `pinPlaceholder`, `pinSubmit`, `pinFailTitle`, `pinLockedTitle`, `pinLockedText`, `pinConfigInvalidTitle`, `pinConfigInvalidText`).
 
 ## Rows
 
@@ -94,7 +95,7 @@ Every row follows the configuration of the device: the macro reads it at start a
 | Page | Row | Widget | Changes | Expected on |
 |---|---|---|---|---|
 | General | Ultrasound | `prjSP_ultrasound` (toggle) | `Configuration Audio Ultrasound MaxVolume`. Off remembers the current level in the storage (`ultrasoundOn`, unless it is 0) and sets 0. On sets the remembered level, or the maximum of the value space when nothing is remembered. The toggle shows On when the level is above 0 | devices with proximity |
-| General | Hide all UI | `prjSP_hideall` (toggle) | `Configuration UserInterface Features HideAll` `True` (fresh PIN, warning alert) / `False` | all with the setting |
+| General | Hide all UI | `prjSP_hideall` (toggle) | `Configuration UserInterface Features HideAll` `True` (fresh PIN, then a question) / `False` | all with the setting |
 | General | Disable halfwake | `prjSP_halfwake` (toggle) | `Configuration Standby Halfwake Mode`: On = `Manual`, Off = `Auto` | devices with halfwake |
 | General | SpeakerTrack diagnostics | `prjSP_st_start`, `prjSP_st_stop` (buttons) | Commands `Cameras SpeakerTrack Diagnostics Start` / `Stop`, only when both commands exist | devices with SpeakerTrack |
 | Audio | USB-C input level | `prjSP_usbc` (slider), `prjSP_usbc_text` | `Configuration Audio Input USBC 1 Level`, range from the value space (integer), sent at most every 200 ms. The text shows the rounded level in dB (`Math.round`) | Desk Pro and other devices with a USB-C audio input |
@@ -158,9 +159,9 @@ Known limit: the macro stores the flag before it switches HideAll off. If it res
 | # | Check | Expected | Result |
 |---|---|---|---|
 | 1 | Install and enable the macro with `pin: ''` | No panel; a warning in the log says to set `pin`; no panel `prjSP_panel` on the device | |
-| 2 | Set `pin: '4711'`, save | Button "Settings Pro" with the Sliders icon in the settings area; `Settings_Pro_Storage` exists | |
+| 2 | Set `pin: '4711'`, save | Button "AV settings" with the Sliders icon in the settings area; `Settings_Pro_Storage` exists | |
 | 3 | Open the button | Pages General, Audio (only if the device has the USB-C input level or HDMI 1 audio association), Immersive Share (only if the command exists) and Web; rows show the real state; no PIN asked | |
-| 4 | Toggle "Hide all UI" | PIN prompt. Wrong PIN: the toggle goes back, nothing changes. Right PIN: HideAll changes (switch it back off at once) | |
+| 4 | Toggle "Hide all UI" | PIN prompt. Wrong PIN: the toggle goes back, nothing changes. Right PIN and "Hide all": HideAll changes (switch it back off at once) | |
 | 5 | Close the PIN prompt without an entry | The toggle goes back to the device state | |
 | 6 | Toggle another setting within 5 minutes | No new PIN prompt | |
 | 7 | Close the panel, open it, toggle something | PIN prompt again (locked on page close) | |
@@ -185,14 +186,14 @@ Known limit: the macro stores the flag before it switches HideAll off. If it res
 | 26 | Same, restart the macros in the middle of the call, end the call | HideAll is restored | |
 | 27 | Same, switch HideAll on by hand during the call, end the call | HideAll stays on; the macro doesn't touch it | |
 | 28 | Look through the log for the PIN and for URLs with `?` | Neither appears | |
-| 29 | Device language German | Texts in German ("Einstellungen Pro", "Allgemein") | |
+| 29 | Device language German | Texts in German ("Technik-Einstellungen", "Allgemein") | |
 | 30 | Restart the macros | No second button; no warnings in the log; widgets show the real state | |
 | 31 | Desk Pro: Audio page, move the USB-C slider | The level and the dB text follow; one PIN for the whole drag; the setting follows the slider | |
 | 32 | A device without USB-C input level and without SpeakerTrack | No USB-C row (and no Audio page if HDMI 1 audio is missing too) and no SpeakerTrack row in the panel | |
 | 33 | Unlock with the PIN, then switch between the pages of the panel (General, Audio, Web) | No new PIN prompt; closing the panel and opening it again asks for the PIN | |
 | 34 | Change the device language while the panel is open, then close the panel | The panel is saved again only after it is closed (texts in the new language afterwards) | |
 | 35 | Unlock, then switch remote debugging on, Hide all UI on, and Clear web data | Each asks for the PIN again (fresh PIN) although the panel is unlocked; remote debugging off needs no PIN | |
-| 36 | Switch Hide all UI on | Warning alert with the way back. Undo it in the web interface (`UserInterface` -> `Features` -> `HideAll`) or with `xConfiguration UserInterface Features HideAll: False` | |
+| 36 | Switch Hide all UI on | A question with the way back. "Cancel", or no answer for 60 seconds: the toggle goes back. "Hide all": the UI is hidden. Undo it in the web interface (`UserInterface` -> `Features` -> `HideAll`) or with `xConfiguration UserInterface Features HideAll: False` | |
 | 37 | Switch remote debugging on in the web interface of the device, wait `remoteDebuggingMinutes` | The macro switches it off after that time; the log shows a warning with the end time | |
 | 38 | Same with `pin: ''` (no panel) | It is switched off after the time as well; remote debugging that was on when the macro started is switched off too | |
 | 39 | Open..., wait more than 2 minutes, then answer the address question (if it is still on the screen) | The dialog goes away by itself; a late answer shows "The input expired" and opens nothing | |

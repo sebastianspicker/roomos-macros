@@ -1,7 +1,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  boot, restart, cleanupAll, advance, press, pressWithPin, enterPin, cancelPin, setValues, pinPrompts, alerts, configSets, allLogs, xmlOf, MINUTE, W, PIN
+  boot, restart, cleanupAll, advance, answerHide, press, pressWithPin, enterPin, cancelPin, setValues, pinPrompts, alerts, configSets, allLogs, xmlOf, MINUTE, W, PIN
 } from './helpers.js';
 
 afterEach(cleanupAll);
@@ -171,7 +171,7 @@ test('the panel is not saved while a page of it is open or was closed a moment a
   run.mock.emit(CLOSED, { PageId: 'prjSP_page_audio' });
   await advance(run, 1100);
   assert.equal(saves(), before + 1, 'saved once the panel is closed');
-  assert.match(xmlOf(run.mock), /Einstellungen Pro/);
+  assert.match(xmlOf(run.mock), /Technik-Einstellungen/);
 });
 
 for (const state of ['Standby', 'Halfwake', 'EnteringStandby']) {
@@ -241,6 +241,7 @@ for (const [label, id, type, value] of [
     const run = await boot();
     await pressWithPin(run, W.halfwake, 'changed', 'on');
     await pressWithPin(run, id, type, value);
+    if (id === W.hideAll) await answerHide(run);
     assert.equal(pinPrompts(run.mock).length, 2);
     assert.ok(configSets(run.mock, HIDE).length + configSets(run.mock, DEBUG).length + run.mock.recordsOf('webengine deletestorage').length === 1);
     //the plain toggle is free after the fresh entry
@@ -268,16 +269,40 @@ test('hide all off needs only the normal PIN, remote debugging off needs none', 
   assert.equal(pinPrompts(run.mock).length, 2);
 });
 
-test('hide all on shows a warning alert that explains how to undo it', async () => {
+const hidePrompts = (mock) => mock.ui.filter((u) => u.kind === 'prompt display' && u.args.FeedbackId === 'prjSP_hide').map((u) => u.args);
+
+test('hide all on asks first and the question explains how to undo it', async () => {
   const run = await boot();
   await pressWithPin(run, W.hideAll, 'changed', 'on');
+  assert.deepEqual(configSets(run.mock, HIDE), [], 'nothing is hidden yet');
+  assert.equal(hidePrompts(run.mock).length, 1);
+  const [prompt] = hidePrompts(run.mock);
+  assert.match(prompt.Text, /UserInterface > Features > HideAll/);
+  assert.match(prompt.Text, /xConfiguration UserInterface Features HideAll: False/);
+  assert.equal(prompt['Option.1'], 'Cancel');
+  assert.equal(prompt['Option.2'], 'Hide all');
+  await answerHide(run);
   assert.deepEqual(configSets(run.mock, HIDE).map((c) => c.value), ['True']);
-  assert.equal(alerts(run.mock).length, 1);
-  assert.match(alerts(run.mock)[0].args.Title, /hidden/);
-  assert.match(alerts(run.mock)[0].args.Text, /UserInterface > Features > HideAll/);
-  assert.match(alerts(run.mock)[0].args.Text, /xConfiguration UserInterface Features HideAll: False/);
   assert.match(allLogs(run.mock), /Hide all UI was switched on/);
+  await answerHide(run);
+  assert.equal(configSets(run.mock, HIDE).length, 1, 'an answer counts once');
 });
+
+for (const [label, end] of [
+  ['cancelled', (run) => answerHide(run, '1')],
+  ['dismissed', async (run) => { run.mock.emit('UserInterface Message Prompt Cleared', { FeedbackId: 'prjSP_hide' }); await advance(run, 600); }],
+  ['not answered', (run) => advance(run, 60100)],
+  ['still open at standby', async (run) => { run.mock.setStatus('Standby State', 'Standby'); await advance(run, 100); }]
+]) {
+  test(`hide all: a question that is ${label} hides nothing and sets the toggle back, a late answer counts no more`, async () => {
+    const run = await boot();
+    await pressWithPin(run, W.hideAll, 'changed', 'on');
+    await end(run);
+    assert.equal(setValues(run.mock, W.hideAll).at(-1).args.Value, 'off');
+    await answerHide(run, '2');
+    assert.deepEqual(configSets(run.mock, HIDE), []);
+  });
+}
 
 test('five wrong PINs lock the gate, also after a restart', async () => {
   const first = await boot();
@@ -304,6 +329,6 @@ test('reading never needs the PIN: the widgets show the device without a prompt'
   assert.equal(run.mock.widgets.get(W.ultrasound), 'on');
   assert.equal(run.mock.widgets.get(W.hideAll), 'off');
   assert.equal(run.mock.widgets.get(W.usbc), '128');
-  assert.equal(run.mock.widgets.get(W.usbcText), '35 dB');
+  assert.equal(run.mock.widgets.get(W.usbcText), '-12 dB');
   assert.ok(!allLogs(run.mock).includes(PIN));
 });

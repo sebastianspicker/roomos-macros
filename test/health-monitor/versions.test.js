@@ -75,7 +75,7 @@ test('heartbeat: a storage issue that the reading of the summary opens is in its
   await advance(run, 31 * MINUTE);
   const summary = summaryOf(run);
   assert.equal(summary.fields['Open issues'], 1);
-  assert.match(summary.text, /^1 open issue\(s\): Macro storage use is high: \d+ %\./);
+  assert.match(summary.text, /^Open issues: 1 \(Macro storage use is high: \d+ %\)\./);
   assert.equal(summary.severity, 'warning');
   //and one that it ends is not counted
   run.mock.macros.set('Big', 'x');

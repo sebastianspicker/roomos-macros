@@ -41,9 +41,8 @@ function promptOnTerminal(stdin, stdout) {
         resolve(undefined);
       }
     });
-    stdout.write(question);
-    muted = hidden;
-    rl.question('', answer => {
+    //readline writes the question itself: it clears the line first, which would remove a text written before
+    rl.question(question, answer => {
       answered = true;
       rl.close();
       if (hidden) {
@@ -51,6 +50,7 @@ function promptOnTerminal(stdin, stdout) {
       }
       resolve(answer);
     });
+    muted = hidden;
   });
 }
 
@@ -143,8 +143,17 @@ export async function main(argv, io = {}) {
   try {
     const several = options.hostsFile !== undefined;
     if (options.printFingerprint) {
+      let failed = 0;
       for (const room of rooms) {
-        const certificate = await (io.readCertificate ?? readCertificate)({ ...options, ...room });
+        let certificate;
+        try {
+          certificate = await (io.readCertificate ?? readCertificate)({ ...options, ...room });
+        } catch (error) {
+          //The other rooms are still read
+          failed++;
+          err(`error: ${several ? `${oneLine(room.name)} (${room.label}): ` : ''}${error.message}`);
+          continue;
+        }
         const fingerprint = oneLine(certificate.fingerprint);
         const commonName = oneLine(certificate.commonName);
         out(several ? `${oneLine(room.name)} (${room.label}):` : `SHA-256 fingerprint: ${fingerprint}`);
@@ -153,8 +162,10 @@ export async function main(argv, io = {}) {
           out(`  Subject CN: ${commonName}`);
         }
       }
-      out('Verify this fingerprint out of band (the certificate details in the device web interface) before you use it with --fingerprint.');
-      return 0;
+      if (failed < rooms.length) {
+        out('Verify this fingerprint out of band (the certificate details in the device web interface) before you use it with --fingerprint.');
+      }
+      return failed > 0 ? 1 : 0;
     }
     //A restore does not use dist/
     if (options.restore === undefined) {

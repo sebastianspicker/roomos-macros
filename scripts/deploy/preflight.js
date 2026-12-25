@@ -4,7 +4,7 @@
 //errors it logs at start are the checkConfig() findings of the macro. Nothing is sent anywhere and nothing is written
 //to disk
 import { parseAst } from 'rollup/parseAst';
-import { findBlock, parseBlock, topLevelObjects } from '../configBlock.js';
+import { findBlock, parseBlock, topLevelObjects, onlyObjects } from '../configBlock.js';
 import { oneLine, plural, jsonText } from './text.js';
 
 const START_MS = 5000;
@@ -79,6 +79,10 @@ export function literalDeclarations(block, allowedNames) {
     ast = parseBlock(block);
   } catch (error) {
     return { reason: error.message };
+  }
+  //The generated declarations would leave such a statement out, so the check would say nothing about the real file
+  if (!onlyObjects(ast)) {
+    return { reason: 'the block has more than `const name = { ... }` declarations' };
   }
   const declarations = [];
   for (const { name, init } of topLevelObjects(ast)) {

@@ -11,6 +11,8 @@ import * as commands from './commands.js';
 //SpeakerTrack (supported.speakerTrack)
 export function createTracking({ storage, snapshot, refresh, supported, log }) {
   let paused = false;
+  //A camera is moving (a button is held): the countdown waits
+  let held = false;
   let timer;
   let pausing;
   let resuming;
@@ -43,6 +45,9 @@ export function createTracking({ storage, snapshot, refresh, supported, log }) {
     disarm();
     if (ms > 0) {
       deadline = Date.now() + ms;
+      if (held) {
+        return;
+      }
       timer = setTimeout(() => {
         timer = undefined;
         resume('no manual movement for a while');
@@ -138,17 +143,24 @@ export function createTracking({ storage, snapshot, refresh, supported, log }) {
     return pausing;
   }
 
-  //A movement ended: the countdown starts again
+  //A movement began: SpeakerTrack stays off until it ends
+  function hold() {
+    held = true;
+    disarm();
+  }
+
+  //Every movement ended: the countdown starts again
   function touch() {
+    held = false;
     if (paused) {
       arm();
       persistSoon();
     }
   }
 
-  //The user switched SpeakerTrack on or off with the toggle of the panel
+  //The user switched SpeakerTrack on or off, with the toggle of the panel or in Room_Control
   function manualChange() {
-    forget('SpeakerTrack was switched on the panel');
+    forget('SpeakerTrack was switched on a panel');
   }
 
   //key: a key of live.js
@@ -205,6 +217,7 @@ export function createTracking({ storage, snapshot, refresh, supported, log }) {
   return {
     start,
     beforeMove,
+    hold,
     touch,
     manualChange,
     onLive

@@ -48,7 +48,7 @@ export function checkConfigBlock(configSource, code, treeshake, macro = { config
   //A config.js saved with CRLF line endings must not fail the comparison
   const block = findBlock(configSource.replace(/\r\n/g, '\n'));
   if (block === undefined) {
-    return;
+    throw new Error(`${macro.config} has no configuration markers: a deploy would replace the settings of the device without a word`);
   }
   if (block === null) {
     throw new Error(`The configuration markers of ${macro.config} do not form one block (exactly one Start line and one End line, ` +

@@ -1,6 +1,7 @@
 # Device test: Room 55 + INOGENI 4KX-PLUS
 
-One test session of about 60 minutes on the real Room 55 answers the questions the offline tests cannot. Run **Part A**
+One test session of about 60 minutes on the real Room 55 answers the questions the offline tests cannot. Texts of the
+touch panel are given in English / German. Run **Part A**
 (Cisco's native "Call from laptop") first, then **Part B** (the USB Mode macro). Never run both at the same time: they would fight over the outputs and Do Not Disturb.
 
 Wiring, from the Cisco drawing "Room 55 Single and Inogeni 4KX-PLUS" (page 6 of "Inogeni 4KX-PLUS Line Drawings Version 2", in Cisco's USB Mode package):
@@ -47,7 +48,7 @@ Wiring, from the Cisco drawing "Room 55 Single and Inogeni 4KX-PLUS" (page 6 of 
 Cisco documents this for the Room 55 (Single) with an HDMI-to-USB converter and recommends the INOGENI 4KX-PLUS
 (help.webex.com, "Call from laptop using your Cisco device as a web camera").
 
-1. If the macro `USB_Mode_Version_2` is installed: if USB mode is on, end it first with "USB-Modus beenden". Then deactivate the macro and restart the macros.
+1. If the macro `USB_Mode_Version_2` is installed: if USB mode is on, end it first with "End laptop mode" / "Laptop-Modus beenden". Then deactivate the macro and restart the macros.
 2. Web interface or Control Hub → Video → Output → HDMI → Passthrough:
    - `Allowed: True`
    - `OutputConnector: 2`
@@ -68,33 +69,34 @@ Cisco documents this for the Room 55 (Single) with an HDMI-to-USB converter and 
 
 If Part A passes, **use the native mode** and leave the macro deactivated. Note the RoomOS version in the results. Otherwise set `Allowed: False` again and continue with Part B.
 
-## Part B: USB Mode macro (2-5-0 or later)
+## Part B: USB Mode macro (2-7-0 or later)
 
 The macro stays idle while `Video Output HDMI Passthrough Allowed` is True.
 
-1. Paste `dist/USB_Mode_Version_2.js` as the macro `USB_Mode_Version_2`, enable it and restart the macros.
-2. Set up the Room 55 as in Cisco's "Web Interface Setup Guide" for USB Mode: `Video Monitors: Single`, and
+1. Set up the Room 55 as in Cisco's "Web Interface Setup Guide" for USB Mode: `Video Monitors: Single`, and
    `Video Presentation DefaultSource` = the laptop's HDMI input. In the log, the `[diag] Check` line for DefaultSource must be PASS
-   with the laptop connected, and show its resolution.
+   with the laptop connected, and show its resolution. The macro saves these settings as the defaults of the room when it
+   starts, so they come first.
+2. Paste `dist/USB_Mode_Version_2.js` as the macro `USB_Mode_Version_2`, enable it and restart the macros.
 
 | # | Check | Expected | Result |
 |---|---|---|---|
-| B1 | First start | "Setting up USB mode" alert for about 10 s, then the "USB-Modus aktivieren" button. `USB_Mode_Storage` exists afterwards, and the `[diag] Storage USB_Mode_Storage` line lists its keys. The log (debug level) shows `no storage Macro found, building "USB_Mode_Storage"` | |
-| B2 | Enable with **no** laptop connected | After about 10 s: "Kein HDMI-Signal erkannt", room back to normal | |
-| B3 | Enable with the laptop connected | Laptop picture full screen, welcome prompt, Join Zoom button hidden, orange "USB-Modus beenden" button | |
+| B1 | First start | Alert "Setting up laptop mode" / "Laptop-Modus wird eingerichtet" for about 10 s, then the button "Meeting on my laptop" / "Meeting am Laptop", the first one on the home screen. `USB_Mode_Storage` exists afterwards, and the `[diag] Storage USB_Mode_Storage` line lists its keys. The log (debug level) shows `no storage Macro found, building "USB_Mode_Storage"` | |
+| B2 | Tap "Meeting on my laptop" with **no** laptop connected | After about 10 s: "No HDMI signal" / "Kein HDMI-Signal", room back to normal | |
+| B3 | The same with the laptop connected | Laptop picture full screen, prompt "Your laptop is connected" / "Ihr Laptop ist verbunden", Join Zoom button hidden, dark orange button "End laptop mode" / "Laptop-Modus beenden" | |
 | B4 | Zoom/Teams: Inogeni camera and microphone | Room camera picture; the far end hears the room | |
 | B5 | Echo: the far end talks for 30 s | The far end does not hear itself. Log: the `[diag] Check` line of `Audio Output HDMI 2 Mode`. Without that setting USB mode still works and restores without an alert, and only the INOGENI's analog-only input keeps the room playback out | |
-| B6 | Room microphones muted before Enable | USB mode unmutes them; muting in Zoom works | |
+| B6 | Room microphones muted before you tap "Meeting on my laptop" | USB mode unmutes them; muting in Zoom works | |
 | B7 | Laptop mirror ↔ extend; laptop sleeps 5 s | USB mode continues, the picture returns within a few seconds, and the INOGENI shows the room camera again in Zoom/Teams. Log: the `Cause` of PresentationPreviewStopped. With a Cause other than `noSignal`, the grace period still applies when the input has no signal | |
-| B8 | Unplug the laptop HDMI for 15 s | After about 10 s: "Kein HDMI-Signal erkannt", room back to normal | |
+| B8 | Unplug the laptop HDMI for 15 s | After about 10 s: "No HDMI signal" / "Kein HDMI-Signal", room back to normal | |
 | B9 | Meeting longer than the standby delay, without touching the panel | USB mode continues, or note when it ends (log: Standby State). If the device goes to standby, USB mode ends (as in 2-2-12). Note the time: it decides whether the macro must keep the device awake | |
-| B10 | "USB-Modus beenden" | Everything is back: touch UI, Join Zoom button, Line Out, self-view, DND. The Join Zoom data in `Memory_Storage` is unchanged. The Join Zoom "Zoom Tools" button is not visible after Disable (no Zoom call) | |
+| B10 | "End laptop mode" / "Laptop-Modus beenden" | Everything is back: touch UI, Join Zoom button, Line Out, self-view, DND. The Join Zoom data in `Memory_Storage` is unchanged. The button "Zoom controls" / "Zoom-Steuerung" is not visible afterwards (no Zoom call) | |
 | B11 | Power off/on during USB mode | Comes back with the normal screen, not stuck in USB mode | |
-| B12 | Save the Join Zoom macro during USB mode (this restarts the macros) | USB mode continues. With Room_Reset and Scheduler installed, neither resets the room nor puts it into standby while USB mode is on (end a booking or wait for an idle trigger) | |
-| B13 | PIN on (`pinProtection.enabled: true`, PIN as a string): 5 wrong entries | "Zu viele falsche PIN-Eingaben", locked for 60 s | |
+| B12 | Save any macro during USB mode, for example USB_Mode_Diagnostics (this restarts the macros) | USB mode continues. With Room_Reset and Scheduler installed, neither resets the room nor puts it into standby while USB mode is on (end a booking or wait for an idle trigger) | |
+| B13 | PIN on (`pinProtection.enabled: true`, PIN as a string): 5 wrong entries | "Too many wrong PIN entries" / "Zu viele falsche PIN-Eingaben", locked for 60 s | |
 | B14 | Camera LED during USB mode | Note whether the camera LED shows that the camera is in use | |
-| B15 | During any step: the alert "USB-Modus konnte nicht starten" | Should not appear. If it does, USB mode was set back because the device refused a setting it needs. Copy the log line "USB mode cannot work without these settings"; it names the setting | |
-| B16 | Soft_Mute installed with `privacy.enabled: true`: switch privacy on, then tap "Enable USB Mode" | Alert "Privatsphäre-Modus ist an", USB mode stays off; after privacy off, Enable works | |
+| B15 | During any step: the alert "Laptop mode could not start" / "Laptop-Modus konnte nicht starten" | Should not appear. If it does, USB mode was set back because the device refused a setting it needs. Copy the log line "USB mode cannot work without these settings"; it names the setting | |
+| B16 | Soft_Mute installed with `privacy.enabled: true`: switch privacy on, then tap "Meeting on my laptop" | Alert "Privacy is on" / "Privatsphäre ist an", USB mode stays off; after privacy off it starts | |
 
 ## What to send back
 
@@ -105,5 +107,6 @@ The macro stays idle while `Video Output HDMI Passthrough Allowed` is True.
 
 ## Rolling back
 
-Deactivate `USB_Mode_Version_2` and set the settings back from your notes or photos (step 0.1). If the `Memory_Storage`
+If USB mode is on, end it first with "End laptop mode" / "Laptop-Modus beenden": a macro that is stopped before leaves the
+user interface hidden and the outputs changed. Then deactivate `USB_Mode_Version_2` and set the settings back from your notes or photos (step 0.1). If the `Memory_Storage`
 and `USB_Mode_Storage` backups were changed, paste them back (the macro only reads `Memory_Storage`). Deactivate `USB_Mode_Diagnostics` when you are done.

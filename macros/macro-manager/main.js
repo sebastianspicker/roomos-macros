@@ -10,11 +10,11 @@ import { createPinGate, checkPanelPin } from '../shared/pin.js';
 import { configWarn, checkFlags, checkNumbers, checkOneOf, checkIcon } from '../shared/validate.js';
 import { texts } from './texts.js';
 import {
-  macroName, STORAGE_MACRO, STORAGE_TEMPLATE, PREFIX, PANEL_ID, LOCATIONS, PIN_FEEDBACK_ID, MAX_ROWS_LIMIT
+  macroName, STORAGE_MACRO, STORAGE_TEMPLATE, PREFIX, PANEL_ID, LOCATIONS, PIN_FEEDBACK_ID, MAX_ROWS_LIMIT, DEFAULT_PROTECTED, deviceName
 } from './constants.js';
 import { createUi } from './ui.js';
 import { startCheck } from './check.js';
-import { SHIPPED_NAME } from './device.js';
+import { SHIPPED_NAME, safeName } from './device.js';
 
 const log = createLogger(macroName);
 
@@ -22,7 +22,7 @@ const log = createLogger(macroName);
 function checkConfig() {
   const warn = configWarn(log);
   checkOneOf(config, 'location', LOCATIONS, 'ControlPanel', warn);
-  checkIcon(config, 'Sliders', warn);
+  checkIcon(config, 'Disc', warn);
   checkNumbers(config, [
     ['unlockMinutes', 5, 1, 60],
     ['storageLimitKb', 2048, 1, 1048576],
@@ -30,8 +30,13 @@ function checkConfig() {
     ['maxRows', 30, 1, MAX_ROWS_LIMIT]
   ], warn);
   checkFlags(config, [['startupCheck', true]], warn);
-  const names = Array.isArray(config.protectedMacros) ? config.protectedMacros.filter((name) => typeof name === 'string' && name !== '') : [];
-  if (!Array.isArray(config.protectedMacros) || names.length !== config.protectedMacros.length) {
+  //A single name as text counts as one more; a list without a usable entry must not protect less than the default. [] protects none
+  const list = [].concat(config.protectedMacros);
+  let names = list.filter((name) => typeof name === 'string' && name !== '');
+  if (!Array.isArray(config.protectedMacros) || (names.length === 0 && list.length > 0)) {
+    names = [...new Set([...DEFAULT_PROTECTED, ...names])];
+    log.warn({ 'Message': `protectedMacros must be a list of macro names; ${names.map(safeName).join(', ')} are protected`, 'Associated_Function': 'checkConfig()' });
+  } else if (names.length !== list.length) {
     log.warn({ 'Message': 'protectedMacros must be a list of macro names; entries that are not are ignored', 'Associated_Function': 'checkConfig()' });
   }
   config.protectedMacros = names;
@@ -58,8 +63,8 @@ async function setUpPanel(storage) {
 
 async function init() {
   const pinOk = checkConfig();
-  if (macroName !== SHIPPED_NAME) {
-    log.warn({ 'Message': `This macro runs as "${macroName}", not as "${SHIPPED_NAME}". Both names are protected: neither can be switched here`, 'Associated_Function': 'init()' });
+  if (deviceName !== SHIPPED_NAME) {
+    log.warn({ 'Message': `This macro runs as "${safeName(deviceName)}", not as "${SHIPPED_NAME}". Both names are protected: neither can be switched here`, 'Associated_Function': 'init()' });
   }
   //Only logs, so it also runs without a PIN
   if (config.startupCheck) {

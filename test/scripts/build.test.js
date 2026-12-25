@@ -47,8 +47,8 @@ test('checkConfigBlock: tree-shaking without Object.assign(config, {}) throws, w
   assert.doesNotThrow(() => checkConfigBlock(configSource, without, false));
 });
 
-test('checkConfigBlock: a config without markers is not checked', () => {
-  assert.doesNotThrow(() => checkConfigBlock('export const config = {};\n', 'anything', true));
+test('checkConfigBlock: a config without markers throws, or a deploy would replace the settings of a device', () => {
+  assert.throws(() => checkConfigBlock('export const config = {};\n', 'anything', true), /no configuration markers/);
 });
 
 test('checkConfigBlock: markers that do not form one block throw', () => {

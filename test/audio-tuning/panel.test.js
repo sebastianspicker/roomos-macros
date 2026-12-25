@@ -19,11 +19,11 @@ test('the panel is saved only when its XML changes', async () => {
 
 test('German texts, and a language change while a page is open saves the panel after it is closed', async () => {
   const run = await boot({ config: { 'UserInterface Language': 'German' } });
-  assert.deepEqual(pagesOf(run.mock).map((p) => p.name), ['Ausgabe', 'Mikrofone', 'Eingänge', 'Profile']);
+  assert.deepEqual(pagesOf(run.mock).map((p) => p.name), ['Ausgabe', 'Mikrofone', 'Eingänge', 'Eigene Werte']);
   assert.deepEqual(rowsOf(run.mock, 'output'), ['Standardlautstärke', 'Klingeltonlautstärke']);
   assert.deepEqual(rowsOf(run.mock, 'mics').slice(-4), ['Mikrofon 3: Enthallung', 'USB-Mikrofon 1: Pegel', 'Geräuschentfernung', 'Musikmodus']);
   assert.ok(rowsOf(run.mock, 'mics').includes('Mikrofon 2: Rauschfilter'));
-  assert.deepEqual(rowsOf(run.mock, 'looks'), ['Profil 1', 'Profil 2', 'Profil 3', 'Ursprüngliche Werte']);
+  assert.deepEqual(rowsOf(run.mock, 'looks'), ['Speicher 1', 'Speicher 2', 'Speicher 3', 'Ursprüngliche Werte']);
   pageOpened(run.mock, page('mics'));
   await advance(run, 100);
   await run.mock.config.set('UserInterface Language', 'English');
@@ -61,7 +61,7 @@ test('configuration: wrong values fall back to the defaults with a warning', asy
   assert.deepEqual(warnings(mock), [
     'extra is not an option of Audio_Tuning, it is ignored',
     "location \"Nowhere\" is not valid, 'ControlPanel' is used",
-    "icon \"no icon!\" is not valid, 'Volume' is used",
+    "icon \"no icon!\" is not valid, 'Media' is used",
     'settings: "Loudness" is not a setting of Audio_Tuning, it is ignored',
     'unlockMinutes must be a whole number from 0 to 60, 5 is used',
     'maxConnectors must be a whole number from 1 to 16, 8 is used',
@@ -78,7 +78,7 @@ test('configuration: wrong values fall back to the defaults with a warning', asy
     'texts must be an object, the default texts are used'
   ]);
   assert.deepEqual(errors(mock), []);
-  assert.match(xmlOf(mock), /<Icon>Volume<\/Icon>/);
+  assert.match(xmlOf(mock), /<Icon>Media<\/Icon>/);
   assert.deepEqual(rowsOf(mock, 'mics'), ['Microphone 2: Level', 'Microphone 3: Level']);
   assert.deepEqual(rowsOf(mock, 'output'), ['Default volume']);
 });

@@ -7,6 +7,8 @@ export const PIN_REGEX = /^\d{4,8}$/;
 const COMMAND_TIMEOUT_MS = 15000;
 const ALERT_SECONDS = 10;
 //A Clear event this soon after a PIN was sent (or after this gate displayed a prompt) belongs to the prompt that was just answered, not to the next one
+//A prompt that was shown longer ago than this is shown again when the gate is asked again (a double tap is faster)
+const SHOW_AGAIN_MS = 1000;
 const CLEAR_ECHO_MS = 500;
 //A prompt that nobody answers or closes is taken down after this long
 const DEFAULT_PROMPT_TIMEOUT_MS = 120000;
@@ -25,7 +27,7 @@ export const PIN_TEXTS = {
     pinLockedTitle: 'Too many wrong PIN entries',
     pinLockedText: 'Locked after too many wrong PIN entries. Please try again in {time}.',
     pinConfigInvalidTitle: 'PIN not set up correctly',
-    pinConfigInvalidText: 'The PIN is not set up correctly, so this function is not available. Please contact your administrator.'
+    pinConfigInvalidText: 'The PIN is not set up correctly, so this function is not available. Please call AV/IT support.'
   },
   de: {
     pinTitle: 'PIN eingeben',
@@ -36,7 +38,7 @@ export const PIN_TEXTS = {
     pinLockedTitle: 'Zu viele falsche PIN-Eingaben',
     pinLockedText: 'Nach zu vielen falschen PIN-Eingaben gesperrt. Bitte versuchen Sie es in {time} erneut.',
     pinConfigInvalidTitle: 'PIN nicht korrekt eingerichtet',
-    pinConfigInvalidText: 'Die PIN ist nicht korrekt eingerichtet, daher ist diese Funktion nicht verfügbar. Bitte wenden Sie sich an Ihre Administration.'
+    pinConfigInvalidText: 'Die PIN ist nicht korrekt eingerichtet, daher ist diese Funktion nicht verfügbar. Bitte rufen Sie die Medientechnik an.'
   }
 };
 
@@ -70,6 +72,8 @@ export function createPinGate({
   let unlockedAt;
   let answeredAt = -Infinity;
   let displayedAt = -Infinity;
+  //How long ago a time of this gate is; a clock that stepped back counts as long ago
+  const since = (at) => Math.abs(Date.now() - at);
   let current;   // { resolve, timer } of the prompt on screen
   let pending;   // the promise of request() while a request runs
   let pendingFresh = false;   // the pending request ignores the unlock window
@@ -175,7 +179,7 @@ export function createPinGate({
 
   //The user closed the prompt
   function onClear(event) {
-    if (current && event && event.FeedbackId === feedbackId && Date.now() - answeredAt > CLEAR_ECHO_MS && Date.now() - displayedAt > CLEAR_ECHO_MS) {
+    if (current && event && event.FeedbackId === feedbackId && since(answeredAt) > CLEAR_ECHO_MS && since(displayedAt) > CLEAR_ECHO_MS) {
       finish(false);
     }
   }
@@ -279,6 +283,8 @@ export function createPinGate({
     if (!fresh && known && Date.now() >= readFailedUntil && unlockWindowMs > 0 && unlockedAt !== undefined && age >= 0 && age < unlockWindowMs) {
       return true;
     }
+    //Nor does a lockout that was set while the clock was ahead
+    state.lockedUntil = Math.min(state.lockedUntil, Date.now() + maxLockoutMs);
     if (!known || Date.now() < Math.max(state.lockedUntil, readFailedUntil)) {
       await showLocked();
       return false;
@@ -297,6 +303,13 @@ export function createPinGate({
   //(locked, cancelled, too many wrong entries, PIN not valid).
   //fresh: true always asks, also within the unlock window; a right entry opens (or refreshes) the window as usual
   function request({ fresh = false } = {}) {
+    //Asked again while the prompt should be on the screen: it is gone (another prompt took its place), so it is shown again
+    if (pending && current && !handling && since(displayedAt) > SHOW_AGAIN_MS) {
+      const prompt = current;
+      clearTimeout(prompt.timer);
+      prompt.timer = setTimeout(() => expire(prompt), promptTimeoutMs);
+      showPrompt('pinTitle');
+    }
     if (pending && fresh && !pendingFresh) {
       //A running request that did not ask is no proof of a fresh entry
       const base = pending;

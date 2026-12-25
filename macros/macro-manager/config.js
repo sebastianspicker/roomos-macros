@@ -14,7 +14,7 @@ export const config = {
   location: 'ControlPanel',
 
   // Icon of the panel button. The name must be an icon that RoomOS has built in (for example 'Sliders', 'Info', 'Home')
-  icon: 'Sliders',
+  icon: 'Disc',
 
   // ASSUMPTION: all macros together (the storage macros included) may use about 2 MB on the device. Adjust this if your device
   // documents another limit. It only decides the percentage and the warning, the macro does not enforce anything. In kilobytes
@@ -26,7 +26,8 @@ export const config = {
   // Names of macros that are listed but can never be switched on or off here. Macro_Manager itself, every macro whose name ends
   // in _Storage and Memory_Storage are never switchable, listed or not. Example: ['USB_Mode_Version_2', 'Scheduler']
   // USB_Mode_Version_2 is protected: switching USB mode off during a USB session leaves the room configured for USB mode
-  protectedMacros: ['USB_Mode_Version_2'],
+  // Settings_Pro is protected: it switches remote debugging off after a while, and without it remote debugging stays on
+  protectedMacros: ['USB_Mode_Version_2', 'Settings_Pro'],
 
   // true: 60 seconds after the start the sizes of the macros are read once and the usage is written to the log
   // (a warning at warnPercent). It never asks for the PIN and does not touch the panel

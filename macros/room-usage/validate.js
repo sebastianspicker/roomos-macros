@@ -9,6 +9,7 @@ const GROUPS = {
   metrics: {
     presence: { fallback: true, rule: flag },
     peopleCount: { fallback: true, rule: flag },
+    minPeople: { fallback: 0, rule: whole(0, 10) },
     ambientNoise: { fallback: true, rule: flag },
     inCall: { fallback: true, rule: flag },
     booked: { fallback: true, rule: flag }

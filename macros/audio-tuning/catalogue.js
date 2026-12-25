@@ -45,7 +45,7 @@ export const EVERYDAY = KEYS.filter((key) => !CATALOGUE[key].risky);
 //The connector types an admin can filter (config.connectors) and name (config.connectorNames); HDMI is the input, Line the line out
 export const CONNECTORS = ['Microphone', 'USBMicrophone', 'HDMI', 'Line', 'OutputHDMI', 'USBC'];
 
-//The bands of the equalizer editor: pseudo-path eq:<band>, one section each of config.eqEditor.sections
+//The bands of the equalizer editor: pseudo-path eq:<equalizer>.<section>, one section each of config.eqEditor.sections
 export const BANDS = [
   { band: 'bass', key: 'EqBass', FilterType: 'lowshelf', Frequency: '120', Q: '0.7' },
   { band: 'presence', key: 'EqPresence', FilterType: 'peaking', Frequency: '2500', Q: '1.0' },

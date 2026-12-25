@@ -607,3 +607,48 @@ test('every item has an id and a time, has() finds it and onResult says how it l
   await clock.advance(100);
   assert.deepEqual(results.at(-1), ['refused', 'refused']);
 });
+
+test('a redirect is not a delivery', async () => {
+  const { mock, clock } = await boot();
+  const http = createHttp({ log: createLogger('Test') });
+  capture = captureConsole();
+  mock.http.respond('', { StatusCode: 302, Body: '' });
+  const pending = http.request({ url: 'https://moved.example.test/hook', body: '{}' });
+  await clock.advance(60000);
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 302);
+  assert.equal(mock.http.requests.length, 1, 'a redirect is not tried again');
+});
+
+test('a clock that is set back during a pause does not hold the outbox', async () => {
+  for (const days of [2, 40]) {
+    capture = captureConsole();
+    const { mock, clock } = await boot();
+    const { outbox } = await outboxOf({ retryMs: 300000 });
+    mock.http.respond(URL, { fail: 503 });
+    await outbox.enqueue(REQUEST(1));
+    await clock.advance(0);
+    mock.http.respond(URL, { StatusCode: 200, Body: '' });
+    await clock.set(new Date(Date.now() - days * 86400000).toISOString());
+    await clock.advance(300000);
+    assert.equal(outbox.size(), 0, `${days} days back`);
+    capture.restore();
+    cleanupAll();
+  }
+});
+
+test('a clock that is set back: the next request is sent at once and the pause that follows is a normal one', async () => {
+  capture = captureConsole();
+  const { mock, clock } = await boot();
+  const { outbox } = await outboxOf({ retryMs: 300000 });
+  mock.http.respond(URL, { fail: 503 });
+  await outbox.enqueue(REQUEST(1));
+  await clock.advance(0);
+  const tries = mock.http.requests.length;
+  await clock.set(new Date(Date.now() - 86400000).toISOString());
+  await outbox.enqueue(REQUEST(2));
+  await clock.advance(0);
+  assert.equal(mock.http.requests.length, tries + 1);
+  assert.equal(outbox.nextRetryAt() - Date.now(), 300000);
+});

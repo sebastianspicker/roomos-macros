@@ -8,6 +8,8 @@ import { isNoEntry, liveCalls } from './common.js';
 //grace: how long a call is looked for after a Dial that timed out (the device may have placed it nevertheless)
 const DEFAULT_TIMEOUTS = { command: 15000, connect: 120000, grace: 5000 };
 const GRACE_STEP_MS = 1000;
+//How long the first dial waits for the calls that run already
+const FIRST_READ_MS = 3000;
 //The message of withTimeout()
 const TIMEOUT_REGEX = /timed out after/;
 
@@ -173,7 +175,7 @@ export function createJoin({ log = createLogger('join'), timeouts } = {}) {
   //The new call that a dial without a CallId in its answer takes: the one whose number holds the user part of the dialled number,
   //else the only new call (as long as just one appeared, it can only be the dialled one); undefined when it is not clear
   function adoptable(list) {
-    if (!busy || busy.callId !== undefined) {
+    if (!busy || !busy.dialled || busy.callId !== undefined) {
       return undefined;
     }
     const fresh = list.filter((call) => !calls.has(call.id) && !busy.known.has(call.id) && !gone.has(call.id));
@@ -306,12 +308,21 @@ export function createJoin({ log = createLogger('join'), timeouts } = {}) {
       throw Object.assign(new Error('Another call is being dialled, wait until it is connected'), { code: 'DIAL_BUSY' });
     }
     const record = {
-      callId: undefined, certain: undefined, user: userPart(number), connected: false, abandoned: false, timer: undefined, known: new Set(calls.keys()), early: undefined,
+      callId: undefined, certain: undefined, user: userPart(number), connected: false, abandoned: false, timer: undefined, dialled: false, known: undefined, early: undefined,
       onConnected: onConnected || (() => { }), onFailed: onFailed || (() => { }), onDisconnected: onDisconnected || (() => { })
     };
     busy = record;
-    startListening();
+    if (!listening) {
+      //The calls that run already must be known before the dial, or one of them is taken for the new call. A slow answer does not
+      //hold up the dial for long
+      startListening();
+      await withTimeout(refresh(), FIRST_READ_MS, 'Status Call').catch(() => { });
+    }
+    record.known = new Set(calls.keys());
+    record.dialled = true;
     let answer;
+    //Whether the device named the call; the call of a Dial that timed out is only chosen from the list (see adoptable)
+    let named = true;
     try {
       const args = callType ? { Number: number, CallType: callType } : { Number: number };
       answer = await withTimeout(xapi.Command.Dial(args), limits.command, 'Dial');
@@ -321,6 +332,7 @@ export function createJoin({ log = createLogger('join'), timeouts } = {}) {
       //looks for the new call for a while; the call is followed (DTMF, PIN) when it shows up
       if (timedOut && await adoptLate(record)) {
         answer = { CallId: record.callId };
+        named = false;
       } else {
         busy = undefined;
         record.abandoned = true;
@@ -334,10 +346,22 @@ export function createJoin({ log = createLogger('join'), timeouts } = {}) {
       //The call was linked through Status Call and has ended before the answer came: onFailed was called already
       return { ok: true, callId, ended: true };
     }
-    record.callId = callId;
     if (callId !== undefined) {
+      //The device names the call, so a guess from Status Call no longer counts
+      if (record.callId !== undefined && record.callId !== callId) {
+        dials.delete(record.callId);
+        if (record.connected) {
+          //That was somebody else's call: the dialled one has yet to connect
+          record.connected = false;
+          busy = busy || record;
+        }
+      }
       dials.set(callId, record);
+      if (named) {
+        record.certain = true;
+      }
     }
+    record.callId = callId;
     record.timer = setTimeout(() => {
       if (busy === record) {
         busy = undefined;
@@ -473,5 +497,8 @@ export function createJoin({ log = createLogger('join'), timeouts } = {}) {
     };
   }
 
-  return { dial, sendDtmf, afterConnect, watchCalls, refresh };
+  //The ids of the calls that are known now
+  const callIds = () => [...calls.keys()];
+
+  return { dial, sendDtmf, afterConnect, watchCalls, refresh, callIds };
 }

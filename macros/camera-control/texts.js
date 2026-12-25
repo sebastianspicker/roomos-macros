@@ -2,38 +2,38 @@
 export const texts = {
   en: {
     panelName: 'Camera',
-    pagePresets: 'Presets',
-    pageControl: 'Control',
-    rowPresets: 'Camera presets',
+    pagePresets: 'Views',
+    pageControl: 'Manual',
+    rowPresets: 'Camera views',
     rowCamera: 'Camera',
     rowMove: 'Move',
     rowZoom: 'Zoom',
     rowSpeed: 'Speed',
-    rowTracking: 'Automatic tracking',
+    rowTracking: 'Follow speaker',
     noPtz: 'No connected camera can be moved.',
     camera: 'Camera {id}',
     composite: 'Both',
-    preset: 'Preset {id}',
+    preset: 'View {id}',
     alertTitle: 'Camera',
-    switchFailed: 'The camera could not be switched.',
-    presetFailed: 'The preset "{name}" could not be activated.'
+    switchFailed: 'Camera not switched. Please try again.',
+    presetFailed: 'View "{name}" did not work. Please try again or move the camera by hand.'
   },
   de: {
     panelName: 'Kamera',
-    pagePresets: 'Presets',
-    pageControl: 'Steuern',
-    rowPresets: 'Kamera-Presets',
+    pagePresets: 'Ansichten',
+    pageControl: 'Manuell',
+    rowPresets: 'Kameraansichten',
     rowCamera: 'Kamera',
     rowMove: 'Bewegen',
     rowZoom: 'Zoom',
     rowSpeed: 'Geschwindigkeit',
-    rowTracking: 'Automatische Verfolgung',
+    rowTracking: 'Sprecher verfolgen',
     noPtz: 'Keine angeschlossene Kamera lässt sich bewegen.',
     camera: 'Kamera {id}',
     composite: 'Beide',
-    preset: 'Preset {id}',
+    preset: 'Ansicht {id}',
     alertTitle: 'Kamera',
-    switchFailed: 'Die Kamera konnte nicht umgeschaltet werden.',
-    presetFailed: 'Das Preset "{name}" konnte nicht aktiviert werden.'
+    switchFailed: 'Kamera nicht umgeschaltet. Bitte erneut versuchen.',
+    presetFailed: 'Ansicht "{name}" ging nicht. Bitte erneut versuchen oder die Kamera von Hand bewegen.'
   }
 };

@@ -9,11 +9,11 @@ import { createPanelKit, listPanelIds, removePanel } from '../shared/panel.js';
 import { createWidgets } from '../shared/widgets.js';
 import { createCapabilities, docUsable } from '../shared/capabilities.js';
 import { isPlainObject, sleep } from '../shared/xapi.js';
-import { listen } from '../shared/listen.js';
+import { listen, guarded } from '../shared/listen.js';
 import { createUserLooks, waitForDoc } from '../shared/tuningState.js';
 import { configWarn, checkOneOf, checkIcon, checkFlags, checkNumbers, checkLanguageAndTexts, warnUnknownKeys } from '../shared/validate.js';
 import { texts } from './texts.js';
-import { macroName, STORAGE_MACRO, STORAGE_TEMPLATE, PREFIX, PANEL_ID, LOCATIONS, SETTINGS, MAX_LOOKS, MAX_USER_LOOKS, RETRY_MS, RETRY_MAX, LOOKS_KEY } from './constants.js';
+import { macroName, STORAGE_MACRO, STORAGE_TEMPLATE, PREFIX, PANEL_ID, LOCATIONS, SETTINGS, MAX_LOOKS, MAX_USER_LOOKS, RETRY_MS, RETRY_MAX, LOOKS_KEY, CAMERA_SETTLE_MS } from './constants.js';
 import { resolveCameras } from './settings.js';
 import { createTuning } from './tuning.js';
 import { prepareLooks } from './looks.js';
@@ -103,12 +103,13 @@ function checkConfig() {
 }
 
 //The cameras with their settings; without a connected camera they are looked for again every RETRY_MS (at most RETRY_MAX times),
-//a panel of an earlier start stays. Resolves [] when no connected camera has a setting, undefined when no camera was connected
+//a panel of an earlier start stays. Resolves { cameras, ids } (cameras is empty when no connected camera has a setting, ids: the ones
+//that were looked at), undefined when no camera was connected
 async function findCameras(caps) {
   for (let attempt = 0; ; attempt++) {
-    const { cameras, connected } = await resolveCameras({ caps, log });
+    const { cameras, ids, connected } = await resolveCameras({ caps, log });
     if (connected) {
-      return cameras;
+      return { cameras, ids };
     }
     if (attempt >= RETRY_MAX) {
       log.warn({ 'Message': `Still no camera is connected after ${RETRY_MAX} tries, Image_Tuning stops until the next start`, 'Associated_Function': 'findCameras()' });
@@ -117,6 +118,49 @@ async function findCameras(caps) {
     log.warn({ 'Message': `No camera is connected, the cameras are looked for again in ${RETRY_MS / 60000} minutes`, 'Associated_Function': 'findCameras()' });
     await sleep(RETRY_MS);
   }
+}
+
+//A camera that is connected after the start (switched on late) gets its rows too. ids: the cameras that were looked at already
+function watchCameras({ caps, ids, tuning, looks, ui }) {
+  let timer;
+  let looking = false;
+  let again = false;
+  const lookOnce = async () => {
+    const found = await resolveCameras({ caps, log, known: ids });
+    ids.push(...found.ids);
+    for (const camera of found.cameras) {
+      await tuning.addCamera(camera);
+      //The looks were checked at the start, so only what is new for this camera counts
+      prepareLooks(config.looks, [camera], { ...log, warn: () => {} }).forEach((entry, i) => Object.assign(looks[i].entries, entry.entries));
+      log.info({ 'Message': `Camera ${camera.id} was connected, it is on the panel now` });
+    }
+    if (found.cameras.length > 0) {
+      await ui.rebuild();
+    }
+  };
+  //One look at a time: two would both find the same new camera
+  const look = async () => {
+    if (looking) {
+      again = true;
+      return;
+    }
+    looking = true;
+    try {
+      do {
+        again = false;
+        await lookOnce();
+      } while (again);
+    } finally {
+      looking = false;
+    }
+  };
+  const schedule = () => {
+    clearTimeout(timer);
+    timer = setTimeout(guarded(log, 'Looking for a new camera', look), CAMERA_SETTLE_MS);
+  };
+  listen(xapi.Status, ['Cameras', 'Camera'], schedule, log);
+  //A camera that was connected since the first look, before the listener
+  schedule();
 }
 
 async function init() {
@@ -137,10 +181,12 @@ async function init() {
   if (!(await waitForDoc({ log, name: 'Image_Tuning', what: 'camera', retryMs: RETRY_MS, retryMax: RETRY_MAX }))) {
     return;
   }
-  const cameras = await findCameras(createCapabilities());
-  if (cameras === undefined) {
+  const caps = createCapabilities();
+  const found = await findCameras(caps);
+  if (found === undefined) {
     return;
   }
+  const { cameras } = found;
   if (cameras.length === 0) {
     //A failed lookup looks like a camera without settings
     if (!(await docUsable())) {
@@ -169,6 +215,7 @@ async function init() {
     listen(xapi.Status, ['Standby', 'State'], (value) => tuning.onStandby(value), log);
   }
   await ui.start();
+  watchCameras({ caps, ids: found.ids, tuning, looks, ui });
 }
 
 init().catch((e) => log.error({ 'Error': e, 'Message': 'Image_Tuning stopped working (fail-safe), the camera settings are unchanged', 'Associated_Function': 'init()' }));

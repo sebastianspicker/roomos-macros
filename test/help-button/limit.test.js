@@ -67,8 +67,8 @@ test('maxPerHour limits the requests of an hour, and the oldest one frees a plac
   await advance(run, 100);
   assert.equal(delivered(run.mock).length, 2);
   const text = alerts(run.mock).at(-1).args.Text;
-  assert.match(text, /^There were too many requests in the last hour, please try again in (\d+) minutes\.$/);
-  const minutes = Number(/in (\d+) minutes/.exec(text)[1]);
+  assert.match(text, /^Please wait about (\d+) min, then try again\. Urgent\? Call AV\/IT support\.$/);
+  const minutes = Number(/about (\d+) min/.exec(text)[1]);
   assert.ok(minutes >= 39 && minutes <= 41, `${minutes} minutes`);
   //after 41 minutes the first request is older than an hour
   await advance(run, 41 * MINUTE);
@@ -84,7 +84,7 @@ test('the limit survives a restart', async () => {
   panelClicked(second.mock, PANEL);
   await advance(second, 100);
   assert.equal(prompts(second.mock).length, 0);
-  assert.match(alerts(second.mock).at(-1).args.Text, /too many requests/);
+  assert.match(alerts(second.mock).at(-1).args.Text, /^Please wait about/);
   //the pause as well
   const cooling = await boot({ overrides: TARGETS });
   await request(cooling, { description: 'one' });
@@ -114,7 +114,7 @@ test('every submitted request counts, also one the server refused for good', asy
   const run = await boot({ overrides: TARGETS });
   run.mock.http.respond(/hooks\.example\.test/, { fail: 403, Body: 'forbidden' });
   await request(run, { description: 'refused', wait: 30000 });
-  assert.match(alerts(run.mock).at(-1).args.Text, /could not be sent/);
+  assert.match(alerts(run.mock).at(-1).args.Text, /^Not sent\./);
   panelClicked(run.mock, PANEL);
   await advance(run, 100);
   assert.equal(prompts(run.mock).length, 1, 'no new prompt: the pause applies');
@@ -128,7 +128,7 @@ test('a request that was refused counts for the limit of the hour as well', asyn
   await request(run, { description: 'two', wait: 30000 });
   panelClicked(run.mock, PANEL);
   await advance(run, 100);
-  assert.match(alerts(run.mock).at(-1).args.Text, /too many requests/);
+  assert.match(alerts(run.mock).at(-1).args.Text, /^Please wait about/);
 });
 
 test('a time in the future (the clock was set back) counts as now: the pause still applies', async () => {

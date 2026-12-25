@@ -10,6 +10,7 @@ import { texts } from './texts.js';
 import { macroName, STORAGE_MACRO, STORAGE_TEMPLATE, PREFIX } from './constants.js';
 import { checkConfig } from './validate.js';
 import { createPeers } from '../shared/peers.js';
+import { createStep } from '../shared/listen.js';
 import { createActions } from './actions.js';
 import { createReset } from './reset.js';
 import { createTriggers } from './triggers.js';
@@ -20,13 +21,7 @@ import { createRequests } from './requests.js';
 const log = createLogger(macroName);
 
 //One part that fails to start must not stop the others
-async function step(what, task) {
-  try {
-    await task();
-  } catch (e) {
-    log.error({ 'Error': e, 'Message': `${what} failed to start, the rest keeps working`, 'Associated_Function': 'step()' });
-  }
-}
+const step = createStep(log);
 
 async function init() {
   checkConfig(log);
@@ -39,7 +34,7 @@ async function init() {
   const bus = createBus({ from: macroName, log });
   bus.start();
   const peers = createPeers({ bus, log, watchUsb: () => config.skipDuringUsbMode, watchPrivacy: () => config.skipDuringPrivacy });
-  const reset = createReset({ run: createActions({ log }).run, blocked: peers.blocked, publish: bus.publish, storage, log });
+  const reset = createReset({ run: createActions({ log }).run, blocked: peers.blocked, refreshPeers: peers.refresh, publish: bus.publish, storage, log });
 
   if (config.triggers.button) {
     const i18n = createI18n({ texts, overrides: config.texts, language: config.language });

@@ -645,3 +645,95 @@ test('a DTMF with Feedback Silent that timed out is not sent again', async () =>
   assert.equal(await result, false);
   assert.equal(mock.commandsOf('call dtmfsend').length, 1);
 });
+
+//*****[A dial while another call runs]*****/
+const OLD = { id: '2', Status: 'Connected', RemoteNumber: 'old@example.test' };
+const NUMBER = '123456@conf.example.test';
+
+async function dialBeside(before, during, after) {
+  const run = await setup({ extraCommands: { dial: () => ({ CallId: 7 }) } });
+  const { events, callbacks } = recorder();
+  setCalls(run.mock, before);
+  await settle(run.mock);
+  const hold = run.mock.hold('dial');
+  const pending = run.join.dial({ number: NUMBER, ...callbacks });
+  await settle(run.mock);
+  for (const calls of during) {
+    setCalls(run.mock, calls);
+    await settle(run.mock);
+  }
+  hold.release();
+  await run.clock.advance(10);
+  const result = await pending;
+  setCalls(run.mock, after);
+  await settle(run.mock);
+  return { events, result };
+}
+
+test('dial: a call that runs already is not taken for the new one while the answer is awaited', async () => {
+  const { events, result } = await dialBeside([OLD], [[{ ...OLD, Status: 'OnHold' }], [OLD]], [OLD, { id: '7', RemoteNumber: NUMBER }]);
+  assert.deepEqual(result, { ok: true, callId: '7' });
+  assert.deepEqual(events, [['connected', '7']], 'certain: no second argument');
+});
+
+test('dial: the CallId of the answer makes a call certain that had no number, or another one, before the answer', async () => {
+  for (const [before, shown] of [[[OLD], ''], [[], '+49 30 12']]) {
+    const { events } = await dialBeside(before, [[...before, { id: '7', Status: 'Dialling', RemoteNumber: shown }]], [...before, { id: '7', RemoteNumber: shown }]);
+    assert.deepEqual(events, [['connected', '7']], JSON.stringify(shown));
+    cleanupAll();
+  }
+});
+
+test('dial: a Status Call that does not answer holds up the first dial for 3 seconds at most', async () => {
+  const { mock, clock, join } = await setup();
+  mock.hangStatus('Call');
+  const pending = join.dial({ number: NUMBER });
+  await clock.advance(2400);
+  assert.equal(mock.recordsOf('dial').length, 0, 'it waits for the running calls first');
+  await clock.advance(600);
+  assert.equal(mock.recordsOf('dial').length, 1);
+  await clock.advance(60000);
+  assert.equal((await pending).ok, true);
+});
+
+test('the call that is taken after a Dial that timed out stays uncertain: reported so, never hung up', async () => {
+  const { mock, clock, join } = await setup({ timeouts: { command: 1000, grace: 3000, connect: 30000 } });
+  for (const connects of [true, false]) {
+    const { events, callbacks } = recorder();
+    const hold = mock.hold('dial');
+    const pending = join.dial({ number: '123@zoomcrc.com', ...callbacks });
+    await settle(mock);
+    //somebody calls in while the device does not answer
+    setCalls(mock, [{ id: '9', Status: 'Ringing', RemoteNumber: 'someone@example.com' }]);
+    await clock.advance(1000);
+    await pending;
+    if (connects) {
+      setCalls(mock, [{ id: '9', Status: 'Connected', RemoteNumber: 'someone@example.com' }]);
+      await settle(mock);
+      assert.deepEqual(events, [['connected', '9', { certain: false }]]);
+    } else {
+      await clock.advance(30000);
+      await settle(mock);
+      assert.deepEqual(events, [['failed', 'timeout']]);
+    }
+    assert.deepEqual(mock.recordsOf('call disconnect'), []);
+    hold.release();
+    await endCall(mock, '9');
+  }
+});
+
+test('a guessed call that connected before the device named another one: the dialled call is still reported', async () => {
+  const { mock, join } = await setup();
+  const { events, callbacks } = recorder();
+  const hold = mock.hold('dial');
+  const pending = join.dial({ number: '123@zoomcrc.com', ...callbacks });
+  await settle(mock);
+  setCalls(mock, [{ id: '9', RemoteNumber: 'someone@example.com' }]);
+  await settle(mock);
+  assert.deepEqual(events, [['connected', '9', { certain: false }]]);
+  hold.release();
+  assert.deepEqual(await pending, { ok: true, callId: '1' });
+  setCalls(mock, [{ id: '9', RemoteNumber: 'someone@example.com' }, { id: '1', RemoteNumber: '123@zoomcrc.com' }]);
+  await settle(mock);
+  assert.deepEqual(events.at(-1), ['connected', '1']);
+});

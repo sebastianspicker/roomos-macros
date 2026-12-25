@@ -60,7 +60,9 @@ test('parseVersion finds a version in every current dist/*.js file', () => {
       assert.equal(content.split('\n')[1], `${file.slice(0, -3)} ${version}`, file);
     }
   }
-  assert.equal(parseVersion(fs.readFileSync(path.join(DIST, 'USB_Mode_Version_2.js'), 'utf8')), '2-6-2');
+  //The version in the text of the banner, not one of the many in its changelog
+  const usb = fs.readFileSync(path.join(DIST, 'USB_Mode_Version_2.js'), 'utf8');
+  assert.equal(parseVersion(usb), /^ \* Version: (\S+)$/m.exec(usb)[1]);
 });
 
 test('compareVersions is numeric per part', () => {

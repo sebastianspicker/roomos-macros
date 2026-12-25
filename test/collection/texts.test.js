@@ -84,9 +84,9 @@ const KINDS = {
   },
   'join-zoom': {
     // buttons of the prompts and text inputs
-    enter: 'option', connect: 'name', roleParticipant: 'option', roleHost: 'option', next: 'option', save: 'option', dismiss: 'option',
+    enter: 'option', connect: 'name', roleParticipant: 'option', roleHost: 'option', next: 'option', save: 'option', dismiss: 'option', close: 'option',
     confirmConnect: 'option', confirmChangeId: 'option', confirmChangePasscode: 'option', confirmChangeHostKey: 'option',
-    missingPasscodeEnter: 'option', missingPasscodeJoin: 'option',
+    missingPasscodeEnter: 'option', missingPasscodeJoin: 'option', endMeetingKeep: 'option', endMeetingEnd: 'option',
     // values and buttons in the panel
     meetingIdValue: 'line', meetingIdEmpty: 'name', passcodeValue: 'line', passcodeEmpty: 'name', hostKeyValue: 'line', hostKeyEmpty: 'name',
     personalInfo: 'line', personalIdNotSet: 'name', set: 'name', notSet: 'name',
@@ -116,7 +116,7 @@ const KINDS = {
   },
   'settings-pro': {
     presetCenter: 'name', presetBottomLeft: 'name', presetBottomRight: 'name',
-    urlSubmit: 'option'
+    urlSubmit: 'option', hideAllCancel: 'option', hideAllConfirm: 'option'
   },
   'sip-join': {
     otherNumber: 'name', next: 'option', connect: 'option',
@@ -125,7 +125,7 @@ const KINDS = {
   'soft-mute': {
     // the names of the two buttons (muted/unmuted, privacy on/off)
     muted: 'name', unmuted: 'name', privacyOn: 'name', privacyOff: 'name',
-    guardText: 'text', guardUnmute: 'option'
+    guardText: 'text', guardStay: 'option', guardUnmute: 'option'
   },
   'quick-help': {
     openGuide: 'name', closeGuide: 'name'
@@ -141,11 +141,6 @@ const EMPTY_ALLOWED = {};
 // Texts that are longer than their limit and are not fixed yet: { '<slug>': { '<key>': maximum length } }. The maximum is the
 // length today, so the text cannot grow. Keep this list empty; an entry needs a comment that says why it cannot be shortened.
 const TOO_LONG_ALLOWED = {
-  // macros/usb-mode/config.js is the block that administrators edit on the device (and its texts are quoted in the README of
-  // the macro); it is left as it is until that file is touched for another reason
-  'usb-mode': {
-    welcomeText: 260, missingSourceText: 260, monitorsAutoText: 290, storageErrorText: 190, restoreIncompleteText: 200, restoreIncompleteTitle: 49
-  }
 };
 
 // Worst-case values for {placeholders}. A name is 20 characters, a number two digits (a meeting ID is up to 11 digits), a list

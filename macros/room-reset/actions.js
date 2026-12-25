@@ -10,16 +10,29 @@ import { COMMAND_TIMEOUT_MS } from './constants.js';
 //ASSUMPTION, to verify on a device (isSharing, shared/common.js): Status Conference Presentation LocalInstance is an empty list when nothing is shared
 //and a list (or object) with the instance otherwise
 
+//ASSUMPTION, to verify on a device: Status RoomAnalytics PeoplePresence is 'Yes' while somebody is in the room (it needs RoomAnalytics
+//PeoplePresenceDetector: On); anything else, also a status that cannot be read, does not count as somebody
+async function someoneIsHere() {
+  try {
+    return await withTimeout(xapi.Status.RoomAnalytics.PeoplePresence.get(), COMMAND_TIMEOUT_MS, 'Status RoomAnalytics PeoplePresence') === 'Yes';
+  } catch {
+    return false;
+  }
+}
+
 //key: the option in config.actions; name: the short name in the log and in the message room-reset/done;
 //command/status: what the device must have; needed(value): whether the status asks for the step;
 //fallback: whether a command counts when xapi.doc is missing (a command that clears something needs a positive answer);
-//enabled(): an extra condition on top of the option (the options with a value)
+//enabled(): an extra condition on top of the option (the options with a value); keepFor(trigger): resolves true when this trigger must
+//leave it alone
 const STEPS = [
   {
     key: 'stopPresentation', name: 'presentation', command: 'Presentation Stop',
     status: 'Conference Presentation LocalInstance', needed: isSharing,
     //ASSUMPTION, to verify on a device: Presentation Stop without arguments stops every local presentation
-    call: () => xapi.Command.Presentation.Stop()
+    call: () => xapi.Command.Presentation.Stop(),
+    //A guest call that ends must not take the slides away from a lecture that goes on in the room
+    keepFor: (trigger) => (trigger === 'callEnded' || trigger === 'bookingEnded') && someoneIsHere()
   },
   {
     key: 'selfviewOff', name: 'selfview', command: 'Video Selfview Set',
@@ -74,8 +87,8 @@ export function createActions({ log }) {
   //A probe that is not definitive (a timeout) does not block the step: a failing command is only logged
   const usable = (probe) => probe.then((result) => result.value || !result.definitive, () => true);
 
-  //'done', 'skipped' or 'failed'
-  async function perform(step) {
+  //'done', 'skipped', 'kept' (skipped because of keepFor) or 'failed'
+  async function perform(step, trigger) {
     if (!await usable(caps.probeCommand(step.command, { fallback: step.fallback !== false }))) {
       return 'skipped';
     }
@@ -88,6 +101,10 @@ export function createActions({ log }) {
         return 'skipped';
       }
     }
+    if (step.keepFor && await step.keepFor(trigger)) {
+      log.info(`The step "${step.name}" is left out: somebody is in the room (${trigger})`);
+      return 'kept';
+    }
     const ok = await attempt('perform()', step.command, async () => {
       await withTimeout(Promise.resolve().then(step.call), COMMAND_TIMEOUT_MS, step.command);
       return true;
@@ -95,10 +112,12 @@ export function createActions({ log }) {
     return ok ? 'done' : 'failed';
   }
 
-  //Resolves { done, skipped, failed }: the names of the steps by outcome. A step that is switched off is in none of them
+  //Resolves { done, skipped, failed, kept }: the names of the steps by outcome. A step that is switched off is in none of them; kept: some
+  //step was left out because of the trigger, another trigger would run it
   //proceed() is asked before each step; when it resolves false the remaining steps are not run
-  async function run({ proceed = () => Promise.resolve(true) } = {}) {
-    const result = { done: [], skipped: [], failed: [] };
+  //trigger: what started the reset
+  async function run({ trigger, proceed = () => Promise.resolve(true) } = {}) {
+    const result = { done: [], skipped: [], failed: [], kept: false };
     for (const step of STEPS) {
       if (!isOn(step)) {
         continue;
@@ -107,7 +126,9 @@ export function createActions({ log }) {
         break;
       }
       try {
-        result[await perform(step)].push(step.name);
+        const outcome = await perform(step, trigger);
+        result.kept = result.kept || outcome === 'kept';
+        result[outcome === 'kept' ? 'skipped' : outcome].push(step.name);
       } catch (e) {
         log.error({ 'Error': e, 'Message': `The step "${step.name}" failed`, 'Associated_Function': 'run()' });
         result.failed.push(step.name);

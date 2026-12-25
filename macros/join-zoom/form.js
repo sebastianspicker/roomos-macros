@@ -8,7 +8,8 @@ const empty = () => ({ meetingId: '', passcode: '', hostKey: '', role: ROLE_PART
 //The FeedbackId of every text input of the form and the field it fills
 const FIELD_OF = { [FB.meetingId]: 'meetingId', [FB.passcode]: 'passcode', [FB.hostKey]: 'hostKey' };
 
-export function createForm({ prompts, rules, dialer, i18n, log, onChange }) {
+//onReset: runs with every reset, also the one of the idle timer
+export function createForm({ prompts, rules, dialer, i18n, log, onChange, onReset = () => {} }) {
   const t = i18n.t;
   let data = empty();
   //The input or choice that is asked for now: 'idle', 'meetingId', 'passcode', 'hostKey', 'role', 'confirm' or 'missingPasscode'
@@ -45,6 +46,7 @@ export function createForm({ prompts, rules, dialer, i18n, log, onChange }) {
 
   //Clears the form and takes down the inputs of the macro that are on the screen
   async function reset() {
+    onReset();
     data = empty();
     step = 'idle';
     back = false;
@@ -315,6 +317,7 @@ export function createForm({ prompts, rules, dialer, i18n, log, onChange }) {
     setRole,
     askMeetingId: () => askMeetingId(),
     askPasscode: () => askPasscode(),
+    touch,
     reset
   };
 }

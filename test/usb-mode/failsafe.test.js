@@ -22,9 +22,9 @@ function assertRoomUntouched(mock) {
 
 // ---- init ----
 
-test('init failure (platform cannot be read): HideAll off, panels hidden, admin alert, nothing restored', T, async () => {
+test('init failure (platform cannot be read, no stored defaults): HideAll off, panels hidden, admin alert, nothing restored', T, async () => {
   const mock = await boot({
-    ...storedBoot(false),
+    macros: { USB_Mode_Storage: storageWith({ usb: { usbMode_Status: { state: false, fts: false } } }) },
     config: usbConfig,
     prepare: (m) => m.failStatus('SystemUnit ProductPlatform')
   });
@@ -67,7 +67,7 @@ for (const platform of ['Desk Pro', 'Room Kit Mini', 'SX10', 'Board 55', 'Unknow
 test('Video Monitors Auto at start: alert, panels hidden, no Deactivate, no Runtime Restart', T, async () => {
   const mock = await boot({ ...storedBoot(false), config: { 'Video Monitors': 'Auto', 'UserInterface Features HideAll': 'True' } });
   await until(() => alertTitles(mock).length === 1, { message: 'alert' });
-  await assertGaveUp(mock, { alert: 'USB Mode Disabled' });
+  await assertGaveUp(mock, { alert: 'Laptop mode is switched off' });
   assertRoomUntouched(mock);
   assert.equal(mock.getConfig('UserInterface Features HideAll'), 'True', 'the UI setting is not touched');
   assert.equal(mock.commandsOf(ALERT)[0].args.Duration, 30);
@@ -95,7 +95,7 @@ test('Video Monitors Auto when Enable is pressed: alert only, the macro stays re
   click(mock, ENABLE);
   await quiesce(mock);
   assert.deepEqual(mock.commands.slice(mark).map((c) => c.key), [ALERT], 'only the alert');
-  assert.equal(mock.commands[mark].args.Title, 'USB Mode Disabled');
+  assert.equal(mock.commands[mark].args.Title, 'Laptop mode is switched off');
   assert.equal(mock.configLog.length, configMark);
   assert.equal(usbState(mock), false);
   assert.ok(!hasCommand(mock, 'macros runtime restart') && !hasCommand(mock, 'macros macro deactivate'));
@@ -246,7 +246,7 @@ test('a first time setup that cannot set a USB setting logs the list of failed s
 
 // ---- a setting USB mode cannot work without ----
 
-const USB_FAILED = 'USB Mode Could Not Start';
+const USB_FAILED = 'Laptop mode could not start';
 
 test('enable: a setting USB mode cannot work without fails twice: USB mode ends with an alert and the room is set back', T, async () => {
   const mock = await boot({ ...storedBoot(false), prepare: (m) => m.failConfigSet(LINE_TYPE, new Error('busy'), { times: 2 }) });
@@ -331,4 +331,55 @@ test('safe restore of the fail-safe shows the panels hidden for the setup again'
   await quiesce(mock);
   assert.equal(mock.getConfig(LINE_MODE), 'Off', 'the safe restore ran');
   assert.equal(mock.panelVisibility('join_zoom'), 'Auto', 'the panel is visible again');
+});
+
+// ---- a start that goes wrong in the middle of a session ----
+
+test('a platform read that fails twice is tried again: USB mode carries on after the restart', T, async () => {
+  const mock = await boot({
+    ...storedBoot(true), config: usbConfig, status: { 'Conference Presentation LocalInstance': [{ Source: '2' }] },
+    prepare: (m) => m.failStatus('SystemUnit ProductPlatform', new Error('busy'), { times: 2 })
+  });
+  await settle(mock);
+  assert.equal(usbState(mock), true);
+  assert.deepEqual(alertTitles(mock), []);
+  assert.equal(panelUpdates(mock, 'prjUSB_widget_enabled').at(-1), 'Auto', 'the button to end it is there');
+});
+
+test('a platform that cannot be read while the room is in USB mode: the stored profile restores the safe values', T, async () => {
+  const mock = await boot({ ...storedBoot(true), config: usbConfig, prepare: (m) => m.failStatus('SystemUnit ProductPlatform') });
+  await until(() => alertTitles(mock).length === 1, { message: 'admin alert' });
+  await quiesce(mock);
+  assert.equal(mock.getConfig('UserInterface Features HideAll'), 'False');
+  assert.equal(mock.getConfig(LINE_MODE), 'Off');
+  assert.equal(mock.getConfig('Video Monitors'), 'Single');
+});
+
+test('Video Monitors set to Auto during USB mode: the next start gives the room its settings back', T, async () => {
+  const mock = await boot({ ...storedBoot(true), config: { ...usbConfig, 'Video Monitors': 'Auto' } });
+  await settle(mock);
+  assert.equal(mock.getConfig('UserInterface Features HideAll'), 'False');
+  assert.equal(mock.getConfig(LINE_TYPE), 'LocalOutput');
+  assert.equal(usbState(mock), false);
+});
+
+test('enable: without a camera picture for the laptop USB mode ends with an alert, one failure is tried again', T, async () => {
+  const mock = await boot(storedBoot(false));
+  await settle(mock);
+  const mark = mock.commands.length;
+  mock.failCommand('video selfview set');
+  click(mock, ENABLE);
+  await until(() => alertTitles(mock, mark).length === 1, { message: 'alert' });
+  mock.clearFailures();
+  await quiesce(mock);
+  assert.deepEqual(alertTitles(mock, mark), ['Laptop mode could not start']);
+  assert.equal(mock.getConfig('UserInterface Features HideAll'), 'False');
+
+  mock.failCommand('video selfview set', new Error('busy'), { times: 1 });
+  const again = mock.commands.length;
+  click(mock, ENABLE);
+  await until(() => usbState(mock) === true, { message: 'USB mode on' });
+  await quiesce(mock);
+  assert.deepEqual(alertTitles(mock, again), []);
+  assert.equal(selfviewSets(mock).at(-1).Mode, 'On');
 });
