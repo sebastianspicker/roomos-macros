@@ -28,10 +28,10 @@
     "hooks": "git config core.hooksPath .githooks"
   },
   "devDependencies": {
-    "@eslint/js": "9.39.5",
-    "eslint": "10.14.0",
-    "globals": "17.14.0",
-    "rollup": "4.65.1"
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "globals": "17.15.1",
+    "rollup": "5.2.1"
   },
   "overrides": {
     "eslint@10.14.0": {
